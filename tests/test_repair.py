@@ -403,6 +403,90 @@ class _HiddenWall:
         return v, 1.0, TEXT_LIMIT if stuck else 0
 
 
+class _LateNpc(_HiddenWall):
+    """22,760 in Oak's lab: the girl steps away 120 frames before the player
+    talks to her, unless the random byte holds a `still` value at frame 200
+    -- and of those only a `steady` one keeps her frames as near the video
+    as it is. With `talk`, the video's text opens at 312: the player's A
+    must come before, and only reaches a girl who is steady."""
+
+    def __init__(self, talk=False, still=(9,), steady=(9,)):
+        super().__init__()
+        self.memory = {0xFFD8: 0, 0xD084: 0, 0xFFD3: 0, 0xFFD4: 0, "npc": 0}
+        self.talk, self.still, self.steady = talk, still, steady
+
+    def step(self):
+        from scripts.sync_opening import TEXT_LIMIT
+
+        v = self.e
+        for address, value in self.writes.get(v, ()):
+            self.memory[address] = value
+        if v == 200:
+            self.memory["npc"] = int(self.memory[0xFFD3] in self.still)
+        self.e += 1
+        stays = bool(self.memory["npc"])
+        steady = stays and self.memory[0xFFD3] in self.steady
+        talked = steady and bool((self.masks[200:312] & A).any())
+        stuck = (v >= 300 and not stays) or (self.talk and v >= 312 and not talked)
+        share = 0.99 if 260 <= v < 300 and not steady else 1.0
+        return v, share, TEXT_LIMIT if stuck else 0
+
+
+def _late_npc_search(n=1000, **kw):
+    from scripts.repair_labels import Search
+
+    search = Search(_LateNpc(**kw), (0, {0xFFD8: 0, 0xD084: 0, 0xFFD3: 0, 0xFFD4: 0, "npc": 0}), n)
+    masks = np.zeros(n, np.int64)
+    return search, masks, search.base(masks, 0)
+
+
+def test_a_write_can_go_in_before_the_screen_shows_the_difference():
+    from scripts.repair_labels import resync
+
+    search, masks, lost = _late_npc_search()
+    assert lost == 300
+    found = resync(search, masks, lost, 1000, (((0xFFD3, range(16)),),))
+    assert found is not None and found.what == "write FFD3=9 @140"
+
+
+def test_a_write_and_an_edit_together_pass_a_wall():
+    from scripts.repair_labels import repair
+
+    n = 1000
+    search, masks, lost = _late_npc_search(n, talk=True)
+    _, lost, edits = repair(search, masks, _held(n), np.zeros((n, 8), np.float32), lost, n,
+                            max_edits=5, max_backtracks=2, max_window=300,
+                            tiers=(((0xFFD3, range(16)),),))
+    assert lost == n
+    assert edits[0]["edit"].startswith("write FFD3=9 @140 + ")
+    assert any((0xFFD3, 9) in pairs for pairs in search.best_writes.values())
+
+
+def test_writes_short_of_the_margin_are_completed_nearest_the_video_first(monkeypatch):
+    # Both 5 and 9 keep the girl a few frames longer; 9 is the nearer
+    # change but 5 the steadier, and only the steady one takes the A. And
+    # the write + edit comes before the random bytes' whole 65,536.
+    import scripts.repair_labels as rl
+
+    n, sizes, tried = 1000, [], []
+    search, masks, lost = _late_npc_search(n, talk=True, still=(5, 9), steady=(9,))
+    narrow = rl.beam
+
+    def beam(search, *args, **kw):
+        tried.append(dict(search.writes))
+        return narrow(search, *args, **kw)
+
+    monkeypatch.setattr(rl, "beam", beam)
+    sweep = _register_sweep(lambda c: 312 if c[0] in (5, 9) else lost, sizes)
+    _, lost, edits = rl.repair(search, masks, _held(n), np.zeros((n, 8), np.float32), lost, n,
+                               max_edits=5, max_backtracks=2, max_window=300,
+                               tiers=(rl.RANDOM,), sweep=sweep)
+    assert lost == n and edits[0]["edit"].startswith("write FFD3=9 FFD4=0 @140 + ")
+    from_writes = [w for w in tried if w]
+    assert from_writes and (0xFFD3, 9) in from_writes[0][140]
+    assert 65536 not in sizes
+
+
 def test_resync_finds_the_write_that_passes_a_wall():
     from scripts.repair_labels import TILE_ANIMATION, Search, repair
 
@@ -647,11 +731,11 @@ def test_a_large_tier_falls_back_to_every_combination():
     lost = search.base(masks, 0)
     found = resync(search, masks, lost, n, (RANDOM,), sweep=_register_sweep(
         lambda c: lost + 600 if c == (3, 5) else lost, sizes))
-    assert found.what.startswith("write FFD3=3 FFD4=5")
-    assert sizes == [256, 256, 65536]
+    assert found.what.startswith("write FFD3=3 FFD4=5 @260")         # at the nearest lead
+    assert sizes == [256] * 2 * 3 + [65536]                        # three leads, then whole
 
 
-def test_a_one_register_large_tier_is_swept_once():
+def test_a_one_register_large_tier_is_swept_once_a_lead():
     from scripts.repair_labels import Search, resync
 
     n, sizes = 1000, []
@@ -660,7 +744,7 @@ def test_a_one_register_large_tier_is_swept_once():
     lost = search.base(masks, 0)
     assert resync(search, masks, lost, n, (((0xC000, range(2000)),),),
                   sweep=_register_sweep(lambda c: lost, sizes)) is None
-    assert sizes == [2000]
+    assert sizes == [2000] * 3
 
 
 def test_the_dv_tier_has_two_bytes_for_each_party_member():
@@ -723,7 +807,7 @@ def test_every_tiers_registers_are_swept_before_any_tier_whole():
     sizes.clear()
     gain[0] = False
     assert resync(search, masks, lost, n, (RANDOM, PARTY_DVS), sweep=sweep) is None
-    assert sizes == [256, 256, 256, 256, 65536, 65536]
+    assert sizes == [256] * 4 * 3 + [65536, 65536]
 
 
 def test_a_tier_of_more_than_65536_combinations_is_never_swept_whole():
@@ -736,13 +820,13 @@ def test_a_tier_of_more_than_65536_combinations_is_never_swept_whole():
     three = ((0xC000, range(64)), (0xC001, range(64)), (0xC002, range(64)))   # 262,144
     assert resync(search, masks, lost, n, (three,),
                   sweep=_register_sweep(lambda c: lost, sizes)) is None
-    assert sizes == [64, 64, 64]
+    assert sizes == [64] * 3 * 3
     sizes.clear()
     search = Search(_HiddenWall(), _pikachu({0xD162: 6, **{0xD185 + 44 * k + i: 0 for k in range(6) for i in range(2)}}), n)     # 2^96: never even listed
     lost = search.base(masks, 0)
     assert resync(search, masks, lost, n, (PARTY_DVS,),
                   sweep=_register_sweep(lambda c: lost, sizes)) is None
-    assert sizes == [256] * 12
+    assert sizes == [256] * 12 * 3
 
 
 def test_a_wall_keeps_its_budget_through_backtracking():

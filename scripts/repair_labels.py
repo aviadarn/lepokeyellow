@@ -78,7 +78,10 @@ def PARTY_DVS(memory) -> tuple:
 
 TIERS = {"tile": TILE_ANIMATION, "menu": MENU_CURSOR, "badges": BADGES, "random": RANDOM,
          "dvs": PARTY_DVS}
-RESYNC_LEAD = 40    # frames before the loss a write goes in
+# Frames before the loss a write goes in: just before it, and before an NPC
+# the judge forgives a tile off has decided its step (22,760: 120 frames).
+RESYNC_LEADS = (40, 160, 640)
+PARTIAL_TIES = 32   # writes a tier ties furthest short of MARGIN, played for nearness
 IN_PROCESS = 1000   # tiers this small are searched here, larger ones on workers
 WHOLE_MAX = 65_536  # ... and swept whole only up to this many combinations
 
@@ -285,25 +288,21 @@ def _with(writes: dict, frame: int, pairs) -> dict:
 
 def resync(search: Search, masks: np.ndarray, lost: int, limit: int, tiers,
            exclude: frozenset = frozenset(), avoid: int | None = None, workers: int = 4,
-           sweep=None):
-    """A write of hidden state, RESYNC_LEAD frames before `lost`, that plays
-    MARGIN frames past it, or None. Tiers ((address, values), ...) are tried
-    cheapest first: a small one's every combination here; a large one's
-    registers one at a time, on workers; then, where that fell short, every
-    combination of each large tier of at most WHOLE_MAX. The furthest-reaching
-    write is kept (ties: the smallest change from the values the emulator has
-    there)."""
-    at = max(lost - RESYNC_LEAD, search.judge_from, 0)
-    snapshot = latest(search.snapshots, at)
+           sweep=None, complete=None):
+    """A write of hidden state that plays MARGIN frames past `lost`, or None.
+    It goes in RESYNC_LEADS frames before the loss: just before it, and
+    further back, before what the judge forgives (a girl a tile off in Oak's
+    lab) has decided it. At each lead the tiers ((address, values), ...) are
+    tried cheapest first: a small one's every combination here; a large
+    one's registers one at a time, on workers. Then `complete` is handed the
+    writes that gained less than MARGIN, nearest the video first: an edit
+    may do the rest. Last, every combination of each large tier of at most
+    WHOLE_MAX, at the nearest lead. The furthest-reaching write is kept
+    (ties: the smallest change from the values the emulator has there)."""
     cap = min(search.limit, lost + HORIZON)
-    search.rep.load(snapshot[1])
-    memory = getattr(search.rep, "pyboy", search.rep).memory
-    # Read before anything is replayed: a replay leaves the emulator elsewhere.
-    tiers = [tier(memory) if callable(tier) else tier for tier in tiers]
-    tiers = [(tier, [int(memory[a]) for a, _ in tier]) for tier in tiers if tier]
     deadline = None
 
-    def swept(registers):
+    def swept(registers, snapshot, at):
         return sweep(search.rep, snapshot[1], cap, registers, workers, search.writes,
                      at, search.judge_from, search.run, deadline=deadline)
 
@@ -311,78 +310,119 @@ def resync(search: Search, masks: np.ndarray, lost: int, limit: int, tiers,
         if deadline is not None and time.time() > deadline:
             search.deadline = search.clock() - 1      # the sweeps spent the budget
 
-    def pick(tier, now, ranked, total, started):
-        addresses = [a for a, _ in tier]
-        print(f"  resync {' '.join(f'{a:04X}' for a in addresses)} @{at}: {len(ranked)} of "
+    def write(tier, combo, at):
+        return "write " + " ".join(f"{a:04X}={v}" for (a, _), v in zip(tier, combo)) + f" @{at}"
+
+    def change(combo, now):
+        return sum(abs(v - c) for v, c in zip(combo, now))
+
+    def pick(tier, now, ranked, total, started, at):
+        print(f"  resync {' '.join(f'{a:04X}' for a, _ in tier)} @{at}: {len(ranked)} of "
               f"{total} values tried, furthest {max((r for r, _ in ranked), default=None)} "
               f"(lost {lost}), {time.time() - started:.0f}s", flush=True)
         best = None
         for reach, combo in ranked:
-            what = "write " + " ".join(f"{a:04X}={v}" for a, v in zip(addresses, combo)) + f" @{at}"
+            what = write(tier, combo, at)
             if what in exclude or reach == avoid:
                 continue
-            key = (-reach, sum(abs(v - c) for v, c in zip(combo, now)))
+            key = (-reach, change(combo, now))
             if best is None or key < best[0]:
                 best = (key, reach, combo, what)
         if best and best[1] >= lost + MARGIN:
             _, reach, combo, what = best
             found = Candidate(what, masks=masks, first=at, prior=0.0, reach=reach)
-            found.writes = _with(search.writes, at, zip(addresses, combo))
+            found.writes = _with(search.writes, at, ((a, v) for (a, _), v in zip(tier, combo)))
             return found
         return None
 
-    whole = []      # large tiers whose registers alone fell short
-    for tier, now in tiers:
-        total = math.prod(len(values) for _, values in tier)
-        started = time.time()
-        if total <= IN_PROCESS:
-            ranked = []
-            for combo in itertools.product(*[list(values) for _, values in tier]):
+    def short(tier, now, ranked, at):
+        # The writes tied furthest, if that is past the loss at all, played
+        # here for how near the video they keep: of the girl's many values
+        # that hold her a few frames longer, only the steady ones let the A
+        # reach her.
+        top = max((r for r, _ in ranked), default=lost)
+        out, tried = [], set()
+        for combo in sorted({c for r, c in ranked if r == top > lost}, key=lambda c: change(c, now)):
+            what = write(tier, combo, at)
+            if len(tried) >= PARTIAL_TIES or search.out_of_time():
+                break
+            if what in exclude:
+                continue
+            tried.add(what)
+            writes = _with(search.writes, at, ((a, v) for (a, _), v in zip(tier, combo)))
+            reach = search.reach(masks, at, lost, cap, last=at, writes=writes)
+            if reach > lost and reach != avoid:
+                found = Candidate(what, masks=masks, first=at, prior=0.0, reach=reach)
+                found.cost, found.writes = search.last_cost, writes
+                out.append(found)
+        return out
+
+    partial, whole, done = [], [], set()
+    for lead in RESYNC_LEADS:
+        at = max(lost - lead, search.judge_from, 0)
+        if at in done:
+            continue
+        done.add(at)
+        snapshot = latest(search.snapshots, at)
+        search.rep.load(snapshot[1])
+        memory = getattr(search.rep, "pyboy", search.rep).memory
+        # Read before anything is replayed: a replay leaves the emulator elsewhere.
+        resolved = [tier(memory) if callable(tier) else tier for tier in tiers]
+        resolved = [(tier, [int(memory[a]) for a, _ in tier]) for tier in resolved if tier]
+        for tier, now in resolved:
+            total = math.prod(len(values) for _, values in tier)
+            started = time.time()
+            if total <= IN_PROCESS:
+                ranked = []
+                for combo in itertools.product(*[list(values) for _, values in tier]):
+                    if search.out_of_time():
+                        break
+                    ranked.append((search.reach(masks, at, lost, cap, last=at, writes=_with(
+                        search.writes, at, ((a, v) for (a, _), v in zip(tier, combo)))), combo))
+            else:
                 if search.out_of_time():
-                    break
-                ranked.append((search.reach(masks, at, lost, cap, last=at,
-                                            writes=_with(search.writes, at, zip(
-                                                [a for a, _ in tier], combo))),
-                               combo))
-        else:
-            if search.out_of_time():
-                return None
-            if sweep is None:
-                from scripts.rng_sync import find_state as sweep
-            # The workers read the replayer's labels: the ones being repaired,
-            # not the last candidate played. Their CPU is not this process's,
-            # so the stuck budget left is turned into a wall-clock deadline,
-            # one for all of this write's sweeps.
-            search.rep.masks = masks
-            if deadline is None and search.deadline is not None:
-                deadline = time.time() + max(search.deadline - search.clock(), 0) / workers
-            # One register at a time, the others at the best values so far
-            # (the random bytes: hRandomAdd decides an encounter, then
-            # hRandomSub its species).
-            ranked, chosen = [], list(now)
-            for k, (_, values) in enumerate(tier):
-                part = swept(tuple((a, values if j == k else [chosen[j]])
-                                   for j, (a, _) in enumerate(tier)))
-                if not part:
-                    break
-                ranked += part
-                chosen = list(min(part, key=lambda r: (
-                    -r[0], sum(abs(v - c) for v, c in zip(r[1], now))))[1])
-            spent()
-        found = pick(tier, now, ranked, total, started)
+                    return None
+                if sweep is None:
+                    from scripts.rng_sync import find_state as sweep
+                # The workers read the replayer's labels: the ones being
+                # repaired, not the last candidate played. Their CPU is not
+                # this process's, so the stuck budget left is turned into a
+                # wall-clock deadline, one for all of this loss's sweeps.
+                search.rep.masks = masks
+                if deadline is None and search.deadline is not None:
+                    deadline = time.time() + max(search.deadline - search.clock(), 0) / workers
+                # One register at a time, the others at the best values so far
+                # (the random bytes: hRandomAdd decides an encounter, then
+                # hRandomSub its species).
+                ranked, chosen = [], list(now)
+                for k, (_, values) in enumerate(tier):
+                    part = swept(tuple((a, values if j == k else [chosen[j]])
+                                       for j, (a, _) in enumerate(tier)), snapshot, at)
+                    if not part:
+                        break
+                    ranked += part
+                    chosen = list(min(part, key=lambda r: (-r[0], change(r[1], now)))[1])
+                spent()
+            found = pick(tier, now, ranked, total, started, at)
+            if found is not None:
+                return found
+            partial += short(tier, now, ranked, at)
+            if (lead == RESYNC_LEADS[0] and IN_PROCESS < total <= WHOLE_MAX
+                    and len(tier) > 1):
+                whole.append((tier, now, ranked, total, snapshot, at))
+    if complete is not None and partial and not search.out_of_time():
+        found = complete(sorted(partial, key=lambda c: (-c.reach, c.cost)))
         if found is not None:
             return found
-        if IN_PROCESS < total <= WHOLE_MAX and len(tier) > 1:
-            whole.append((tier, now, ranked, total))
     # Every combination last: the random bytes' 65,536 take about 8 minutes,
-    # which would leave the other tiers' registers no time.
-    for tier, now, ranked, total in whole:
+    # which would leave the rest no time.
+    for tier, now, ranked, total, snapshot, at in whole:
         if search.out_of_time() or (deadline is not None and time.time() >= deadline):
             break
         started = time.time()
-        ranked = ranked + swept(tier)
+        ranked = ranked + swept(tier, snapshot, at)
         spent()
-        found = pick(tier, now, ranked, total, started)
+        found = pick(tier, now, ranked, total, started, at)
         if found is not None:
             return found
     return None
@@ -411,12 +451,40 @@ def repair(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.nd
     cheap = tuple(t for t in tiers if not callable(t) and size(t) <= IN_PROCESS)
     costly = tuple(t for t in tiers if callable(t) or size(t) > IN_PROCESS)
 
+    def completed(m, at, exclude, avoid):
+        # A write that gains less than MARGIN, then the narrow beam from
+        # where it loses sync: at 22,760 a random byte 160 frames back keeps
+        # the girl beside the player, and an A 32 frames earlier talks to her.
+        def complete(partials):
+            for p in partials:
+                if search.out_of_time():
+                    return None
+                kept, full = search.writes, search.deadline
+                search.writes = p.writes
+                start = search.base(m, p.first)
+                if full is not None:
+                    search.deadline = search.clock() + (full - search.clock()) / 2
+                prefix = p.what + " + "
+                found = beam(search, m, held_p, onset_p, start, limit, width, depth, window, cap,
+                             frozenset(e[len(prefix):] for e in exclude if e.startswith(prefix)),
+                             avoid)
+                search.deadline, search.writes = full, kept
+                search.base(m, p.first)
+                if found is not None and found.reach >= at + MARGIN:
+                    both = Candidate(prefix + found.what, masks=found.masks,
+                                     first=min(p.first, found.first), prior=found.prior,
+                                     reach=found.reach)
+                    both.writes = p.writes
+                    return both
+            return None
+        return complete
+
     def find(m, at, exclude, avoid=None):
         # Cheapest first: the narrow beam, then the resyncs -- small tiers
         # here (the tile tier is 168 replays), large ones on workers (the
-        # random bytes' 65,536 take about a minute) -- then the wider beams:
-        # widening to 2,400 frames can take half an hour, and has rarely
-        # found an edit.
+        # random bytes' 65,536 take about a minute), and writes an edit
+        # completes -- then the wider beams: widening to 2,400 frames can
+        # take half an hour, and has rarely found an edit.
         w = window
         while True:
             # The narrow beam gets half of what is left while resyncs wait:
@@ -431,7 +499,7 @@ def repair(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.nd
                 return found
             if w == window and tiers:
                 found = resync(search, m, at, limit, cheap + costly, exclude, avoid, workers,
-                               sweep)
+                               sweep, completed(m, at, exclude, avoid))
                 if found is not None or search.out_of_time():
                     return found
             if w >= max_window:
