@@ -36,6 +36,7 @@ from __future__ import annotations
 import argparse
 import itertools
 import json
+import math
 import time
 from pathlib import Path
 
@@ -63,9 +64,23 @@ TILE_ANIMATION = ((0xFFD8, range(21)), (0xD084, range(8)))   # flowers and water
 RANDOM = ((0xFFD3, range(256)), (0xFFD4, range(256)))         # hRandomAdd, hRandomSub
 MENU_CURSOR = ((0xCC2D, range(7)),)   # wBattleAndStartSavedMenuItem: where START opens
 BADGES = ((0xD355, range(256)),)      # wObtainedBadges: a door's state has its own
-TIERS = {"tile": TILE_ANIMATION, "menu": MENU_CURSOR, "badges": BADGES, "random": RANDOM}
+PARTY_COUNT, PARTY_DVS_AT, MON_BYTES = 0xD162, 0xD185, 44   # wPartyCount, wPartyMon1DVs
+
+
+def PARTY_DVS(memory) -> tuple:
+    """The party's DVs, two bytes a member (attack|defense, speed|special):
+    rolled when a Pokémon is caught or given, and shown only by the stats
+    a level-up prints (Pikachu's DEFENSE at 20,281). A tier made from the
+    party at the write, since its size changes."""
+    return tuple((PARTY_DVS_AT + MON_BYTES * k + i, range(256))
+                 for k in range(min(int(memory[PARTY_COUNT]), 6)) for i in range(2))
+
+
+TIERS = {"tile": TILE_ANIMATION, "menu": MENU_CURSOR, "badges": BADGES, "random": RANDOM,
+         "dvs": PARTY_DVS}
 RESYNC_LEAD = 40    # frames before the loss a write goes in
 IN_PROCESS = 1000   # tiers this small are searched here, larger ones on workers
+WHOLE_MAX = 65_536  # ... and swept whole only up to this many combinations
 
 
 def latest(snapshots: list[tuple[int, tuple]], frame: int):
@@ -252,7 +267,7 @@ def beam(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.ndar
 
 
 def parse_tiers(text: str) -> tuple:
-    """`--resync`: tier names, comma separated (tile, menu, badges, random), or none."""
+    """`--resync`: tier names, comma separated (tile, menu, badges, random, dvs), or none."""
     if text.strip() in ("", "none"):
         return ()
     names = [t.strip() for t in text.split(",")]
@@ -272,63 +287,34 @@ def resync(search: Search, masks: np.ndarray, lost: int, limit: int, tiers,
            exclude: frozenset = frozenset(), avoid: int | None = None, workers: int = 4,
            sweep=None):
     """A write of hidden state, RESYNC_LEAD frames before `lost`, that plays
-    MARGIN frames past it, or None: for each tier ((address, values), ...)
-    in turn, every combination is tried, the furthest-reaching kept (ties:
-    the smallest change from the values the emulator has there)."""
+    MARGIN frames past it, or None. Tiers ((address, values), ...) are tried
+    cheapest first: a small one's every combination here; a large one's
+    registers one at a time, on workers; then, where that fell short, every
+    combination of each large tier of at most WHOLE_MAX. The furthest-reaching
+    write is kept (ties: the smallest change from the values the emulator has
+    there)."""
     at = max(lost - RESYNC_LEAD, search.judge_from, 0)
     snapshot = latest(search.snapshots, at)
     cap = min(search.limit, lost + HORIZON)
     search.rep.load(snapshot[1])
     memory = getattr(search.rep, "pyboy", search.rep).memory
-    for tier in tiers:
+    # Read before anything is replayed: a replay leaves the emulator elsewhere.
+    tiers = [tier(memory) if callable(tier) else tier for tier in tiers]
+    tiers = [(tier, [int(memory[a]) for a, _ in tier]) for tier in tiers if tier]
+    deadline = None
+
+    def swept(registers):
+        return sweep(search.rep, snapshot[1], cap, registers, workers, search.writes,
+                     at, search.judge_from, search.run, deadline=deadline)
+
+    def spent():
+        if deadline is not None and time.time() > deadline:
+            search.deadline = search.clock() - 1      # the sweeps spent the budget
+
+    def pick(tier, now, ranked, total, started):
         addresses = [a for a, _ in tier]
-        now = [int(memory[a]) for a in addresses]
-        combos = list(itertools.product(*[list(values) for _, values in tier]))
-        started = time.time()
-        if len(combos) <= IN_PROCESS:
-            ranked = []
-            for combo in combos:
-                if search.out_of_time():
-                    break
-                ranked.append((search.reach(masks, at, lost, cap, last=at,
-                                            writes=_with(search.writes, at, zip(addresses, combo))),
-                               combo))
-        else:
-            if search.out_of_time():
-                return None
-            if sweep is None:
-                from scripts.rng_sync import find_state as sweep
-            # The workers read the replayer's labels: the ones being repaired,
-            # not the last candidate played. Their CPU is not this process's,
-            # so the stuck budget left is turned into a wall-clock deadline.
-            search.rep.masks = masks
-            deadline = None
-            if search.deadline is not None:
-                deadline = time.time() + max(search.deadline - search.clock(), 0) / workers
-
-            def swept(registers):
-                return sweep(search.rep, snapshot[1], cap, registers, workers, search.writes,
-                             at, search.judge_from, search.run, deadline=deadline)
-
-            # One register at a time, the others at the best values so far
-            # (the random bytes: hRandomAdd decides an encounter, then
-            # hRandomSub its species); every combination only if that fails.
-            ranked, chosen = [], list(now)
-            for k, (_, values) in enumerate(tier):
-                part = swept(tuple((a, values if j == k else [chosen[j]])
-                                   for j, (a, _) in enumerate(tier)))
-                if not part:
-                    break
-                ranked += part
-                chosen = list(min(part, key=lambda r: (
-                    -r[0], sum(abs(v - c) for v, c in zip(r[1], now))))[1])
-            if (len(tier) > 1 and max((r for r, _ in ranked), default=lost) < lost + MARGIN
-                    and (deadline is None or time.time() < deadline)):
-                ranked += swept(tier)
-            if deadline is not None and time.time() > deadline:
-                search.deadline = search.clock() - 1      # the sweep spent the budget
         print(f"  resync {' '.join(f'{a:04X}' for a in addresses)} @{at}: {len(ranked)} of "
-              f"{len(combos)} values tried, furthest {max((r for r, _ in ranked), default=None)} "
+              f"{total} values tried, furthest {max((r for r, _ in ranked), default=None)} "
               f"(lost {lost}), {time.time() - started:.0f}s", flush=True)
         best = None
         for reach, combo in ranked:
@@ -342,6 +328,62 @@ def resync(search: Search, masks: np.ndarray, lost: int, limit: int, tiers,
             _, reach, combo, what = best
             found = Candidate(what, masks=masks, first=at, prior=0.0, reach=reach)
             found.writes = _with(search.writes, at, zip(addresses, combo))
+            return found
+        return None
+
+    whole = []      # large tiers whose registers alone fell short
+    for tier, now in tiers:
+        total = math.prod(len(values) for _, values in tier)
+        started = time.time()
+        if total <= IN_PROCESS:
+            ranked = []
+            for combo in itertools.product(*[list(values) for _, values in tier]):
+                if search.out_of_time():
+                    break
+                ranked.append((search.reach(masks, at, lost, cap, last=at,
+                                            writes=_with(search.writes, at, zip(
+                                                [a for a, _ in tier], combo))),
+                               combo))
+        else:
+            if search.out_of_time():
+                return None
+            if sweep is None:
+                from scripts.rng_sync import find_state as sweep
+            # The workers read the replayer's labels: the ones being repaired,
+            # not the last candidate played. Their CPU is not this process's,
+            # so the stuck budget left is turned into a wall-clock deadline,
+            # one for all of this write's sweeps.
+            search.rep.masks = masks
+            if deadline is None and search.deadline is not None:
+                deadline = time.time() + max(search.deadline - search.clock(), 0) / workers
+            # One register at a time, the others at the best values so far
+            # (the random bytes: hRandomAdd decides an encounter, then
+            # hRandomSub its species).
+            ranked, chosen = [], list(now)
+            for k, (_, values) in enumerate(tier):
+                part = swept(tuple((a, values if j == k else [chosen[j]])
+                                   for j, (a, _) in enumerate(tier)))
+                if not part:
+                    break
+                ranked += part
+                chosen = list(min(part, key=lambda r: (
+                    -r[0], sum(abs(v - c) for v, c in zip(r[1], now))))[1])
+            spent()
+        found = pick(tier, now, ranked, total, started)
+        if found is not None:
+            return found
+        if IN_PROCESS < total <= WHOLE_MAX and len(tier) > 1:
+            whole.append((tier, now, ranked, total))
+    # Every combination last: the random bytes' 65,536 take about 8 minutes,
+    # which would leave the other tiers' registers no time.
+    for tier, now, ranked, total in whole:
+        if search.out_of_time() or (deadline is not None and time.time() >= deadline):
+            break
+        started = time.time()
+        ranked = ranked + swept(tier)
+        spent()
+        found = pick(tier, now, ranked, total, started)
+        if found is not None:
             return found
     return None
 
@@ -365,8 +407,9 @@ def repair(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.nd
     def size(tier):
         return int(np.prod([len(values) for _, values in tier]))
 
-    cheap = tuple(t for t in tiers if size(t) <= IN_PROCESS)
-    costly = tuple(t for t in tiers if size(t) > IN_PROCESS)
+    # A tier made from memory at the write (the party's DVs) has no size yet.
+    cheap = tuple(t for t in tiers if not callable(t) and size(t) <= IN_PROCESS)
+    costly = tuple(t for t in tiers if callable(t) or size(t) > IN_PROCESS)
 
     def find(m, at, exclude, avoid=None):
         # Cheapest first: the narrow beam, then the resyncs -- small tiers
@@ -609,9 +652,9 @@ def main() -> None:
                         help="frames before the loss of sync that edits may touch")
     parser.add_argument("--max-window", type=int, default=2400)
     parser.add_argument("--cap", type=int, default=400, help="edits tried per member per round")
-    parser.add_argument("--resync", default="tile,random",
+    parser.add_argument("--resync", default="tile,random,dvs",
                         help="hidden-state tiers to try where no edit helps: tile, menu, badges, "
-                             "random, or none")
+                             "random, dvs (the party's), or none")
     parser.add_argument("--rebuild", action="store_true",
                         help="anchored runs: set the party and bag the window's own screens show")
     parser.add_argument("--stuck-budget", type=float, default=None,

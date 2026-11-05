@@ -88,9 +88,10 @@ There the flower and water tiles animate out of phase: the two emulators
 disagree on a few lag frames earlier, and the animation runs on a frame
 counter (`0xFFD8`, `0xD084`). No button reaches that, so where no edit
 helps the repair now writes hidden state. It tries the tile counters (168
-values), then the random bytes -- one at a time (2 × 256 values, seconds),
-all 65,536 pairs only if that fails (about 8 minutes on 4 workers) --
-before widening its window: a beam over 1,200 or 2,400 frames takes up to
+values), then the random bytes and the party's DVs (two bytes a member),
+one byte at a time (256 values each, seconds); all 65,536 random pairs only
+after every byte has failed (about 8 minutes on 4 workers), and no tier is
+ever swept whole past 65,536 -- all before widening its window: a beam over 1,200 or 2,400 frames takes up to
 half an hour, and across the runs so far found an edit 2 times in 17. A write is recorded with the labels (`state_writes`), every
 replay applies it, and the frames after it are `verified_resync`, never
 `verified`.

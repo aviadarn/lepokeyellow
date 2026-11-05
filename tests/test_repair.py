@@ -663,6 +663,88 @@ def test_a_one_register_large_tier_is_swept_once():
     assert sizes == [2000]
 
 
+def test_the_dv_tier_has_two_bytes_for_each_party_member():
+    from scripts.repair_labels import PARTY_DVS, parse_tiers
+
+    assert parse_tiers("dvs") == (PARTY_DVS,)
+    assert PARTY_DVS({0xD162: 1}) == ((0xD185, range(256)), (0xD186, range(256)))
+    assert [a for a, _ in PARTY_DVS({0xD162: 2})] == [0xD185, 0xD186, 0xD1B1, 0xD1B2]
+    assert PARTY_DVS({0xD162: 0}) == ()
+    assert len(PARTY_DVS({0xD162: 0xFF})) == 12           # a count not set yet: six at most
+
+
+def _pikachu(memory=None):
+    # 20,281: "PIKACHU grew to level 6!" shows DEFENSE 9; DVs 0x4E 0x5C give 10.
+    return (0, {0xFFD8: 0, 0xD084: 0, 0xFFD3: 117, 0xFFD4: 111,
+                0xD162: 1, 0xD185: 0x4E, 0xD186: 0x5C, **(memory or {})})
+
+
+def test_resync_finds_the_dvs_a_level_up_shows():
+    from scripts.repair_labels import PARTY_DVS, Search, resync
+
+    n, sizes = 1000, []
+    search = Search(_HiddenWall(), _pikachu(), n)
+    masks = np.zeros(n, np.int64)
+    lost = search.base(masks, 0)
+    found = resync(search, masks, lost, n, (PARTY_DVS,), sweep=_register_sweep(
+        lambda c: lost + 600 if 0x43 <= c[0] <= 0x4A else lost, sizes))
+    assert found.what.startswith(f"write D185={0x4A} D186={0x5C} @")   # the nearest DEF DV
+    assert sizes == [256, 256]
+
+
+def test_every_tiers_registers_are_swept_before_any_tier_whole():
+    # The random bytes' 65,536 take about 8 minutes, more than a stuck
+    # point's budget leaves the workers: swept first, they would starve the
+    # DVs' 2 x 256.
+    from scripts.repair_labels import PARTY_DVS, RANDOM, Search, resync
+
+    n, sizes = 1000, []
+    search = Search(_HiddenWall(), _pikachu(), n)
+    masks = np.zeros(n, np.int64)
+    lost = search.base(masks, 0)
+    deadlines, gain = [], [True]
+
+    def sweep(replayer, snapshot, cap, registers, workers, writes, at, judge_from, run,
+              deadline=None):
+        import itertools
+
+        deadlines.append(deadline)
+        addresses = [a for a, _ in registers]
+        combos = list(itertools.product(*[list(values) for _, values in registers]))
+        sizes.append(len(combos))
+        fixed = [c for c in combos if gain[0] and dict(zip(addresses, c)).get(0xD185) == 0x4A]
+        return [(lost + 600, c) for c in fixed] + [(lost, c) for c in combos if c not in fixed]
+
+    search.deadline = search.clock() + 1000
+    found = resync(search, masks, lost, n, (RANDOM, PARTY_DVS), sweep=sweep)
+    assert found.what.startswith("write D185=74")
+    assert sizes == [256, 256, 256, 256]
+    assert len(set(deadlines)) == 1                       # one budget for all of them
+    sizes.clear()
+    gain[0] = False
+    assert resync(search, masks, lost, n, (RANDOM, PARTY_DVS), sweep=sweep) is None
+    assert sizes == [256, 256, 256, 256, 65536, 65536]
+
+
+def test_a_tier_of_more_than_65536_combinations_is_never_swept_whole():
+    from scripts.repair_labels import PARTY_DVS, Search, resync
+
+    n, sizes = 1000, []
+    search = Search(_HiddenWall(), _pikachu({0xC000: 0, 0xC001: 0, 0xC002: 0}), n)
+    masks = np.zeros(n, np.int64)
+    lost = search.base(masks, 0)
+    three = ((0xC000, range(64)), (0xC001, range(64)), (0xC002, range(64)))   # 262,144
+    assert resync(search, masks, lost, n, (three,),
+                  sweep=_register_sweep(lambda c: lost, sizes)) is None
+    assert sizes == [64, 64, 64]
+    sizes.clear()
+    search = Search(_HiddenWall(), _pikachu({0xD162: 6, **{0xD185 + 44 * k + i: 0 for k in range(6) for i in range(2)}}), n)     # 2^96: never even listed
+    lost = search.base(masks, 0)
+    assert resync(search, masks, lost, n, (PARTY_DVS,),
+                  sweep=_register_sweep(lambda c: lost, sizes)) is None
+    assert sizes == [256] * 12
+
+
 def test_a_wall_keeps_its_budget_through_backtracking():
     # Window 3: alternative START taps all reach the same wall; each one
     # used to start the wall's budget afresh.
