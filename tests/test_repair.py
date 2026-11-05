@@ -604,6 +604,53 @@ def test_the_narrow_beam_leaves_the_resyncs_half_the_budget():
     assert lost == n and edits[0]["edit"].startswith("write FFD8=7")
 
 
+def test_the_narrow_beam_is_capped_while_resyncs_wait():
+    # 22,760: half of 1,800 CPU-s went to a narrow beam that found nothing,
+    # and the write + edit after the resyncs never ran. Nine in ten of the
+    # beam's finds took under 330 s.
+    import itertools
+
+    from scripts.repair_labels import NARROW_FIRST, TILE_ANIMATION, Search, repair
+
+    n = 1000
+    ticks = itertools.count()
+    search = Search(_HiddenWall(), (0, {0xFFD8: 0, 0xD084: 0}), n, clock=lambda: next(ticks))
+    masks = np.zeros(n, np.int64)
+    lost = search.base(masks, 0)
+    assert NARROW_FIRST < 1000                    # the beam here takes about 2,000 ticks
+    _, lost, edits = repair(search, masks, _held(n), np.zeros((n, 8), np.float32), lost, n,
+                            max_edits=5, max_backtracks=1, max_window=300,
+                            stuck_budget=100_000, tiers=(TILE_ANIMATION,))
+    assert lost == n and edits[0]["edit"].startswith("write FFD8=7")
+    assert next(ticks) < 1500
+
+
+def test_a_sweeps_workers_are_charged_to_the_stuck_points_budget(monkeypatch):
+    # The workers' CPU is not this process's: 4 workers for 10 s are 40 of
+    # the budget's CPU-s, whatever else the stuck point does around them.
+    import scripts.repair_labels as rl
+
+    now = [0.0]
+    monkeypatch.setattr(rl.time, "time", lambda: now[0])
+    calls = []
+
+    def sweep(replayer, snapshot, cap, registers, workers, writes, at, judge_from, run,
+              deadline=None):
+        calls.append(deadline)
+        now[0] += 10.0
+        return [(0, tuple(values[0] for _, values in registers))]
+
+    n = 1000
+    search = rl.Search(_HiddenWall(), (0, {0xFFD8: 0, 0xD084: 0, 0xFFD3: 0, 0xFFD4: 0}), n,
+                       clock=lambda: 0.0)
+    masks = np.zeros(n, np.int64)
+    lost = search.base(masks, 0)
+    search.deadline = 100.0
+    assert rl.resync(search, masks, lost, n, (rl.RANDOM,), workers=4, sweep=sweep) is None
+    assert len(calls) == 3                                  # 40 + 40 + 40 > 100
+    assert calls[:2] == [100.0 / 4, 10.0 + 60.0 / 4]       # each told what is left
+
+
 def test_a_costly_resync_comes_before_widening_the_window(monkeypatch):
     # Window 1 (Mt. Moon): widening to 600 and 1,200 frames used the whole
     # budget, so the random tier (a minute's sweep on workers) never ran.
@@ -786,24 +833,21 @@ def test_every_tiers_registers_are_swept_before_any_tier_whole():
     search = Search(_HiddenWall(), _pikachu(), n)
     masks = np.zeros(n, np.int64)
     lost = search.base(masks, 0)
-    deadlines, gain = [], [True]
+    gain = [True]
 
     def sweep(replayer, snapshot, cap, registers, workers, writes, at, judge_from, run,
               deadline=None):
         import itertools
 
-        deadlines.append(deadline)
         addresses = [a for a, _ in registers]
         combos = list(itertools.product(*[list(values) for _, values in registers]))
         sizes.append(len(combos))
         fixed = [c for c in combos if gain[0] and dict(zip(addresses, c)).get(0xD185) == 0x4A]
         return [(lost + 600, c) for c in fixed] + [(lost, c) for c in combos if c not in fixed]
 
-    search.deadline = search.clock() + 1000
     found = resync(search, masks, lost, n, (RANDOM, PARTY_DVS), sweep=sweep)
     assert found.what.startswith("write D185=74")
     assert sizes == [256, 256, 256, 256]
-    assert len(set(deadlines)) == 1                       # one budget for all of them
     sizes.clear()
     gain[0] = False
     assert resync(search, masks, lost, n, (RANDOM, PARTY_DVS), sweep=sweep) is None

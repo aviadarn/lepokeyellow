@@ -82,6 +82,7 @@ TIERS = {"tile": TILE_ANIMATION, "menu": MENU_CURSOR, "badges": BADGES, "random"
 # the judge forgives a tile off has decided its step (22,760: 120 frames).
 RESYNC_LEADS = (40, 160, 640)
 PARTIAL_TIES = 32   # writes a tier ties furthest short of MARGIN, played for nearness
+NARROW_FIRST = 330  # CPU-s for the narrow beam before the resyncs: 9 in 10 of its finds took less
 IN_PROCESS = 1000   # tiers this small are searched here, larger ones on workers
 WHOLE_MAX = 65_536  # ... and swept whole only up to this many combinations
 
@@ -300,15 +301,20 @@ def resync(search: Search, masks: np.ndarray, lost: int, limit: int, tiers,
     WHOLE_MAX, at the nearest lead. The furthest-reaching write is kept
     (ties: the smallest change from the values the emulator has there)."""
     cap = min(search.limit, lost + HORIZON)
-    deadline = None
 
     def swept(registers, snapshot, at):
-        return sweep(search.rep, snapshot[1], cap, registers, workers, search.writes,
-                     at, search.judge_from, search.run, deadline=deadline)
-
-    def spent():
-        if deadline is not None and time.time() > deadline:
-            search.deadline = search.clock() - 1      # the sweeps spent the budget
+        # The workers' CPU is not this process's: a sweep is told the wall
+        # clock the budget left allows it, and charged what it took.
+        if search.out_of_time():
+            return []
+        until, started = None, time.time()
+        if search.deadline is not None:
+            until = started + (search.deadline - search.clock()) / workers
+        out = sweep(search.rep, snapshot[1], cap, registers, workers, search.writes,
+                    at, search.judge_from, search.run, deadline=until)
+        if search.deadline is not None:
+            search.deadline -= (time.time() - started) * workers
+        return out
 
     def write(tier, combo, at):
         return "write " + " ".join(f"{a:04X}={v}" for (a, _), v in zip(tier, combo)) + f" @{at}"
@@ -385,12 +391,8 @@ def resync(search: Search, masks: np.ndarray, lost: int, limit: int, tiers,
                 if sweep is None:
                     from scripts.rng_sync import find_state as sweep
                 # The workers read the replayer's labels: the ones being
-                # repaired, not the last candidate played. Their CPU is not
-                # this process's, so the stuck budget left is turned into a
-                # wall-clock deadline, one for all of this loss's sweeps.
+                # repaired, not the last candidate played.
                 search.rep.masks = masks
-                if deadline is None and search.deadline is not None:
-                    deadline = time.time() + max(search.deadline - search.clock(), 0) / workers
                 # One register at a time, the others at the best values so far
                 # (the random bytes: hRandomAdd decides an encounter, then
                 # hRandomSub its species).
@@ -402,7 +404,6 @@ def resync(search: Search, masks: np.ndarray, lost: int, limit: int, tiers,
                         break
                     ranked += part
                     chosen = list(min(part, key=lambda r: (-r[0], change(r[1], now)))[1])
-                spent()
             found = pick(tier, now, ranked, total, started, at)
             if found is not None:
                 return found
@@ -417,11 +418,10 @@ def resync(search: Search, masks: np.ndarray, lost: int, limit: int, tiers,
     # Every combination last: the random bytes' 65,536 take about 8 minutes,
     # which would leave the rest no time.
     for tier, now, ranked, total, snapshot, at in whole:
-        if search.out_of_time() or (deadline is not None and time.time() >= deadline):
+        if search.out_of_time():
             break
         started = time.time()
         ranked = ranked + swept(tier, snapshot, at)
-        spent()
         found = pick(tier, now, ranked, total, started, at)
         if found is not None:
             return found
@@ -487,11 +487,12 @@ def repair(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.nd
         # take half an hour, and has rarely found an edit.
         w = window
         while True:
-            # The narrow beam gets half of what is left while resyncs wait:
-            # in a battle's text it can take a whole budget by itself.
+            # The narrow beam gets half of what is left while resyncs wait,
+            # NARROW_FIRST at most: in a battle's text it can take a whole
+            # budget by itself.
             full = search.deadline
             if w == window and tiers and full is not None:
-                search.deadline = search.clock() + (full - search.clock()) / 2
+                search.deadline = search.clock() + min((full - search.clock()) / 2, NARROW_FIRST)
             found = beam(search, m, held_p, onset_p, at, limit, width, depth, w, cap,
                          exclude, avoid)
             search.deadline = full
