@@ -77,8 +77,21 @@ def PARTY_DVS(memory) -> tuple:
                  for k in range(min(int(memory[PARTY_COUNT]), 6)) for i in range(2))
 
 
+IN_BATTLE, ENEMY_STATS_AT = 0xD056, 0xCFF5       # wIsInBattle, wEnemyMonAttack
+
+
+def ENEMY_STATS(memory) -> tuple:
+    """In a battle, the enemy's attack, defense, speed and special (the low
+    byte of each): worked out from DVs rolled at the encounter and shown
+    only by the damage and the turns (RATTATA's attack at 24,859). Not
+    worked out again in the battle, so they are written, not the DVs."""
+    if not memory[IN_BATTLE]:
+        return ()
+    return tuple((ENEMY_STATS_AT + 2 * k + 1, range(256)) for k in range(4))
+
+
 TIERS = {"tile": TILE_ANIMATION, "menu": MENU_CURSOR, "badges": BADGES, "random": RANDOM,
-         "dvs": PARTY_DVS}
+         "dvs": PARTY_DVS, "enemy": ENEMY_STATS}
 # Frames before the loss a write goes in: just before it, and before an NPC
 # the judge forgives a tile off has decided its step (22,760: 120 frames).
 RESYNC_LEADS = (40, 160, 640)
@@ -284,7 +297,8 @@ def beam(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.ndar
 
 
 def parse_tiers(text: str) -> tuple:
-    """`--resync`: tier names, comma separated (tile, menu, badges, random, dvs), or none."""
+    """`--resync`: tier names, comma separated (tile, menu, badges, random, dvs, enemy), or
+    none."""
     if text.strip() in ("", "none"):
         return ()
     names = [t.strip() for t in text.split(",")]
@@ -735,9 +749,9 @@ def main() -> None:
                         help="frames before the loss of sync that edits may touch")
     parser.add_argument("--max-window", type=int, default=2400)
     parser.add_argument("--cap", type=int, default=400, help="edits tried per member per round")
-    parser.add_argument("--resync", default="tile,random,dvs",
+    parser.add_argument("--resync", default="tile,random,dvs,enemy",
                         help="hidden-state tiers to try where no edit helps: tile, menu, badges, "
-                             "random, dvs (the party's), or none")
+                             "random, dvs (the party's), enemy (its stats, in a battle), or none")
     parser.add_argument("--rebuild", action="store_true",
                         help="anchored runs: set the party and bag the window's own screens show")
     parser.add_argument("--stuck-budget", type=float, default=None,

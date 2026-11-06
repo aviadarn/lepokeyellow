@@ -849,6 +849,18 @@ def test_the_dv_tier_has_two_bytes_for_each_party_member():
     assert len(PARTY_DVS({0xD162: 0xFF})) == 12           # a count not set yet: six at most
 
 
+def test_the_enemy_tier_has_its_stats_only_in_a_battle():
+    # 24,859: the video's RATTATA tackles Pikachu for 3, the emulator's for
+    # 5 -- its attack (9) came from DVs rolled at the encounter, a thousand
+    # frames back; written 8, the battle plays on.
+    from scripts.repair_labels import ENEMY_STATS, parse_tiers
+
+    assert parse_tiers("enemy") == (ENEMY_STATS,)
+    assert ENEMY_STATS({0xD056: 1}) == ((0xCFF6, range(256)), (0xCFF8, range(256)),
+                                        (0xCFFA, range(256)), (0xCFFC, range(256)))
+    assert ENEMY_STATS({0xD056: 0}) == ()
+
+
 def _pikachu(memory=None):
     # 20,281: "PIKACHU grew to level 6!" shows DEFENSE 9; DVs 0x4E 0x5C give 10.
     return (0, {0xFFD8: 0, 0xD084: 0, 0xFFD3: 117, 0xFFD4: 111,
