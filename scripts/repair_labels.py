@@ -161,6 +161,12 @@ class Search:
             v, share, text = out
             if v >= stop_at:
                 return done(stop_at)
+            if share is None:
+                # A video frame that did not snap (a battle's flash) is not
+                # judged: it neither loses sync nor keeps it.
+                if record and keyed:
+                    self.keys[v] = self.rep.state_key()
+                continue
             if cost_from is not None and v >= cost_from:
                 if not started and v > cost_from:
                     cost += sum(self.base_cost.get(u, 0.0) for u in range(cost_from, v))

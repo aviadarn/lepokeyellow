@@ -487,6 +487,34 @@ def test_writes_short_of_the_margin_are_completed_nearest_the_video_first(monkey
     assert 65536 not in sizes
 
 
+class _Noisy(_HiddenWall):
+    """Video frames 300-359: every other one did not snap (a battle's flash),
+    and with `wrong` the emulator is out of sync from 300 on."""
+
+    def __init__(self, wrong=False):
+        super().__init__()
+        self.wrong = wrong
+
+    def step(self):
+        from scripts.sync_opening import TEXT_LIMIT
+
+        v = self.e
+        self.e += 1
+        if 300 <= v < 360 and v % 2:
+            return v, None, None
+        return v, 1.0, TEXT_LIMIT if self.wrong and v >= 300 else 0
+
+
+def test_a_frame_the_video_cannot_judge_neither_loses_nor_keeps_sync():
+    from scripts.repair_labels import Search
+
+    n = 1000
+    masks = np.zeros(n, np.int64)
+    assert Search(_Noisy(), (0, {0xFFD8: 0, 0xD084: 0}), n).base(masks, 0) == n
+    # 20 judged frames out of sync, with frames not judged between them: lost.
+    assert Search(_Noisy(wrong=True), (0, {0xFFD8: 0, 0xD084: 0}), n).base(masks, 0) == 300
+
+
 def test_resync_finds_the_write_that_passes_a_wall():
     from scripts.repair_labels import TILE_ANIMATION, Search, repair
 

@@ -37,6 +37,12 @@ def set_rng(pyboy, add: int, sub: int) -> None:
     pyboy.memory[RANDOM_SUB] = sub
 
 
+def _window(video, first: int, last: int):
+    """Video frames [first, last) for the workers, from frame 0, with which of
+    them are not judged when `video` is a window that knows."""
+    return video.rebased(first, last) if hasattr(video, "rebased") else video[first:last]
+
+
 def _matching(job) -> list[tuple[int, int]]:
     blob, tracker, video, masks, colours, slack, patience, horizon, share, values = job
     os.nice(19)
@@ -51,6 +57,8 @@ def _matching(job) -> list[tuple[int, int]]:
             if step is None:
                 continue
             _, frame_share, text = step
+            if frame_share is None:
+                continue
             if frame_share < share or text is None or text >= TEXT_LIMIT:
                 break
         else:
@@ -71,7 +79,7 @@ def find_rng(replayer: Replayer, snapshot: tuple, horizon: int, values=None,
     # Only the video and labels the horizon reads, re-indexed from `first`.
     first = max(e + offset - replayer.slack - TEXT_SLACK, 0)
     last = e + offset + horizon + replayer.slack + TEXT_SLACK + 1
-    video, masks = replayer.video[first:last], replayer.masks[first:last]
+    video, masks = _window(replayer.video, first, last), replayer.masks[first:last]
     tracker = (e, offset - first, streak, pending, held)
     chunks = [values[i::workers] for i in range(workers)]
     jobs = [(blob, tracker, video, masks, replayer.snapper.colours, replayer.slack,
@@ -102,6 +110,8 @@ def _reaches(job) -> list[tuple[int, tuple]]:
             v, share, text = step
             if v >= stop:
                 break
+            if share is None:                 # a video frame that did not snap
+                continue
             if not in_sync(share, text) and v >= judge_from:
                 bad += 1
                 first_bad = v if first_bad is None else first_bad
@@ -130,7 +140,7 @@ def find_state(replayer: Replayer, snapshot: tuple, cap: int, registers, workers
     at = e + offset if at is None else at
     first = max(e + offset - replayer.slack - TEXT_SLACK, 0)
     last = cap + replayer.slack + TEXT_SLACK + 1
-    video, masks = replayer.video[first:last], replayer.masks[first:last]
+    video, masks = _window(replayer.video, first, last), replayer.masks[first:last]
     tracker = (e, offset - first, streak, pending, held)
     shifted = {f - first: pairs for f, pairs in (writes or {}).items() if first <= f < last}
     addresses = tuple(a for a, _ in registers)

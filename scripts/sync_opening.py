@@ -42,6 +42,10 @@ from poke.video import Snapper, correct
 
 ROM = "pokeyellow.gbc"
 SYNC_SHARE = 0.98
+# A video frame with more of its pixels far from every palette colour than
+# the judge forgives is not judged: the first wild battle's flash and wipe
+# (23,952) starved the encoder, up to 39 % of a frame.
+SNAP_BAD_MAX = 1 - SYNC_SHARE
 # The share alone passed a player named K where the video says RED: a name,
 # a menu cursor or one word is under 2 % of the screen. So text is judged on
 # its own, in 8x8 patches (one font tile) that are all paper and ink in both
@@ -75,6 +79,20 @@ class VideoWindow:
     def __init__(self, h5, first: int, count: int):
         self.first = first
         self.frames = video_frames(h5, first, count)
+        self.bad = (np.asarray(h5["snap_bad"][first:first + len(self.frames)], np.float32)
+                    if "snap_bad" in h5 else np.zeros(len(self.frames), np.float32))
+
+    def unjudged(self, v: int) -> bool:
+        """Whether video frame `v` snapped too badly to judge (`SNAP_BAD_MAX`)."""
+        return bool(self.bad[v - self.first] > SNAP_BAD_MAX)
+
+    def rebased(self, first: int, last: int) -> "VideoWindow":
+        """Frames [first, last) as a window of their own, from frame 0: what a
+        sweep's workers are sent."""
+        out = VideoWindow.__new__(VideoWindow)
+        out.first, out.frames = 0, self[first:last]
+        out.bad = self.bad[first - self.first:last - self.first]
+        return out
 
     def __len__(self) -> int:
         return self.first + len(self.frames)
@@ -309,8 +327,9 @@ class Replayer:
 
     def step(self):
         """Tick one frame: (video frame, match share and `text_mismatch_near`
-        at the tracked offset -- None when the share already failed), or
-        None when that frame has no video neighbours to compare with."""
+        at the tracked offset -- None when the share already failed; both
+        None when the video frame is not judged), or None when that frame
+        has no video neighbours to compare with."""
         v = self.e + self.offset
         self.pad.set(int(self.masks[v]) if 0 <= v < len(self.masks) else 0)
         for address, value in self.writes.get(v, ()):
@@ -319,6 +338,8 @@ class Replayer:
         self.e += 1
         if not self.slack <= v < len(self.video) - self.slack:
             return None
+        if hasattr(self.video, "unjudged") and self.video.unjudged(v):
+            return v, None, None
         frame = self.frame()
         scores = {j: match(frame, self.video[v + j]) for j in range(-self.slack, self.slack + 1)}
         best = max(scores, key=lambda j: (scores[j], -abs(j)))

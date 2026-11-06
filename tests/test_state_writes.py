@@ -94,3 +94,41 @@ def test_a_video_window_reads_only_its_frames_by_absolute_index():
     assert np.array_equal(window[62:70], full[62:70])
     with pytest.raises(IndexError):
         window[59]
+
+
+def _noisy_window(first=0, count=20):
+    from scripts.sync_opening import SNAP_BAD_MAX, VideoWindow
+
+    refs = np.arange(20, dtype=np.int32)
+    uframes = np.full((20, 144, 160), 3, np.uint8)
+    bad = np.zeros(20, np.float32)
+    bad[8], bad[9] = 0.39, SNAP_BAD_MAX
+    return VideoWindow({"frame_ref": refs, "uframes": uframes, "snap_bad": bad}, first, count)
+
+
+def test_a_frame_whose_video_did_not_snap_is_not_judged():
+    # 23,952: the first wild battle's flash and wipe starved the encoder, up
+    # to 39 % of a frame's pixels far from every palette colour; the judge
+    # forgives 2 %.
+    window = _noisy_window()
+    assert window.unjudged(8) and not window.unjudged(9) and not window.unjudged(7)
+    replayer = Replayer(_FakePyBoy(), Snapper(COLOURS), window, np.zeros(20, np.int64), 0)
+    out = [replayer.step() for _ in range(12)]
+    assert out[8] == (8, None, None)
+    assert out[7][:2] == (7, 1.0) and out[9][:2] == (9, 1.0)
+
+
+def test_a_rebased_video_window_keeps_which_frames_are_not_judged():
+    window = _noisy_window(5, 15)
+    part = window.rebased(6, 14)
+    assert len(part) == 8
+    assert np.array_equal(part[0], window[6]) and np.array_equal(part[7], window[13])
+    assert part.unjudged(2) and not part.unjudged(3)
+
+
+def test_a_window_without_snap_figures_judges_every_frame():
+    from scripts.sync_opening import VideoWindow
+
+    refs = np.arange(10, dtype=np.int32)
+    window = VideoWindow({"frame_ref": refs, "uframes": np.zeros((10, 144, 160), np.uint8)}, 0, 10)
+    assert not any(window.unjudged(v) for v in range(10))
