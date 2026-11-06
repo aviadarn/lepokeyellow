@@ -46,6 +46,11 @@ SYNC_SHARE = 0.98
 # the judge forgives is not judged: the first wild battle's flash and wipe
 # (23,952) starved the encoder, up to 39 % of a frame.
 SNAP_BAD_MAX = 1 - SYNC_SHARE
+# Colours of the table this close (largest channel difference: one step of
+# the Game Boy's 5-bit scale) are one colour to the judge: the video's
+# colour correction and codec put the same pixel either side (the Town Map
+# at 44,414: the emulator's (8, 8, 8) against the video's (0, 0, 0)).
+SAME_COLOUR = 8
 # The share alone passed a player named K where the video says RED: a name,
 # a menu cursor or one word is under 2 % of the screen. So text is judged on
 # its own, in 8x8 patches (one font tile) that are all paper and ink in both
@@ -110,6 +115,18 @@ class VideoWindow:
 
 def match(a: np.ndarray, b: np.ndarray) -> float:
     return float((a == b).mean())
+
+
+def colour_classes(colours: np.ndarray) -> np.ndarray:
+    """(256,) per colour index: the lowest index of the colours linked to it
+    by steps of at most SAME_COLOUR; indices past the table are their own."""
+    colours = np.asarray(colours, np.int32)
+    same = np.arange(256)
+    for i in range(len(colours)):
+        for j in range(i):
+            if np.abs(colours[i] - colours[j]).max() <= SAME_COLOUR:
+                same[same == same[i]] = same[j]
+    return same.astype(np.uint8)
 
 
 def text_classes(colours: np.ndarray) -> np.ndarray:
@@ -312,6 +329,10 @@ class Replayer:
                  offset: int, slack: int = 2, patience: int = 3):
         self.pyboy, self.video, self.masks, self.snapper = pyboy, video, masks, snapper
         self.lut = emulator_lut(snapper)
+        # The judge's colours (`colour_classes`); the offset tracker keeps to
+        # exact ones, which the labels were repaired along.
+        self.same = colour_classes(snapper.colours)
+        self._seen: dict[int, np.ndarray] = {}
         self.classes = text_classes(snapper.colours)
         self.pad = Pad(pyboy)
         self.slack, self.patience = slack, patience
@@ -351,10 +372,20 @@ class Replayer:
                 self.streak = 0
         else:
             self.streak = 0
-        if scores[0] < SYNC_SHARE:
-            return v, scores[0], None
-        return v, scores[0], text_mismatch_near(frame, self.video, v, self.classes,
-                                                tiled=tile_aligned(self.pyboy))
+        share = match(self.same[frame], self._classes(v))
+        if share < SYNC_SHARE:
+            return v, share, None
+        return v, share, text_mismatch_near(frame, self.video, v, self.classes,
+                                            tiled=tile_aligned(self.pyboy))
+
+    def _classes(self, v: int) -> np.ndarray:
+        frame = self._seen.get(v)
+        if frame is None:
+            frame = self._seen[v] = self.same[self.video[v]]
+            if len(self._seen) > 64:
+                for old in sorted(self._seen)[:32]:
+                    del self._seen[old]
+        return frame
 
     def state_key(self) -> bytes:
         """A digest of what decides the frames to come: VRAM, WRAM, OAM,

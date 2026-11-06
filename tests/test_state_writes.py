@@ -132,3 +132,26 @@ def test_a_window_without_snap_figures_judges_every_frame():
     refs = np.arange(10, dtype=np.int32)
     window = VideoWindow({"frame_ref": refs, "uframes": np.zeros((10, 144, 160), np.uint8)}, 0, 10)
     assert not any(window.unjudged(v) for v in range(10))
+
+
+def test_colours_one_step_apart_are_one_colour_to_the_judge():
+    # 44,414, the Town Map: every pixel the judge counted wrong was the
+    # emulator's (8, 8, 8) against the video's (0, 0, 0).
+    from scripts.sync_opening import colour_classes
+
+    colours = np.array([(0, 0, 0), (8, 8, 8), (248, 136, 0), (248, 144, 0), (248, 152, 0),
+                        (0, 168, 248), (0, 136, 248), (24, 24, 24)], np.uint8)
+    same = colour_classes(colours)
+    assert same[0] == same[1]
+    assert same[2] == same[3] == same[4]                 # a chain of single steps
+    assert same[5] != same[6] and same[1] != same[7]     # 32 and 16 apart: two colours
+    assert same[255] == 255
+
+
+def test_the_judge_matches_near_black_with_black():
+    pyboy = _FakePyBoy()
+    pyboy.screen = type("Black", (), {"ndarray": np.zeros((144, 160, 4), np.uint8)})()
+    video = np.full((20, 144, 160), 1, np.uint8)          # (8, 8, 8): codec-dark black
+    replayer = Replayer(pyboy, Snapper(COLOURS), video, np.zeros(20, np.int64), 0)
+    out = [replayer.step() for _ in range(6)]
+    assert out[4][1] == 1.0
