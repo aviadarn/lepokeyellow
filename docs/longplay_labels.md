@@ -87,14 +87,21 @@ points it solved, the median took 24 CPU-seconds and the 90th percentile 329.
 There the flower and water tiles animate out of phase: the two emulators
 disagree on a few lag frames earlier, and the animation runs on a frame
 counter (`0xFFD8`, `0xD084`). No button reaches that, so where no edit
-helps the repair now writes hidden state. It tries the tile counters (168
-values), then the random bytes and the party's DVs (two bytes a member),
-one byte at a time (256 values each, seconds); all 65,536 random pairs only
-after every byte has failed (about 8 minutes on 4 workers), and no tier is
-ever swept whole past 65,536 -- all before widening its window: a beam over 1,200 or 2,400 frames takes up to
-half an hour, and across the runs so far found an edit 2 times in 17. A write is recorded with the labels (`state_writes`), every
-replay applies it, and the frames after it are `verified_resync`, never
-`verified`.
+helps the repair now writes hidden state, 40, 160 and 640 frames before the
+loss. It tries the tile counters (168 values), then, one byte at a time
+(256 values each, seconds), the random bytes, the party's DVs (two bytes a
+member) and, in a battle, the enemy's four stats. A write that gains a few
+frames but less than the 30 that count is kept: the ones tied furthest are
+played for how near the video they stay, and the narrow beam runs on from
+the nearest (a write and an edit together). All 65,536 random pairs come
+only after that (about 8 minutes on 4 workers), and no tier is ever swept
+whole past 65,536 -- all before widening its window: a beam over 1,200 or
+2,400 frames takes up to half an hour, and across the runs so far found an
+edit 2 times in 17. The narrow beam gets 330 CPU-s before the writes (9 in
+10 of its finds took less); a sweep's workers are charged the CPU they
+used, not the hours the Mac slept. A write is recorded with the labels
+(`state_writes`), every replay applies it, and the frames after it are
+`verified_resync`, never `verified`.
 
 From the code's own verified labels, one more unattended run wrote the tile
 counters at 13,008 (`0xFFD8` = 11, `0xD084` = 2) and went on, through Oak's lab, the
@@ -105,7 +112,31 @@ with the writes (`results/repair_poweron_resync.json`,
 `results/sync_opening_resync.json`). It stops at "PIKACHU grew to level 6!":
 the video shows DEFENSE 9, the emulator 10. Pikachu's DVs, its hidden
 stats, were rolled when Oak caught it at 3:15, and nothing on screen showed
-them until now. The next tier to add is the party's DV bytes (`0xD185`).
+them until now.
+
+From there one more chain of runs, on 2026-11-05, reached video frame
+34,712 (9 min 39 s), confirmed by a fresh replay
+(`results/repair_poweron_dvs.json`, `results/repair_poweron_npc.json`).
+Each wall it stopped at needed one more kind of fix, now part of the search:
+- 20,281: Pikachu's defense DV written (14 → 10, the nearest that shows
+  DEFENSE 9).
+- 22,760, Oak's lab: the video's player talks to a girl who, in the
+  emulator, had stepped down a tile 120 frames before -- unseen, a sprite
+  the judge forgives. A tile-counter write 640 frames back keeps her
+  beside the player, and an A 32 frames earlier talks to her: a write and
+  an edit together.
+- 23,952, the first wild battle (Route 1): the flash and the wipe starved
+  the encoder, up to 39 % of a frame's pixels far from every palette colour
+  (`snap_bad`). Such a frame is now played but not judged.
+- 24,071: the video's RATTATA, the emulator's PIDGEY -- the random bytes
+  written before the encounter's roll at 23,841.
+- 24,859: RATTATA tackles for 3 in the video, 5 in the emulator. Its attack
+  (9) came from DVs rolled at the encounter, and a battle never works stats
+  out again: the enemy's attack is written, 8.
+
+It stops at the blackboard of the Pokémon school in Viridian, where the
+video's cursor goes PAR, PSN, SLP, BRN and the labels' stays on PAR: a
+DOWN where the player pressed UP, and more presses to follow.
 
 The random numbers part too: from 2:36 Pallet Town's NPCs stand on the same
 tiles but face other ways, which the judge forgives (a sprite is ~1 % of the
@@ -119,7 +150,9 @@ forgives three things:
 - a run of up to 19 frames out of sync (20 in a row is a loss);
 - text up to 12 frames early or late, tile by tile;
 - the first 150 frames, the boot screens of the two emulators, which are
-  played but not judged.
+  played but not judged;
+- video frames whose own pixels did not snap to the palette (`snap_bad`
+  over 2 %: a battle's flash, a wipe), played but not judged either.
 
 Nor does it mean that each key is the one the player pressed. The options menu, for one, is matched by presses the
 player probably did not make. Nor can it tell apart buttons with the same
@@ -219,6 +252,8 @@ uv run python -m scripts.repair_labels --name poweron_generic --frames 18000 \
     --only-if-better --stuck-budget 1800  # from v3's labels; stops at 13,048 (~90 min)
 uv run python -m scripts.repair_labels --name poweron_resync --buttons buttons_repaired \
     --frames 24000 --only-if-better --stuck-budget 1800  # writes at 13,008; stops at 20,281 (~66 min)
+uv run python -m scripts.repair_labels --name poweron_npc --buttons buttons_repaired \
+    --frames 36000 --only-if-better --stuck-budget 1800  # run again after each new fix; stops at 34,712
 uv run python -m scripts.sync_opening --buttons buttons_repaired
 uv run python -m scripts.export_video
 
