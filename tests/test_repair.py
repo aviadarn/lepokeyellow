@@ -403,6 +403,45 @@ class _HiddenWall:
         return v, 1.0, TEXT_LIMIT if stuck else 0
 
 
+def _leads(lost=300):
+    """How many write frames the resyncs try before a loss at `lost`."""
+    from scripts.repair_labels import RESYNC_LEADS
+
+    return len({max(lost - lead, 0) for lead in RESYNC_LEADS})
+
+
+class _Reloaded(_HiddenWall):
+    """38,174 in Pallet Town: the water's tile is drawn from a counter only
+    a write between 200 and 240 reaches -- before, the game sets the counter
+    itself (at 200); after, the water has already turned (at 240). Out of
+    sync from 300 unless the counter held 9 at 240."""
+
+    def step(self):
+        from scripts.sync_opening import TEXT_LIMIT
+
+        v = self.e
+        if v == 200:
+            self.memory[0xFFD8] = 0
+        for address, value in self.writes.get(v, ()):
+            self.memory[address] = value
+        if v == 240:
+            self.memory["water"] = int(self.memory[0xFFD8] == 9)
+        self.e += 1
+        return v, 1.0, TEXT_LIMIT if v >= 300 and not self.memory["water"] else 0
+
+
+def test_a_write_can_go_in_80_frames_before_the_loss():
+    from scripts.repair_labels import Search, resync
+
+    n = 1000
+    search = Search(_Reloaded(), (0, {0xFFD8: 0, 0xD084: 0, "water": 0}), n)
+    masks = np.zeros(n, np.int64)
+    lost = search.base(masks, 0)
+    assert lost == 300
+    found = resync(search, masks, lost, n, (((0xFFD8, range(21)),),))
+    assert found is not None and found.what == "write FFD8=9 @220"
+
+
 class _LateNpc(_HiddenWall):
     """22,760 in Oak's lab: the girl steps away 120 frames before the player
     talks to her, unless the random byte holds a `still` value at frame 200
@@ -693,7 +732,7 @@ def test_a_sweep_is_not_charged_the_time_the_mac_slept(monkeypatch):
     # 22,760, second try: one sweep took 974 s, the Mac asleep for most of
     # it; charged that times 4 workers, the stuck point's budget was gone.
     calls = _charged_sweeps(monkeypatch, cpu_per_sweep=4.0, slept_per_sweep=1000.0)
-    assert len(calls) == 2 * 3 + 1               # every lead's registers, then the whole tier
+    assert len(calls) == 2 * _leads() + 1        # every lead's registers, then the whole tier
 
 
 def test_a_costly_resync_comes_before_widening_the_window(monkeypatch):
@@ -824,7 +863,7 @@ def test_a_large_tier_falls_back_to_every_combination():
     found = resync(search, masks, lost, n, (RANDOM,), sweep=_register_sweep(
         lambda c: lost + 600 if c == (3, 5) else lost, sizes))
     assert found.what.startswith("write FFD3=3 FFD4=5 @260")         # at the nearest lead
-    assert sizes == [256] * 2 * 3 + [65536]                        # three leads, then whole
+    assert sizes == [256] * 2 * _leads() + [65536]                 # every lead, then whole
 
 
 def test_a_one_register_large_tier_is_swept_once_a_lead():
@@ -836,7 +875,7 @@ def test_a_one_register_large_tier_is_swept_once_a_lead():
     lost = search.base(masks, 0)
     assert resync(search, masks, lost, n, (((0xC000, range(2000)),),),
                   sweep=_register_sweep(lambda c: lost, sizes)) is None
-    assert sizes == [2000] * 3
+    assert sizes == [2000] * _leads()
 
 
 def test_the_dv_tier_has_two_bytes_for_each_party_member():
@@ -908,7 +947,7 @@ def test_every_tiers_registers_are_swept_before_any_tier_whole():
     sizes.clear()
     gain[0] = False
     assert resync(search, masks, lost, n, (RANDOM, PARTY_DVS), sweep=sweep) is None
-    assert sizes == [256] * 4 * 3 + [65536, 65536]
+    assert sizes == [256] * 4 * _leads() + [65536, 65536]
 
 
 def test_a_tier_of_more_than_65536_combinations_is_never_swept_whole():
@@ -921,13 +960,13 @@ def test_a_tier_of_more_than_65536_combinations_is_never_swept_whole():
     three = ((0xC000, range(64)), (0xC001, range(64)), (0xC002, range(64)))   # 262,144
     assert resync(search, masks, lost, n, (three,),
                   sweep=_register_sweep(lambda c: lost, sizes)) is None
-    assert sizes == [64] * 3 * 3
+    assert sizes == [64] * 3 * _leads()
     sizes.clear()
     search = Search(_HiddenWall(), _pikachu({0xD162: 6, **{0xD185 + 44 * k + i: 0 for k in range(6) for i in range(2)}}), n)     # 2^96: never even listed
     lost = search.base(masks, 0)
     assert resync(search, masks, lost, n, (PARTY_DVS,),
                   sweep=_register_sweep(lambda c: lost, sizes)) is None
-    assert sizes == [256] * 12 * 3
+    assert sizes == [256] * 12 * _leads()
 
 
 def test_a_wall_keeps_its_budget_through_backtracking():

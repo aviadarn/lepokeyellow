@@ -92,9 +92,11 @@ def ENEMY_STATS(memory) -> tuple:
 
 TIERS = {"tile": TILE_ANIMATION, "menu": MENU_CURSOR, "badges": BADGES, "random": RANDOM,
          "dvs": PARTY_DVS, "enemy": ENEMY_STATS}
-# Frames before the loss a write goes in: just before it, and before an NPC
-# the judge forgives a tile off has decided its step (22,760: 120 frames).
-RESYNC_LEADS = (40, 160, 640)
+# Frames before the loss a write goes in: just before it, and further back,
+# doubling, before what the judge forgives has decided it -- an NPC a tile
+# off (22,760: 120 frames); the water's turn, whose counter only a write 60
+# to 110 frames back reaches (38,174).
+RESYNC_LEADS = (40, 80, 160, 320, 640)
 PARTIAL_TIES = 32   # writes a tier ties furthest short of MARGIN, played for nearness
 # CPU-s for the narrow beam before the resyncs: 9 in 10 of its finds took
 # under 330, the blackboard at 34,712 took 424.

@@ -87,8 +87,8 @@ points it solved, the median took 24 CPU-seconds and the 90th percentile 329.
 There the flower and water tiles animate out of phase: the two emulators
 disagree on a few lag frames earlier, and the animation runs on a frame
 counter (`0xFFD8`, `0xD084`). No button reaches that, so where no edit
-helps the repair now writes hidden state, 40, 160 and 640 frames before the
-loss. It tries the tile counters (168 values), then, one byte at a time
+helps the repair now writes hidden state, 40, 80, 160, 320 and 640 frames
+before the loss. It tries the tile counters (168 values), then, one byte at a time
 (256 values each, seconds), the random bytes, the party's DVs (two bytes a
 member) and, in a battle, the enemy's four stats. A write that gains a few
 frames but less than the 30 that count is kept: the ones tied furthest are
@@ -134,9 +134,13 @@ Each wall it stopped at needed one more kind of fix, now part of the search:
   (9) came from DVs rolled at the encounter, and a battle never works stats
   out again: the enemy's attack is written, 8.
 
-It stops at the blackboard of the Pokémon school in Viridian, where the
-video's cursor goes PAR, PSN, SLP, BRN and the labels' stays on PAR: a
-DOWN where the player pressed UP, and more presses to follow.
+- 34,712, the blackboard of the Pokémon school in Viridian: the video's
+  cursor goes PAR, PSN, SLP, BRN, the labels' stays on PAR. Three edits
+  the narrow beam finds in 424 CPU-s, more than it was given.
+
+It stops at 38,174 in Pallet Town (10 min 37 s), where the pond's water
+is a step of its turn off: only a tile-counter write 60 to 110 frames back
+puts it right, which none of the leads then tried (40, 160, 640) hit.
 
 The random numbers part too: from 2:36 Pallet Town's NPCs stand on the same
 tiles but face other ways, which the judge forgives (a sprite is ~1 % of the
@@ -253,7 +257,7 @@ uv run python -m scripts.repair_labels --name poweron_generic --frames 18000 \
 uv run python -m scripts.repair_labels --name poweron_resync --buttons buttons_repaired \
     --frames 24000 --only-if-better --stuck-budget 1800  # writes at 13,008; stops at 20,281 (~66 min)
 uv run python -m scripts.repair_labels --name poweron_npc --buttons buttons_repaired \
-    --frames 36000 --only-if-better --stuck-budget 1800  # run again after each new fix; stops at 34,712
+    --frames 54000 --only-if-better --stuck-budget 2400  # run again after each new fix; stops at 38,174
 uv run python -m scripts.sync_opening --buttons buttons_repaired
 uv run python -m scripts.export_video
 
