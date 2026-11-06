@@ -37,6 +37,7 @@ import argparse
 import itertools
 import json
 import math
+import resource
 import time
 from pathlib import Path
 
@@ -85,6 +86,12 @@ PARTIAL_TIES = 32   # writes a tier ties furthest short of MARGIN, played for ne
 NARROW_FIRST = 330  # CPU-s for the narrow beam before the resyncs: 9 in 10 of its finds took less
 IN_PROCESS = 1000   # tiers this small are searched here, larger ones on workers
 WHOLE_MAX = 65_536  # ... and swept whole only up to this many combinations
+
+
+def children_cpu() -> float:
+    """CPU-s used by this process's finished children: a sweep's workers."""
+    used = resource.getrusage(resource.RUSAGE_CHILDREN)
+    return used.ru_utime + used.ru_stime
 
 
 def latest(snapshots: list[tuple[int, tuple]], frame: int):
@@ -303,17 +310,18 @@ def resync(search: Search, masks: np.ndarray, lost: int, limit: int, tiers,
     cap = min(search.limit, lost + HORIZON)
 
     def swept(registers, snapshot, at):
-        # The workers' CPU is not this process's: a sweep is told the wall
-        # clock the budget left allows it, and charged what it took.
+        # The workers' CPU is not this process's: a sweep is told how long
+        # the budget left lets its workers run (on the clock that stops
+        # while the Mac sleeps), and charged the CPU they used.
         if search.out_of_time():
             return []
-        until, started = None, time.time()
+        until, used = None, children_cpu()
         if search.deadline is not None:
-            until = started + (search.deadline - search.clock()) / workers
+            until = time.monotonic() + (search.deadline - search.clock()) / workers
         out = sweep(search.rep, snapshot[1], cap, registers, workers, search.writes,
                     at, search.judge_from, search.run, deadline=until)
         if search.deadline is not None:
-            search.deadline -= (time.time() - started) * workers
+            search.deadline -= children_cpu() - used
         return out
 
     def write(tier, combo, at):

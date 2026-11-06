@@ -123,8 +123,9 @@ def find_state(replayer: Replayer, snapshot: tuple, cap: int, registers, workers
     sync (first of `run` frames out of sync, or `cap`): [(reach, values)],
     furthest first. `writes` are the state writes already made. Split over
     `workers` processes at nice 19, each with its own emulator, in small
-    chunks; past `deadline` (wall clock) no more chunks are taken, and the
-    values tried so far are ranked."""
+    chunks; past `deadline` (`time.monotonic`, which stops while the Mac
+    sleeps) no more chunks are taken, and the values tried so far are
+    ranked."""
     blob, (e, offset, streak, pending, held) = snapshot
     at = e + offset if at is None else at
     first = max(e + offset - replayer.slack - TEXT_SLACK, 0)
@@ -140,12 +141,12 @@ def find_state(replayer: Replayer, snapshot: tuple, cap: int, registers, workers
              replayer.patience, shifted, at - first, addresses, chunk, cap - first,
              judge_from - first, run, first) for chunk in chunks]
     ranked: list[tuple[int, tuple]] = []
-    if deadline is not None and time.time() > deadline:
+    if deadline is not None and time.monotonic() > deadline:
         return ranked
     with get_context("spawn").Pool(min(workers, len(jobs))) as pool:
         for part in pool.imap_unordered(_reaches, jobs):
             ranked.extend(part)
-            if deadline is not None and time.time() > deadline:
+            if deadline is not None and time.monotonic() > deadline:
                 pool.terminate()
                 break
     return sorted(ranked, key=lambda r: (-r[0], r[1]))

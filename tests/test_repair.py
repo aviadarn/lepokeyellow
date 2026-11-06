@@ -625,19 +625,23 @@ def test_the_narrow_beam_is_capped_while_resyncs_wait():
     assert next(ticks) < 1500
 
 
-def test_a_sweeps_workers_are_charged_to_the_stuck_points_budget(monkeypatch):
-    # The workers' CPU is not this process's: 4 workers for 10 s are 40 of
-    # the budget's CPU-s, whatever else the stuck point does around them.
+def _charged_sweeps(monkeypatch, cpu_per_sweep, slept_per_sweep):
+    """Sweep calls (the deadline each was given) under a 100 CPU-s budget,
+    when each sweep's workers use `cpu_per_sweep` CPU-s and the Mac sleeps
+    `slept_per_sweep` s during it."""
     import scripts.repair_labels as rl
 
-    now = [0.0]
-    monkeypatch.setattr(rl.time, "time", lambda: now[0])
-    calls = []
+    cpu, awake, wall, calls = [0.0], [0.0], [0.0], []
+    monkeypatch.setattr(rl, "children_cpu", lambda: cpu[0])
+    monkeypatch.setattr(rl.time, "monotonic", lambda: awake[0])
+    monkeypatch.setattr(rl.time, "time", lambda: wall[0])
 
     def sweep(replayer, snapshot, cap, registers, workers, writes, at, judge_from, run,
               deadline=None):
         calls.append(deadline)
-        now[0] += 10.0
+        cpu[0] += cpu_per_sweep
+        awake[0] += cpu_per_sweep / workers
+        wall[0] += cpu_per_sweep / workers + slept_per_sweep
         return [(0, tuple(values[0] for _, values in registers))]
 
     n = 1000
@@ -647,8 +651,21 @@ def test_a_sweeps_workers_are_charged_to_the_stuck_points_budget(monkeypatch):
     lost = search.base(masks, 0)
     search.deadline = 100.0
     assert rl.resync(search, masks, lost, n, (rl.RANDOM,), workers=4, sweep=sweep) is None
+    return calls
+
+
+def test_a_sweeps_workers_are_charged_to_the_stuck_points_budget(monkeypatch):
+    # The workers' CPU is not this process's: what they used is charged.
+    calls = _charged_sweeps(monkeypatch, cpu_per_sweep=40.0, slept_per_sweep=0.0)
     assert len(calls) == 3                                  # 40 + 40 + 40 > 100
     assert calls[:2] == [100.0 / 4, 10.0 + 60.0 / 4]       # each told what is left
+
+
+def test_a_sweep_is_not_charged_the_time_the_mac_slept(monkeypatch):
+    # 22,760, second try: one sweep took 974 s, the Mac asleep for most of
+    # it; charged that times 4 workers, the stuck point's budget was gone.
+    calls = _charged_sweeps(monkeypatch, cpu_per_sweep=4.0, slept_per_sweep=1000.0)
+    assert len(calls) == 2 * 3 + 1               # every lead's registers, then the whole tier
 
 
 def test_a_costly_resync_comes_before_widening_the_window(monkeypatch):

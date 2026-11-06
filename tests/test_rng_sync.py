@@ -91,5 +91,5 @@ def test_find_state_takes_no_chunk_past_its_deadline():
 
     ranked = find_state(Stub(), (b"", (0, 0, 0, 0, 0)), cap=8,
                         registers=((0xFFD3, range(256)),), workers=2, at=0,
-                        deadline=time.time() - 1)
+                        deadline=time.monotonic() - 1)     # the clock that stops in sleep
     assert ranked == []
