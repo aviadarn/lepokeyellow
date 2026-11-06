@@ -635,7 +635,7 @@ def test_the_narrow_beam_leaves_the_resyncs_half_the_budget():
 def test_the_narrow_beam_is_capped_while_resyncs_wait():
     # 22,760: half of 1,800 CPU-s went to a narrow beam that found nothing,
     # and the write + edit after the resyncs never ran. Nine in ten of the
-    # beam's finds took under 330 s.
+    # beam's finds took under 330 s (the blackboard at 34,712 took 424).
     import itertools
 
     from scripts.repair_labels import NARROW_FIRST, TILE_ANIMATION, Search, repair

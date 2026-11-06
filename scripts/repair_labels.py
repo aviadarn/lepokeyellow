@@ -96,7 +96,9 @@ TIERS = {"tile": TILE_ANIMATION, "menu": MENU_CURSOR, "badges": BADGES, "random"
 # the judge forgives a tile off has decided its step (22,760: 120 frames).
 RESYNC_LEADS = (40, 160, 640)
 PARTIAL_TIES = 32   # writes a tier ties furthest short of MARGIN, played for nearness
-NARROW_FIRST = 330  # CPU-s for the narrow beam before the resyncs: 9 in 10 of its finds took less
+# CPU-s for the narrow beam before the resyncs: 9 in 10 of its finds took
+# under 330, the blackboard at 34,712 took 424.
+NARROW_FIRST = 600
 IN_PROCESS = 1000   # tiers this small are searched here, larger ones on workers
 WHOLE_MAX = 65_536  # ... and swept whole only up to this many combinations
 
