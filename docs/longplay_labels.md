@@ -178,7 +178,8 @@ changes nothing until the A comes. Two changes to the search:
   button that got nearer the video without getting further, and the small
   tiers are tried on each (NEARER_FIRST, 300 CPU-s at most). By cost alone
   START menus got nearest and crowded the A out.
-`add a 52242` with happiness 101 plays to 52,692.
+`add a 52242` with happiness 101 plays to 52,692; the run that found it
+went on to its limit, 54,000 (15 min 0 s), with three more edits.
 
 The random numbers part too: from 2:36 Pallet Town's NPCs stand on the same
 tiles but face other ways, which the judge forgives (a sprite is ~1 % of the
@@ -295,7 +296,7 @@ uv run python -m scripts.repair_labels --name poweron_generic --frames 18000 \
 uv run python -m scripts.repair_labels --name poweron_resync --buttons buttons_repaired \
     --frames 24000 --only-if-better --stuck-budget 1800  # writes at 13,008; stops at 20,281 (~66 min)
 uv run python -m scripts.repair_labels --name poweron_npc --buttons buttons_repaired \
-    --frames 54000 --only-if-better --stuck-budget 2400  # saves every 2,000 frames; run again after each fix; stopped at 51,620
+    --frames 108000 --only-if-better --stuck-budget 2400  # saves every 2,000 frames; run again after each fix; 54,000 with --frames 54000
 uv run python -m scripts.sync_opening --buttons buttons_repaired
 uv run python -m scripts.export_video
 

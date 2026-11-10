@@ -1,9 +1,9 @@
 {
  "name": "poweron_npc",
  "start": 0,
- "verified_until": 52257,
+ "verified_until": 54000,
  "rebuilt": null,
- "search_reach": 52257,
+ "search_reach": 54000,
  "state_writes": [
   [
    13008,
@@ -169,24 +169,46 @@
    48438,
    53380,
    7
+  ],
+  [
+   52217,
+   54383,
+   101
+  ],
+  [
+   52217,
+   54384,
+   128
   ]
  ],
  "limit": 54000,
  "edits": [
   {
-   "edit": "add a 51024x60",
-   "at": 51024,
-   "lost_before": 51620,
-   "prior": 88.405
+   "edit": "add a 52242 + write D46F=101 D470=128 @52217",
+   "at": 52217,
+   "lost_before": 52257,
+   "prior": -3.453
   },
   {
-   "edit": "start a 51732->51724",
-   "at": 51724,
-   "lost_before": 51816,
-   "prior": 2.631
+   "edit": "start left 52515->52519",
+   "at": 52515,
+   "lost_before": 52692,
+   "prior": -10.633
+  },
+  {
+   "edit": "add a 52944x60",
+   "at": 52944,
+   "lost_before": 52949,
+   "prior": 21.673
+  },
+  {
+   "edit": "start a 53460->53461",
+   "at": 53460,
+   "lost_before": 53599,
+   "prior": -1.915
   }
  ],
- "frames_changed": 63,
+ "frames_changed": 65,
  "anchor_state": null,
- "seconds": 2359
+ "seconds": 703
 }
