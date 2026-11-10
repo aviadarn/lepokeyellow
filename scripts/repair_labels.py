@@ -327,7 +327,7 @@ def _with(writes: dict, frame: int, pairs) -> dict:
 
 def resync(search: Search, masks: np.ndarray, lost: int, limit: int, tiers,
            exclude: frozenset = frozenset(), avoid: int | None = None, workers: int = 4,
-           sweep=None, complete=None):
+           sweep=None, complete=None, later: list | None = None):
     """A write of hidden state that plays MARGIN frames past `lost`, or None.
     It goes in RESYNC_LEADS frames before the loss: just before it, and
     further back, before what the judge forgives (a girl a tile off in Oak's
@@ -336,8 +336,9 @@ def resync(search: Search, masks: np.ndarray, lost: int, limit: int, tiers,
     one's registers one at a time, on workers. Then `complete` is handed the
     writes that gained less than MARGIN, nearest the video first: an edit
     may do the rest. Last, every combination of each large tier of at most
-    WHOLE_MAX, at the nearest lead. The furthest-reaching write is kept
-    (ties: the smallest change from the values the emulator has there)."""
+    WHOLE_MAX, at the nearest lead -- or, given `later`, a call that makes
+    those sweeps is appended to it instead. The furthest-reaching write is
+    kept (ties: the smallest change from the values the emulator has there)."""
     cap = min(search.limit, lost + HORIZON)
 
     def swept(registers, snapshot, at):
@@ -456,15 +457,22 @@ def resync(search: Search, masks: np.ndarray, lost: int, limit: int, tiers,
             return found
     # Every combination last: the random bytes' 65,536 take about 8 minutes,
     # which would leave the rest no time.
-    for tier, now, ranked, total, snapshot, at in whole:
-        if search.out_of_time():
-            break
-        started = time.time()
-        ranked = ranked + swept(tier, snapshot, at)
-        found = pick(tier, now, ranked, total, started, at)
-        if found is not None:
-            return found
-    return None
+    def sweep_whole():
+        for tier, now, ranked, total, snapshot, at in whole:
+            if search.out_of_time():
+                break
+            started = time.time()
+            ranked = ranked + swept(tier, snapshot, at)
+            found = pick(tier, now, ranked, total, started, at)
+            if found is not None:
+                return found
+        return None
+
+    if later is not None:
+        if whole:
+            later.append(sweep_whole)
+        return None
+    return sweep_whole()
 
 
 def repair(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.ndarray,
@@ -526,8 +534,12 @@ def repair(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.nd
         # here (the tile tier is 168 replays), large ones on workers (the
         # random bytes' 65,536 take about a minute), and writes an edit
         # completes -- then the wider beams: widening to 2,400 frames can
-        # take half an hour, and has rarely found an edit.
-        w = window
+        # take half an hour, and has rarely found an edit. The whole sweeps of
+        # the large tiers wait for the first widening: at 51,620 the A that
+        # chose HEAL, 590 frames back, took a 600-frame beam 36 CPU-s, and
+        # the random bytes' 65,536 had taken the rest -- no whole sweep has
+        # yet found a write.
+        w, whole = window, []
         while True:
             # The narrow beam gets half of what is left while resyncs wait,
             # NARROW_FIRST at most: in a battle's text it can take a whole
@@ -542,7 +554,11 @@ def repair(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.nd
                 return found
             if w == window and tiers:
                 found = resync(search, m, at, limit, cheap + costly, exclude, avoid, workers,
-                               sweep, completed(m, at, exclude, avoid))
+                               sweep, completed(m, at, exclude, avoid), later=whole)
+                if found is not None or search.out_of_time():
+                    return found
+            if whole and (w > window or w >= max_window):
+                found = whole.pop()()
                 if found is not None or search.out_of_time():
                     return found
             if w >= max_window:

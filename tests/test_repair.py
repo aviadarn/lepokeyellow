@@ -807,6 +807,57 @@ def test_a_costly_resync_comes_before_widening_the_window(monkeypatch):
     assert ("beam", 600) not in calls
 
 
+def test_the_window_widens_once_before_a_whole_sweep(monkeypatch):
+    # 51,620: the A that chose HEAL was 590 frames before the loss, behind
+    # frames too smeared to judge. A beam twice as far back finds it in 36
+    # CPU-s; the sweep of all 65,536 random values, before it, took the rest
+    # of the wall's budget -- and no whole sweep has yet found a write.
+    import scripts.repair_labels as rl
+
+    calls = []
+    narrow = rl.beam
+
+    def beam(search, masks, held_p, onset_p, lost, limit, width, depth, window, *rest, **kw):
+        calls.append(("beam", window))
+        return narrow(search, masks, held_p, onset_p, lost, limit, width, depth, window, *rest, **kw)
+
+    def sweep(replayer, snapshot, cap, registers, workers, writes, at, judge_from, run,
+              deadline=None):
+        calls.append(("whole",) if all(len(v) > 1 for _, v in registers) else ("register",))
+        return [(300, tuple(values[0] for _, values in registers))]
+
+    monkeypatch.setattr(rl, "beam", beam)
+    n = 1000
+    search = rl.Search(_HiddenWall(), (0, {0xFFD8: 0, 0xD084: 0, 0xFFD4: 0}), n)
+    masks = np.zeros(n, np.int64)
+    lost = search.base(masks, 0)
+    big = ((0xFFD8, range(40)), (0xFFD4, range(40)))      # 1,600 values: a worker tier
+    rl.repair(search, masks, _held(n), np.zeros((n, 8), np.float32), lost, n,
+              max_edits=5, max_backtracks=0, max_window=1200, tiers=(big,), sweep=sweep)
+    assert calls[:2] == [("beam", 300), ("register",)]
+    assert calls.index(("beam", 600)) < calls.index(("whole",)) < calls.index(("beam", 1200))
+
+
+def test_a_whole_sweep_still_runs_when_the_window_cannot_widen(monkeypatch):
+    import scripts.repair_labels as rl
+
+    calls = []
+
+    def sweep(replayer, snapshot, cap, registers, workers, writes, at, judge_from, run,
+              deadline=None):
+        calls.append(("whole",) if all(len(v) > 1 for _, v in registers) else ("register",))
+        return [(300, tuple(values[0] for _, values in registers))]
+
+    n = 1000
+    search = rl.Search(_HiddenWall(), (0, {0xFFD8: 0, 0xD084: 0, 0xFFD4: 0}), n)
+    masks = np.zeros(n, np.int64)
+    lost = search.base(masks, 0)
+    big = ((0xFFD8, range(40)), (0xFFD4, range(40)))
+    rl.repair(search, masks, _held(n), np.zeros((n, 8), np.float32), lost, n,
+              max_edits=5, max_backtracks=0, max_window=300, tiers=(big,), sweep=sweep)
+    assert ("whole",) in calls
+
+
 def test_only_if_better_counts_resync_verified_frames(tmp_path):
     import h5py
 
