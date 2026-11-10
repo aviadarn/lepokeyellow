@@ -77,17 +77,21 @@ def PARTY_DVS(memory) -> tuple:
                  for k in range(min(int(memory[PARTY_COUNT]), 6)) for i in range(2))
 
 
-IN_BATTLE, ENEMY_STATS_AT = 0xD056, 0xCFF5       # wIsInBattle, wEnemyMonAttack
+IN_BATTLE, ENEMY_LEVEL, ENEMY_STATS_AT = 0xD056, 0xCFF2, 0xCFF5
+# wIsInBattle, wEnemyMonLevel, wEnemyMonAttack
 
 
 def ENEMY_STATS(memory) -> tuple:
-    """In a battle, the enemy's attack, defense, speed and special (the low
-    byte of each): worked out from DVs rolled at the encounter and shown
-    only by the damage and the turns (RATTATA's attack at 24,859). Not
+    """In a battle, the enemy's level, then its attack, defense, speed and
+    special (the low byte of each). The level is rolled with the species,
+    and shown by one digit and the EXP it gives (PIDGEY's at 48,225); the
+    stats are worked out from DVs rolled at the encounter, and shown only
+    by the damage and the turns (RATTATA's attack at 24,859). Neither is
     worked out again in the battle, so they are written, not the DVs."""
     if not memory[IN_BATTLE]:
         return ()
-    return tuple((ENEMY_STATS_AT + 2 * k + 1, range(256)) for k in range(4))
+    return ((ENEMY_LEVEL, range(256)),
+            *((ENEMY_STATS_AT + 2 * k + 1, range(256)) for k in range(4)))
 
 
 TIERS = {"tile": TILE_ANIMATION, "menu": MENU_CURSOR, "badges": BADGES, "random": RANDOM,

@@ -895,8 +895,19 @@ def test_the_enemy_tier_has_its_stats_only_in_a_battle():
     from scripts.repair_labels import ENEMY_STATS, parse_tiers
 
     assert parse_tiers("enemy") == (ENEMY_STATS,)
-    assert ENEMY_STATS({0xD056: 1}) == ((0xCFF6, range(256)), (0xCFF8, range(256)),
-                                        (0xCFFA, range(256)), (0xCFFC, range(256)))
+    assert ENEMY_STATS({0xD056: 1})[1:] == ((0xCFF6, range(256)), (0xCFF8, range(256)),
+                                            (0xCFFA, range(256)), (0xCFFC, range(256)))
+    assert ENEMY_STATS({0xD056: 0}) == ()
+
+
+def test_the_enemy_tier_has_its_level():
+    # 48,225: the video's PIDGEY gives 47 EXP, the emulator's 39 -- 55 x 6 / 7
+    # against 55 x 5 / 7. The encounter rolled the same species in another
+    # slot, a level apart, and the level's one digit passed the judge all
+    # battle; written 6, the battle plays on.
+    from scripts.repair_labels import ENEMY_STATS
+
+    assert (0xCFF2, range(256)) in ENEMY_STATS({0xD056: 1})
     assert ENEMY_STATS({0xD056: 0}) == ()
 
 

@@ -1,0 +1,71 @@
+{
+ "name": "poweron_dvs",
+ "start": 0,
+ "verified_until": 22760,
+ "rebuilt": null,
+ "search_reach": 22760,
+ "state_writes": [
+  [
+   13008,
+   65496,
+   11
+  ],
+  [
+   13008,
+   53380,
+   2
+  ],
+  [
+   20241,
+   53637,
+   74
+  ],
+  [
+   20241,
+   53638,
+   92
+  ]
+ ],
+ "limit": 36000,
+ "edits": [
+  {
+   "edit": "write D185=74 D186=92 @20241",
+   "at": 20241,
+   "lost_before": 20281,
+   "prior": 0.0
+  },
+  {
+   "edit": "add a 20538x60",
+   "at": 20538,
+   "lost_before": 20576,
+   "prior": 42.935
+  },
+  {
+   "edit": "start a 22213->22215",
+   "at": 22213,
+   "lost_before": 22239,
+   "prior": -2.09
+  },
+  {
+   "edit": "length down 22512-22547->20",
+   "at": 22532,
+   "lost_before": 22536,
+   "prior": -11.984
+  },
+  {
+   "edit": "drop left 22547-22548",
+   "at": 22547,
+   "lost_before": 22621,
+   "prior": -0.055
+  },
+  {
+   "edit": "start left 22656->22658",
+   "at": 22656,
+   "lost_before": 22661,
+   "prior": -1.349
+  }
+ ],
+ "frames_changed": 80,
+ "anchor_state": null,
+ "seconds": 1986
+}

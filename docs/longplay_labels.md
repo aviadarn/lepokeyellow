@@ -138,9 +138,22 @@ Each wall it stopped at needed one more kind of fix, now part of the search:
   cursor goes PAR, PSN, SLP, BRN, the labels' stays on PAR. Three edits
   the narrow beam finds in 424 CPU-s, more than it was given.
 
-It stops at 38,174 in Pallet Town (10 min 37 s), where the pond's water
-is a step of its turn off: only a tile-counter write 60 to 110 frames back
-puts it right, which none of the leads then tried (40, 160, 640) hit.
+- 38,174, Pallet Town: the pond's water is a step of its turn off. Only a
+  tile-counter write 60 to 110 frames back puts it right (`0xFFD8` = 4,
+  `0xD084` = 4 at 38,094), which none of the leads then tried (40, 160,
+  640) hit; they are now 40, 80, 160, 320 and 640.
+- 44,414, the Town Map: the capture shows near-black where the palette has
+  black. Palette colours 8 or less apart (black and near-black, two reds,
+  three oranges) now count as one colour for the judge's share; the offset
+  tracker still tells them apart. Edits then found the UP taps.
+- 47,774: the random bytes, written at 47,454 (`0xFFD3` = 246, `0xFFD4` = 33).
+
+Verified and saved to 48,225 (13 min 24 s; 43 edits, 996 frames changed,
+`results/repair_poweron_npc.json`). There the video's PIDGEY gives 47 EXP,
+the emulator's 39: 55 × 6 / 7 against 55 × 5 / 7. The encounter rolled the
+same species a level apart, and the level's one digit passed the judge all
+battle. The enemy's level (`0xCFF2`) is now the first register of the
+enemy tier; written 6 at 48,185, the labels play to 48,478.
 
 The random numbers part too: from 2:36 Pallet Town's NPCs stand on the same
 tiles but face other ways, which the judge forgives (a sprite is ~1 % of the
@@ -257,7 +270,7 @@ uv run python -m scripts.repair_labels --name poweron_generic --frames 18000 \
 uv run python -m scripts.repair_labels --name poweron_resync --buttons buttons_repaired \
     --frames 24000 --only-if-better --stuck-budget 1800  # writes at 13,008; stops at 20,281 (~66 min)
 uv run python -m scripts.repair_labels --name poweron_npc --buttons buttons_repaired \
-    --frames 54000 --only-if-better --stuck-budget 2400  # run again after each new fix; stops at 38,174
+    --frames 54000 --only-if-better --stuck-budget 2400  # run again after each new fix; stopped at 48,225
 uv run python -m scripts.sync_opening --buttons buttons_repaired
 uv run python -m scripts.export_video
 
