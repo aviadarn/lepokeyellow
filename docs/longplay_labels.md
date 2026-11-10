@@ -146,7 +146,8 @@ Each wall it stopped at needed one more kind of fix, now part of the search:
   black. Palette colours 8 or less apart (black and near-black, two reds,
   three oranges) now count as one colour for the judge's share; the offset
   tracker still tells them apart. Edits then found the UP taps.
-- 47,774: the random bytes, written at 47,454 (`0xFFD3` = 246, `0xFFD4` = 33).
+- 46,785 and 47,774: the random bytes, written at 46,465 (`0xFFD3` = 29,
+  `0xFFD4` = 179) and 47,454 (246, 33).
 
 Verified and saved to 48,225 (13 min 24 s; 43 edits, 996 frames changed,
 `results/repair_poweron_npc.json`). There the video's PIDGEY gives 47 EXP,
