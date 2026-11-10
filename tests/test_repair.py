@@ -1324,3 +1324,63 @@ def test_a_rebuild_read_back_from_its_report_applies_its_field_moves():
     apply_rebuilt(fresh.pyboy, json.loads(json.dumps(rebuilt)), rom, symbols)
     party = range(0xD162, 0xD2F7)
     assert [fresh.pyboy.memory[a] for a in party] == [first.pyboy.memory[a] for a in party]
+
+
+def test_the_shown_tier_writes_the_level_a_battle_shows():
+    # 57,250: "Go! PIKACHU!" shows :L9 26/26 after grinding the video cut
+    # out; the emulator's Pikachu is :L6 20/20.
+    from pathlib import Path
+
+    from poke.party import moves_by_name, species_by_name
+    from poke.symbols import load
+    from scripts.repair_labels import ShownParty
+
+    rom_path = Path("pokeyellow.gbc")
+    if not rom_path.exists():
+        pytest.skip("needs the ROM")
+    rom, symbols = rom_path.read_bytes(), load()
+    hud = {"name": "PIKACHU", "level": 9, "hp": 26, "max_hp": 26}
+    video = [None] * 400
+    shown = ShownParty(video, lambda frame: hud if frame is not None else None, rom, symbols)
+    for v in range(310, 400):
+        video[v] = "hud"
+    mon, nicks = symbols["wPartyMon1"][1], symbols["wPartyMonNicks"][1]
+    memory = np.zeros(0x10000, np.uint8)
+    memory[symbols["wPartyCount"][1]] = 1
+    memory[mon] = species_by_name(rom, symbols)["PIKACHU"]
+    memory[mon + 1:mon + 3] = (0, 20)
+    memory[mon + 3] = memory[mon + 33] = 6
+    memory[mon + 8:mon + 11] = [moves_by_name(rom, symbols)[m] for m in ("THUNDERSHOCK", "GROWL", "TAIL WHIP")]
+    memory[nicks:nicks + 8] = (0x8F, 0x88, 0x8A, 0x80, 0x82, 0x87, 0x94, 0x50)   # PIKACHU
+    shown.look(40)
+    assert shown(memory) == ()                     # no box from 0 to 280
+    shown.look(300)
+    writes = dict((a, v) for a, (v,) in shown(memory))
+    assert writes[mon + 33] == 9 and writes[mon + 35] == 26
+    for a, v in writes.items():
+        memory[a] = v
+    assert shown(memory) == ()                     # the emulator agrees now
+
+
+def test_a_tier_that_looks_at_the_video_is_shown_each_loss():
+    from scripts.repair_labels import TILE_ANIMATION, Search, repair
+
+    class Looking:
+        def __init__(self):
+            self.losses = []
+
+        def look(self, lost):
+            self.losses.append(lost)
+
+        def __call__(self, memory):
+            return TILE_ANIMATION if self.losses[-1] == 300 else ()
+
+    n = 1000
+    looking = Looking()
+    search = Search(_HiddenWall(), (0, {0xFFD8: 0, 0xD084: 0}), n)
+    masks = np.zeros(n, np.int64)
+    _, lost, edits = repair(search, masks, _held(n), np.zeros((n, 8), np.float32),
+                            search.base(masks, 0), n, max_edits=5, max_backtracks=1,
+                            max_window=300, tiers=(looking,))
+    assert looking.losses[0] == 300
+    assert lost == n and edits[0]["edit"].startswith("write FFD8=7")

@@ -170,3 +170,69 @@ def set_bag(pyboy, rom: bytes, symbols, items: list[tuple[str, int]]) -> None:
         m[at + 2 * i], m[at + 2 * i + 1] = item, q
     m[at + 2 * len(bag)] = 0xFF
     m[count] = len(bag)
+
+
+def learnset(rom: bytes, symbols, species: int) -> list[tuple[int, int]]:
+    """[(level, move)] the species learns by levelling up, from
+    EvosMovesPointerTable: its evolutions first (EVOLVE_ITEM entries are four
+    bytes, the others three), up to a 0; then (level, move) pairs up to a 0."""
+    bank, table = symbols["EvosMovesPointerTable"]
+    at = _offset(bank, table) + 2 * (species - 1)
+    at = _offset(bank, rom[at] | rom[at + 1] << 8)
+    while rom[at]:
+        at += 4 if rom[at] == 2 else 3
+    at += 1
+    out = []
+    while rom[at]:
+        out.append((rom[at], rom[at + 1]))
+        at += 2
+    return out
+
+
+def _stat(base: int, dv: int, stat_exp: int, level: int, hp: bool = False) -> int:
+    """Gen 1's CalcStat: ((base + DV) * 2 + ceil(sqrt(stat exp)) / 4) * level
+    / 100, plus 5, or the level plus 10 for HP."""
+    root = 0
+    while root * root < stat_exp and root < 255:
+        root += 1
+    return ((base + dv) * 2 + root // 4) * level // 100 + (level + 10 if hp else 5)
+
+
+def level_writes(memory, rom: bytes, symbols, slot: int, level: int, hp: int,
+                 max_hp: int) -> list[tuple[int, int]]:
+    """[(address, value)] that bring party member `slot` to `level`, with
+    the HP a screen shows: what a cut in the video left of grinding. Its
+    DVs and stat experience are kept; its other stats follow from them,
+    its EXP is moved into the level's range, and moves the species learns
+    on the way go into empty slots with full PP -- as the game's level-ups
+    would have done. In a battle, the battle's copy of the member too."""
+    mon = symbols["wPartyMon1"][1] + slot * MON_BYTES
+    old, base = int(memory[mon + 33]), _base(rom, symbols, int(memory[mon]))
+    word = lambda at: int(memory[at]) << 8 | int(memory[at + 1])     # noqa: E731
+    dvs = (int(memory[mon + 27]) >> 4, int(memory[mon + 27]) & 15,
+           int(memory[mon + 28]) >> 4, int(memory[mon + 28]) & 15)
+    stats = [_stat(base[2 + k], dvs[k], word(mon + 19 + 2 * k), level) for k in range(4)]
+    exp = int(memory[mon + 14]) << 16 | word(mon + 15)
+    exp = min(max(exp, _exp(base[19], level)), _exp(base[19], level + 1) - 1)
+    out = [(mon + 1, hp >> 8), (mon + 2, hp & 255), (mon + 3, level), (mon + 33, level),
+           (mon + 34, max_hp >> 8), (mon + 35, max_hp & 255),
+           (mon + 14, exp >> 16), (mon + 15, exp >> 8 & 255), (mon + 16, exp & 255)]
+    for k, value in enumerate(stats):
+        out += [(mon + 36 + 2 * k, value >> 8), (mon + 37 + 2 * k, value & 255)]
+    moves = [int(memory[mon + 8 + k]) for k in range(4)]
+    learned = []
+    for at_level, move in learnset(rom, symbols, int(memory[mon])):
+        if old < at_level <= level and move not in moves and 0 in moves:
+            k = moves.index(0)
+            moves[k] = move
+            learned.append(k)
+            out += [(mon + 8 + k, move), (mon + 29 + k, _pp(rom, symbols, move))]
+    if memory[symbols["wIsInBattle"][1]] and memory[symbols["wPlayerMonNumber"][1]] == slot:
+        party = dict(out)
+        for offset, name, size in ((1, "wBattleMonHP", 2), (33, "wBattleMonLevel", 1),
+                                   (34, "wBattleMonMaxHP", 2), (36, "wBattleMonAttack", 8)):
+            out += [(symbols[name][1] + i, party[mon + offset + i]) for i in range(size)]
+        for k in learned:
+            out += [(symbols["wBattleMonMoves"][1] + k, moves[k]),
+                    (symbols["wBattleMonPP"][1] + k, _pp(rom, symbols, moves[k]))]
+    return out

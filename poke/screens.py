@@ -1,5 +1,5 @@
 """Game state the screen shows: the party menu, its submenu, a battle's move
-menu, and the bag's item list.
+menu and the player's member's box, and the bag's item list.
 
 Read with `poke.screen_text`, from a video frame or an emulator frame. A
 window of the longplay replayed from a door's save state has that state's
@@ -89,6 +89,20 @@ def battle_moves(frame: np.ndarray, classes: np.ndarray, glyphs: np.ndarray
     if cursor is None or cursor >= len(moves):
         return None
     return rows[7][10:].strip(), moves, cursor, int(pp.group(1)), int(pp.group(2))
+
+
+def battle_hud(frame: np.ndarray, classes: np.ndarray, glyphs: np.ndarray) -> dict | None:
+    """{name, level, hp, max_hp} of the player's member in a battle, or None
+    when its box is not in sight: the name in row 7 from column 10, the
+    level after ":L" from column 15 of row 8, the HP from column 12 of row
+    10. The enemy's box above has no HP numbers."""
+    name = read_row(frame, classes, glyphs, 7)[10:].strip()
+    level = re.match(r"(\d+)", read_row(frame, classes, glyphs, 8)[15:18])
+    hp = re.match(r"\s*(\d+)/\s*(\d+)", read_row(frame, classes, glyphs, 10)[11:19])
+    if not (name and NAME.match(name) and level and hp):
+        return None
+    return {"name": name, "level": int(level.group(1)), "hp": int(hp.group(1)),
+            "max_hp": int(hp.group(2))}
 
 
 def bag_screen(frame: np.ndarray, classes: np.ndarray, glyphs: np.ndarray) -> list[tuple[str, int]] | None:

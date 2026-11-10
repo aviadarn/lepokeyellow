@@ -181,6 +181,19 @@ changes nothing until the A comes. Two changes to the search:
 `add a 52242` with happiness 101 plays to 52,692; the run that found it
 went on to its limit, 54,000 (15 min 0 s), with three more edits.
 
+The next stopped at 57,250 (15 min 54 s) on Route 22: "Go! PIKACHU!"
+shows :L9 26/26, the emulator's Pikachu :L6 20/20. The video cut out the
+grinding; the grass looks the same either side of the cut, so the chain
+had kept in sync through it (a random write gave it the same encounter),
+and only the battle's box showed the levels. Of the 330 frames the label
+model marks as cuts, most are not (the chain passed 23,868 and 44,213);
+this one it did not mark. A `shown` tier now reads the player's box near a
+loss (`poke.screens.battle_hud`) and writes the member of that name to
+it (`poke.party.level_writes`): level, HP and max HP as shown; the other
+stats from its own DVs and stat experience; EXP into the level's range;
+moves learned on the way into empty slots (THUNDER WAVE, at 8). It plays
+to 57,422, the FIGHT menu matching.
+
 The random numbers part too: from 2:36 Pallet Town's NPCs stand on the same
 tiles but face other ways, which the judge forgives (a sprite is ~1 % of the
 screen). Writing the random bytes where that shows (at the one point tried,

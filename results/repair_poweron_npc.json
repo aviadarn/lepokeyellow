@@ -1,9 +1,9 @@
 {
  "name": "poweron_npc",
  "start": 0,
- "verified_until": 54000,
+ "verified_until": 57250,
  "rebuilt": null,
- "search_reach": 54000,
+ "search_reach": 57250,
  "state_writes": [
   [
    13008,
@@ -179,36 +179,62 @@
    52217,
    54384,
    128
+  ],
+  [
+   55771,
+   65496,
+   3
+  ],
+  [
+   55771,
+   53380,
+   5
+  ],
+  [
+   56764,
+   65491,
+   132
+  ],
+  [
+   56764,
+   65492,
+   218
   ]
  ],
- "limit": 54000,
+ "limit": 108000,
  "edits": [
   {
-   "edit": "add a 52242 + write D46F=101 D470=128 @52217",
-   "at": 52217,
-   "lost_before": 52257,
-   "prior": -3.453
+   "edit": "add b 55602",
+   "at": 55602,
+   "lost_before": 55649,
+   "prior": -10.625
   },
   {
-   "edit": "start left 52515->52519",
-   "at": 52515,
-   "lost_before": 52692,
-   "prior": -10.633
+   "edit": "write FFD8=3 D084=5 @55771 + end left 55874->55872 + start b 55602->55603 + add right 55884",
+   "at": 55602,
+   "lost_before": 55851,
+   "prior": -8.302
   },
   {
-   "edit": "add a 52944x60",
-   "at": 52944,
-   "lost_before": 52949,
-   "prior": 21.673
+   "edit": "split down 56600-56648@56624",
+   "at": 56622,
+   "lost_before": 56761,
+   "prior": -9.19
   },
   {
-   "edit": "start a 53460->53461",
-   "at": 53460,
-   "lost_before": 53599,
-   "prior": -1.915
+   "edit": "write FFD3=132 FFD4=218 @56764",
+   "at": 56764,
+   "lost_before": 56804,
+   "prior": 0.0
+  },
+  {
+   "edit": "add a 57138x20",
+   "at": 57134,
+   "lost_before": 57134,
+   "prior": 19.506
   }
  ],
- "frames_changed": 65,
+ "frames_changed": 33,
  "anchor_state": null,
- "seconds": 703
+ "seconds": 2385
 }

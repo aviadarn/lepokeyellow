@@ -112,8 +112,61 @@ def PIKACHU(memory) -> tuple:
             (PIKACHU_MOOD, nearest(memory[PIKACHU_MOOD], MOOD_BANDS)))
 
 
+class ShownParty:
+    """The party member a battle's box shows near a loss, as one write:
+    after grinding the video cut out (57,250: "Go! PIKACHU!" at :L9 26/26,
+    the emulator's :L6 20/20) no button reaches the levels the video went
+    on with. `look(lost)` finds the first box `read(frame)` reads the same
+    on two frames running, from `BEFORE` frames before the loss to `AFTER`
+    after; called with the emulator's memory, the tier is the writes that
+    bring the member of that name to it (`poke.party.level_writes`), or
+    nothing where the emulator agrees or has no member of the name."""
+
+    BEFORE, AFTER, STEP = 60, 240, 2
+
+    def __init__(self, video, read, rom: bytes, symbols):
+        self.video, self.read, self.rom, self.symbols = video, read, rom, symbols
+        self.shown = None
+
+    def look(self, lost: int) -> None:
+        self.shown, previous = None, None
+        for v in range(max(lost - self.BEFORE, 0), min(lost + self.AFTER, len(self.video)),
+                       self.STEP):
+            try:
+                box = self.read(self.video[v])
+            except IndexError:            # before the window the run judges
+                continue
+            if box is not None and box == previous:
+                self.shown = box
+                return
+            previous = box
+
+    def __call__(self, memory) -> tuple:
+        from poke.party import MON_BYTES, NAME_BYTES, _decode, level_writes
+
+        if self.shown is None:
+            return ()
+        nicks, mon = self.symbols["wPartyMonNicks"][1], self.symbols["wPartyMon1"][1]
+        named = [k for k in range(min(int(memory[self.symbols["wPartyCount"][1]]), 6))
+                 if _decode(bytes(int(b) for b in memory[nicks + NAME_BYTES * k:
+                                                          nicks + NAME_BYTES * (k + 1)]))
+                 == self.shown["name"]]
+        if len(named) != 1:
+            return ()
+        at = mon + MON_BYTES * named[0]
+        if (int(memory[at + 33]), int(memory[at + 1]) << 8 | int(memory[at + 2]),
+                int(memory[at + 34]) << 8 | int(memory[at + 35])) == (
+                self.shown["level"], self.shown["hp"], self.shown["max_hp"]):
+            return ()
+        writes = level_writes(memory, self.rom, self.symbols, named[0], self.shown["level"],
+                              self.shown["hp"], self.shown["max_hp"])
+        return tuple((a, (v,)) for a, v in writes)
+
+
 TIERS = {"tile": TILE_ANIMATION, "menu": MENU_CURSOR, "badges": BADGES, "random": RANDOM,
-         "dvs": PARTY_DVS, "enemy": ENEMY_STATS, "pikachu": PIKACHU}
+         "dvs": PARTY_DVS, "enemy": ENEMY_STATS, "pikachu": PIKACHU,
+         # Made in main, from the video and the ROM's font.
+         "shown": ShownParty}
 # Frames before the loss a write goes in: just before it, and further back,
 # doubling, before what the judge forgives has decided it -- an NPC a tile
 # off (22,760: 120 frames); the water's turn, whose counter only a write 60
@@ -342,8 +395,8 @@ def beam(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.ndar
 
 
 def parse_tiers(text: str) -> tuple:
-    """`--resync`: tier names, comma separated (tile, menu, badges, random, dvs, enemy), or
-    none."""
+    """`--resync`: tier names, comma separated (tile, menu, badges, random, dvs, enemy,
+    pikachu, shown), or none. `shown` comes back as the class, for main to make."""
     if text.strip() in ("", "none"):
         return ()
     names = [t.strip() for t in text.split(",")]
@@ -636,6 +689,11 @@ def repair(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.nd
                 return found
             if w == window and tiers:
                 nearer = list(search.nearer)
+                # Tiers read from the video near the loss (the party a
+                # battle's box shows) are shown this one.
+                for tier in tiers:
+                    if hasattr(tier, "look"):
+                        tier.look(at)
                 found = resync(search, m, at, limit, cheap + costly, exclude, avoid, workers,
                                sweep, completed(m, at, exclude, avoid), later=whole)
                 if found is not None or search.out_of_time():
@@ -869,10 +927,11 @@ def main() -> None:
                         help="frames before the loss of sync that edits may touch")
     parser.add_argument("--max-window", type=int, default=2400)
     parser.add_argument("--cap", type=int, default=400, help="edits tried per member per round")
-    parser.add_argument("--resync", default="tile,random,dvs,enemy,pikachu",
+    parser.add_argument("--resync", default="tile,random,dvs,enemy,pikachu,shown",
                         help="hidden-state tiers to try where no edit helps: tile, menu, badges, "
                              "random, dvs (the party's), enemy (its stats, in a battle), pikachu "
-                             "(its happiness and mood), or none")
+                             "(its happiness and mood), shown (the level and HP a battle's box "
+                             "shows: a cut in the video), or none")
     parser.add_argument("--rebuild", action="store_true",
                         help="anchored runs: set the party and bag the window's own screens show")
     parser.add_argument("--stuck-budget", type=float, default=None,
@@ -932,6 +991,16 @@ def main() -> None:
     lost = search.base(masks, first_frame)
     print(f"labels as decoded: in sync until video frame {lost}", flush=True)
     tiers = parse_tiers(args.resync)
+    if ShownParty in tiers:
+        from poke.screen_text import font
+        from poke.screens import battle_hud
+        from poke.symbols import load as load_symbols
+        from scripts.sync_opening import text_classes
+
+        rom, symbols = Path(ROM).read_bytes(), load_symbols()
+        glyphs, classes = font(rom, symbols), text_classes(snapper.colours)
+        shown = ShownParty(video, lambda frame: battle_hud(frame, classes, glyphs), rom, symbols)
+        tiers = tuple(shown if tier is ShownParty else tier for tier in tiers)
     judge_from = first_frame + (0 if args.anchor_state else args.settle)
     fresh_envs = []
 

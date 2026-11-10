@@ -100,3 +100,44 @@ def test_written_moves_and_pp():
     at = symbols["wPartyMon1"][1] + 44
     assert [m[at + 8 + i] for i in range(4)] == [ids["SCRATCH"], ids["TACKLE"], ids["GROWL"], 0]
     assert [m[at + 29 + i] for i in range(4)] == [20, 35, 40, 0]
+
+
+@pytest.mark.skipif(not ROM.exists(), reason="needs the ROM")
+def test_a_member_is_brought_to_the_level_a_cut_shows():
+    # 57,250: after grinding the video cut out, "Go! PIKACHU!" shows :L9
+    # 26/26; the chain's Pikachu is :L6 20/20, its DVs (0x4A 0x5C) written
+    # at 20,281. They are kept; the rest follows the level, as a level-up
+    # would have it, THUNDER WAVE (learned at 8) included.
+    from poke.party import learnset, level_writes, moves_by_name, species_by_name
+    from poke.symbols import load
+
+    rom, symbols = ROM.read_bytes(), load()
+    moves = moves_by_name(rom, symbols)
+    mon = symbols["wPartyMon1"][1]
+    memory = np.zeros(0x10000, np.uint8)
+    memory[mon] = species_by_name(rom, symbols)["PIKACHU"]
+    memory[mon + 1:mon + 3] = (0, 20)
+    memory[mon + 3] = memory[mon + 33] = 6
+    memory[mon + 8:mon + 12] = (moves["THUNDERSHOCK"], moves["GROWL"], moves["TAIL WHIP"], 0)
+    memory[mon + 14:mon + 17] = (0, 1, 0x90)                 # 400 EXP
+    memory[mon + 27:mon + 29] = (0x4A, 0x5C)
+    memory[symbols["wPartyCount"][1]] = 1
+    writes = dict(level_writes(memory, rom, symbols, 0, level=9, hp=26, max_hp=26))
+    assert writes[mon + 33] == writes[mon + 3] == 9
+    assert (writes[mon + 1], writes[mon + 2]) == (0, 26)
+    assert (writes[mon + 34], writes[mon + 35]) == (0, 26)
+    assert (writes[mon + 14], writes[mon + 15], writes[mon + 16]) == (0, 2, 0xD9)   # 729 = 9 ** 3
+    # ATTACK: ((55 + 4) * 2) * 9 // 100 + 5; SPEED: ((90 + 5) * 2) * 9 // 100 + 5
+    assert (writes[mon + 36], writes[mon + 37]) == (0, 15)
+    assert (writes[mon + 40], writes[mon + 41]) == (0, 22)
+    assert writes[mon + 11] == moves["THUNDER WAVE"] and writes[mon + 32] == 20
+    assert (8, moves["THUNDER WAVE"]) in learnset(rom, symbols, int(memory[mon]))
+    assert mon + 8 not in writes                              # moves it knows stay
+    assert symbols["wBattleMonLevel"][1] not in writes        # not in a battle
+
+    memory[symbols["wIsInBattle"][1]] = 1                     # in one, sent out
+    writes = dict(level_writes(memory, rom, symbols, 0, level=9, hp=26, max_hp=26))
+    assert writes[symbols["wBattleMonLevel"][1]] == 9
+    assert writes[symbols["wBattleMonMaxHP"][1] + 1] == 26
+    assert writes[symbols["wBattleMonAttack"][1] + 1] == 15
+    assert writes[symbols["wBattleMonMoves"][1] + 3] == moves["THUNDER WAVE"]

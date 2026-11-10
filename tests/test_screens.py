@@ -78,6 +78,41 @@ def test_a_drawn_battle_move_menu_names_the_mon_its_moves_and_pp():
     assert battle_moves(_screen(font, {(13, 5): "▶SCRATCH"}), CLASSES, font) is None
 
 
+def test_a_drawn_battle_hud_names_the_players_member_its_level_and_hp():
+    # 57,250: "Go! PIKACHU!" shows :L9 26/26, where the emulator's is :L6
+    # 20/20 -- grinding the video cut out.
+    from poke.screens import battle_hud
+
+    font = _font()
+    frame = _screen(font, {(0, 1): "NIDORAN♀", (7, 10): "PIKACHU", (8, 15): "9",
+                           (10, 12): "26/ 26", (14, 1): "Go! PIKACHU!"})
+    assert battle_hud(frame, CLASSES, font) == {"name": "PIKACHU", "level": 9, "hp": 26,
+                                                 "max_hp": 26}
+    two = _screen(font, {(7, 10): "PIKACHU", (8, 15): "12", (10, 12): "7/ 31"})
+    assert battle_hud(two, CLASSES, font)["level"] == 12
+    assert battle_hud(_screen(font, {(7, 10): "PIKACHU", (8, 15): "9"}), CLASSES, font) is None
+    assert battle_hud(_screen(font, {(14, 1): "Go! PIKACHU!"}), CLASSES, font) is None
+
+
+@pytest.mark.skipif(not (ROM.exists() and VIDEO.exists()), reason="needs the ROM and the video")
+def test_the_videos_battle_hud_parses():
+    import h5py
+
+    from poke.screen_text import font
+    from poke.screens import battle_hud
+    from poke.symbols import load
+    from scripts.sync_opening import text_classes, video_frames
+
+    glyphs = font(ROM.read_bytes(), load())
+    with h5py.File(VIDEO) as h5:
+        classes = text_classes(h5["colours"][:])
+        go = video_frames(h5, 57265, 1)[0]
+        appeared = video_frames(h5, 57186, 1)[0]
+    assert battle_hud(go, classes, glyphs) == {"name": "PIKACHU", "level": 9, "hp": 26,
+                                                "max_hp": 26}
+    assert battle_hud(appeared, classes, glyphs) is None
+
+
 @pytest.mark.skipif(not (ROM.exists() and VIDEO.exists()), reason="needs the ROM and the video")
 def test_the_videos_party_and_bag_screens_parse():
     import h5py
