@@ -1,9 +1,9 @@
 {
  "name": "poweron_npc",
  "start": 0,
- "verified_until": 51620,
+ "verified_until": 52257,
  "rebuilt": null,
- "search_reach": 51620,
+ "search_reach": 52257,
  "state_writes": [
   [
    13008,
@@ -174,43 +174,19 @@
  "limit": 54000,
  "edits": [
   {
-   "edit": "write CFF2=6 CFF6=9 CFF8=10 CFFA=11 CFFC=10 @48185",
-   "at": 48185,
-   "lost_before": 48225,
-   "prior": 0.0
+   "edit": "add a 51024x60",
+   "at": 51024,
+   "lost_before": 51620,
+   "prior": 88.405
   },
   {
-   "edit": "write FFD8=5 D084=7 @48438",
-   "at": 48438,
-   "lost_before": 48478,
-   "prior": 0.0
-  },
-  {
-   "edit": "start up 48518->48519",
-   "at": 48518,
-   "lost_before": 48608,
-   "prior": -0.088
-  },
-  {
-   "edit": "split left 48657-48696@48676",
-   "at": 48674,
-   "lost_before": 48915,
-   "prior": -9.19
-  },
-  {
-   "edit": "split up 49680-49738@49684 + start up 49684->49685",
-   "at": 49682,
-   "lost_before": 49684,
-   "prior": -11.335
-  },
-  {
-   "edit": "add a 50580",
-   "at": 50580,
-   "lost_before": 50616,
-   "prior": 0.043
+   "edit": "start a 51732->51724",
+   "at": 51724,
+   "lost_before": 51816,
+   "prior": 2.631
   }
  ],
- "frames_changed": 11,
+ "frames_changed": 63,
  "anchor_state": null,
- "seconds": 1990
+ "seconds": 2359
 }

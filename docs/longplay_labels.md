@@ -165,6 +165,21 @@ took what they left. A 600-frame beam finds the A in 36 CPU-s
 (`add a 51024x60`, to 51,816), so the whole sweeps now wait for the first
 widening; none has yet found a write.
 
+The next run stopped at 52,257 (14 min 31 s), outside Viridian's POKéMON
+CENTER: the video's player talks to Pikachu, which blinks; the emulator's
+walks down a ledge. Talked to, Pikachu reacts by bands of two hidden bytes,
+happiness and mood, and the emulator's happiness was 95, the video's over
+100. Neither fix shows alone: an A 15 frames earlier starts the talk, but
+the bored reaction only gets nearer the video, and a happiness write
+changes nothing until the A comes. Two changes to the search:
+- a `pikachu` tier: for each band of happiness (7) and mood (5), the value
+  in it nearest the emulator's -- 35 writes, searched in-process;
+- an edit, then a write: the beam keeps the best single edit of each
+  button that got nearer the video without getting further, and the small
+  tiers are tried on each (NEARER_FIRST, 300 CPU-s at most). By cost alone
+  START menus got nearest and crowded the A out.
+`add a 52242` with happiness 101 plays to 52,692.
+
 The random numbers part too: from 2:36 Pallet Town's NPCs stand on the same
 tiles but face other ways, which the judge forgives (a sprite is ~1 % of the
 screen). Writing the random bytes where that shows (at the one point tried,

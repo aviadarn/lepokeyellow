@@ -46,7 +46,7 @@ import numpy as np
 
 from poke.synth import BUTTONS
 from poke.video import Snapper
-from scripts.edits import Candidate, _peaks, _set, candidates, runs, screen  # noqa: F401
+from scripts.edits import Candidate, _group, _peaks, _set, candidates, runs, screen  # noqa: F401
 from scripts.sync_opening import (ROM, Replayer, VideoWindow, align, anchored, boot, find_anchor,
                                   in_sync, release_carried, rows_from_writes, video_frames,
                                   writes_from_rows)
@@ -94,8 +94,26 @@ def ENEMY_STATS(memory) -> tuple:
             *((ENEMY_STATS_AT + 2 * k + 1, range(256)) for k in range(4)))
 
 
+PIKACHU_HAPPINESS, PIKACHU_MOOD = 0xD46F, 0xD470      # wPikachuHappiness, wPikachuMood
+# The bands GetPikaPicAnimationScriptIndex reads them in.
+HAPPINESS_BANDS = ((0, 50), (51, 100), (101, 130), (131, 160), (161, 200), (201, 250), (251, 255))
+MOOD_BANDS = ((0, 40), (41, 127), (128, 128), (129, 210), (211, 255))
+
+
+def PIKACHU(memory) -> tuple:
+    """Pikachu's happiness and mood: shown only by how it reacts when talked
+    to (52,257: bored at 95, where the video's blinks), which depends on
+    the band each is in. For each band, the value in it nearest the
+    emulator's: 35 writes in all."""
+    def nearest(value, bands):
+        return tuple(min(max(int(value), lo), hi) for lo, hi in bands)
+
+    return ((PIKACHU_HAPPINESS, nearest(memory[PIKACHU_HAPPINESS], HAPPINESS_BANDS)),
+            (PIKACHU_MOOD, nearest(memory[PIKACHU_MOOD], MOOD_BANDS)))
+
+
 TIERS = {"tile": TILE_ANIMATION, "menu": MENU_CURSOR, "badges": BADGES, "random": RANDOM,
-         "dvs": PARTY_DVS, "enemy": ENEMY_STATS}
+         "dvs": PARTY_DVS, "enemy": ENEMY_STATS, "pikachu": PIKACHU}
 # Frames before the loss a write goes in: just before it, and further back,
 # doubling, before what the judge forgives has decided it -- an NPC a tile
 # off (22,760: 120 frames); the water's turn, whose counter only a write 60
@@ -108,6 +126,9 @@ SAVE_EVERY = 2000
 # CPU-s for the narrow beam before the resyncs: 9 in 10 of its finds took
 # under 330, the blackboard at 34,712 took 424.
 NARROW_FIRST = 600
+# ... and at most this for small writes after edits the beam found nearer
+# the video but no further (52,257: an A, then Pikachu's happiness).
+NEARER_FIRST = 300
 IN_PROCESS = 1000   # tiers this small are searched here, larger ones on workers
 WHOLE_MAX = 65_536  # ... and swept whole only up to this many combinations
 
@@ -146,6 +167,9 @@ class Search:
         # ... and how far each of its frames was from the video (1 - share).
         self.base_cost: dict[int, float] = {}
         self.last_cost = 0.0
+        # The last beam's sets that got nearer the video, or a little
+        # further, without reaching MARGIN past the loss: best first.
+        self.nearer: list = []
 
     def _next(self) -> int:
         return self.rep.e + self.rep.offset
@@ -257,6 +281,7 @@ def beam(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.ndar
     frontier = [root]
     best, seen = None, set()
     nearest, neutral = root.cost, 0
+    search.nearer = []
     for _ in range(depth):
         children = []
         for member in frontier:
@@ -288,6 +313,15 @@ def beam(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.ndar
         if not children or search.out_of_time():
             break
         children.sort(key=lambda c: (-c.reach, c.cost, -c.prior, c.what.count(" + ")))
+        if frontier == [root]:
+            # The best single edit of each button that got nearer the video,
+            # or a little further: at 52,257 START menus got nearest, and
+            # only the A could be given a write.
+            buttons = {}
+            for c in children:
+                if c.reach > lost or (c.reach == lost and c.cost < root.cost - COST_EPS):
+                    buttons.setdefault(_group(c)[1], c)
+            search.nearer = list(buttons.values())
         top = children[0]
         if best is None or top.reach > best.reach:
             best, neutral = top, 0
@@ -327,7 +361,8 @@ def _with(writes: dict, frame: int, pairs) -> dict:
 
 def resync(search: Search, masks: np.ndarray, lost: int, limit: int, tiers,
            exclude: frozenset = frozenset(), avoid: int | None = None, workers: int = 4,
-           sweep=None, complete=None, later: list | None = None):
+           sweep=None, complete=None, later: list | None = None, small: bool = False,
+           edited: tuple | None = None, leads: tuple = RESYNC_LEADS):
     """A write of hidden state that plays MARGIN frames past `lost`, or None.
     It goes in RESYNC_LEADS frames before the loss: just before it, and
     further back, before what the judge forgives (a girl a tile off in Oak's
@@ -338,8 +373,20 @@ def resync(search: Search, masks: np.ndarray, lost: int, limit: int, tiers,
     may do the rest. Last, every combination of each large tier of at most
     WHOLE_MAX, at the nearest lead -- or, given `later`, a call that makes
     those sweeps is appended to it instead. The furthest-reaching write is
-    kept (ties: the smallest change from the values the emulator has there)."""
+    kept (ties: the smallest change from the values the emulator has there).
+    With `small`, only the tiers searched here. `edited` is (first, last)
+    frame where `masks` differ from the labels the snapshots were taken on:
+    a write is played from before them, and not cut short before the last.
+    """
     cap = min(search.limit, lost + HORIZON)
+    since, until = edited if edited is not None else (None, None)
+
+    def first_of(at):
+        return at if since is None else min(at, since)
+
+    def reach_of(at, writes):
+        return search.reach(masks, first_of(at), lost, cap, last=max(at, until or at),
+                            writes=writes)
 
     def swept(registers, snapshot, at):
         # The workers' CPU is not this process's: a sweep is told how long
@@ -376,7 +423,7 @@ def resync(search: Search, masks: np.ndarray, lost: int, limit: int, tiers,
                 best = (key, reach, combo, what)
         if best and best[1] >= lost + MARGIN:
             _, reach, combo, what = best
-            found = Candidate(what, masks=masks, first=at, prior=0.0, reach=reach)
+            found = Candidate(what, masks=masks, first=first_of(at), prior=0.0, reach=reach)
             found.writes = _with(search.writes, at, ((a, v) for (a, _), v in zip(tier, combo)))
             return found
         return None
@@ -396,15 +443,15 @@ def resync(search: Search, masks: np.ndarray, lost: int, limit: int, tiers,
                 continue
             tried.add(what)
             writes = _with(search.writes, at, ((a, v) for (a, _), v in zip(tier, combo)))
-            reach = search.reach(masks, at, lost, cap, last=at, writes=writes)
+            reach = reach_of(at, writes)
             if reach > lost and reach != avoid:
-                found = Candidate(what, masks=masks, first=at, prior=0.0, reach=reach)
+                found = Candidate(what, masks=masks, first=first_of(at), prior=0.0, reach=reach)
                 found.cost, found.writes = search.last_cost, writes
                 out.append(found)
         return out
 
     partial, whole, done = [], [], set()
-    for lead in RESYNC_LEADS:
+    for lead in leads:
         at = max(lost - lead, search.judge_from, 0)
         if at in done:
             continue
@@ -415,6 +462,8 @@ def resync(search: Search, masks: np.ndarray, lost: int, limit: int, tiers,
         # Read before anything is replayed: a replay leaves the emulator elsewhere.
         resolved = [tier(memory) if callable(tier) else tier for tier in tiers]
         resolved = [(tier, [int(memory[a]) for a, _ in tier]) for tier in resolved if tier]
+        # Cheapest first, once a tier made from memory has its size.
+        resolved.sort(key=lambda t: math.prod(len(values) for _, values in t[0]) > IN_PROCESS)
         for tier, now in resolved:
             total = math.prod(len(values) for _, values in tier)
             started = time.time()
@@ -423,8 +472,10 @@ def resync(search: Search, masks: np.ndarray, lost: int, limit: int, tiers,
                 for combo in itertools.product(*[list(values) for _, values in tier]):
                     if search.out_of_time():
                         break
-                    ranked.append((search.reach(masks, at, lost, cap, last=at, writes=_with(
+                    ranked.append((reach_of(at, _with(
                         search.writes, at, ((a, v) for (a, _), v in zip(tier, combo)))), combo))
+            elif small:
+                continue
             else:
                 if search.out_of_time():
                     return None
@@ -448,7 +499,7 @@ def resync(search: Search, masks: np.ndarray, lost: int, limit: int, tiers,
             if found is not None:
                 return found
             partial += short(tier, now, ranked, at)
-            if (lead == RESYNC_LEADS[0] and IN_PROCESS < total <= WHOLE_MAX
+            if (lead == leads[0] and IN_PROCESS < total <= WHOLE_MAX
                     and len(tier) > 1):
                 whole.append((tier, now, ranked, total, snapshot, at))
     if complete is not None and partial and not search.out_of_time():
@@ -529,6 +580,37 @@ def repair(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.nd
             return None
         return complete
 
+    def written(m, at, nearer, exclude, avoid):
+        # An edit that got nearer the video but no further, then a write of
+        # a small tier: at 52,257 an A 7 frames earlier starts the talk to
+        # Pikachu, and only then does its happiness (95, where the video's
+        # is over 100) show. NEARER_FIRST at most, the widening waits.
+        full = search.deadline
+        if full is not None:
+            search.deadline = search.clock() + min((full - search.clock()) / 2, NEARER_FIRST)
+        try:
+            # Nearest lead and cheapest tier first, every edit at each.
+            for lead, tier, p in itertools.product(RESYNC_LEADS, cheap + costly, nearer):
+                if search.out_of_time():
+                    return None
+                prefix = p.what + " + "
+                differ = np.flatnonzero(p.masks != m)
+                if not differ.size:
+                    continue
+                found = resync(search, p.masks, at, limit, (tier,),
+                               frozenset(e[len(prefix):] for e in exclude if e.startswith(prefix)),
+                               avoid, workers, sweep, small=True,
+                               edited=(int(differ[0]), int(differ[-1])), leads=(lead,))
+                if found is not None:
+                    both = Candidate(prefix + found.what, masks=p.masks,
+                                     first=min(p.first, found.first), prior=p.prior,
+                                     reach=found.reach)
+                    both.writes = found.writes
+                    return both
+            return None
+        finally:
+            search.deadline = full
+
     def find(m, at, exclude, avoid=None):
         # Cheapest first: the narrow beam, then the resyncs -- small tiers
         # here (the tile tier is 168 replays), large ones on workers (the
@@ -553,8 +635,12 @@ def repair(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.nd
             if found is not None or search.out_of_time():
                 return found
             if w == window and tiers:
+                nearer = list(search.nearer)
                 found = resync(search, m, at, limit, cheap + costly, exclude, avoid, workers,
                                sweep, completed(m, at, exclude, avoid), later=whole)
+                if found is not None or search.out_of_time():
+                    return found
+                found = written(m, at, nearer, exclude, avoid)
                 if found is not None or search.out_of_time():
                     return found
             if whole and (w > window or w >= max_window):
@@ -783,9 +869,10 @@ def main() -> None:
                         help="frames before the loss of sync that edits may touch")
     parser.add_argument("--max-window", type=int, default=2400)
     parser.add_argument("--cap", type=int, default=400, help="edits tried per member per round")
-    parser.add_argument("--resync", default="tile,random,dvs,enemy",
+    parser.add_argument("--resync", default="tile,random,dvs,enemy,pikachu",
                         help="hidden-state tiers to try where no edit helps: tile, menu, badges, "
-                             "random, dvs (the party's), enemy (its stats, in a battle), or none")
+                             "random, dvs (the party's), enemy (its stats, in a battle), pikachu "
+                             "(its happiness and mood), or none")
     parser.add_argument("--rebuild", action="store_true",
                         help="anchored runs: set the party and bag the window's own screens show")
     parser.add_argument("--stuck-budget", type=float, default=None,

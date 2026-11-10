@@ -6,6 +6,7 @@ from scripts.label_video import TAP_FRAMES
 from scripts.repair_labels import latest, runs
 
 A, UP = 1 << BUTTONS.index("a"), 1 << BUTTONS.index("up")
+B = 1 << BUTTONS.index("b")
 
 
 def test_runs_find_every_held_stretch():
@@ -1001,6 +1002,59 @@ def test_the_enemy_tier_has_its_level():
 
     assert (0xCFF2, range(256)) in ENEMY_STATS({0xD056: 1})
     assert ENEMY_STATS({0xD056: 0}) == ()
+
+
+def test_the_pikachu_tier_has_the_nearest_value_in_each_band():
+    # 52,257: talked to, the video's PIKACHU blinks and the emulator's is
+    # bored -- its reaction comes from bands of happiness (95 against more
+    # than 100) and mood, and nothing else on screen shows them.
+    from scripts.repair_labels import PIKACHU, parse_tiers
+
+    assert parse_tiers("pikachu") == (PIKACHU,)
+    (happy, happiness), (moody, mood) = PIKACHU({0xD46F: 95, 0xD470: 128})
+    assert (happy, moody) == (0xD46F, 0xD470)
+    assert sorted(happiness) == [50, 95, 101, 131, 161, 201, 251]
+    assert sorted(mood) == [40, 127, 128, 129, 211]
+    assert sorted(PIKACHU({0xD46F: 255, 0xD470: 0})[0][1]) == [50, 100, 130, 160, 200, 250, 255]
+
+
+class _TalkWall(_HiddenWall):
+    """52,257 outside Viridian's POKéMON CENTER: Pikachu's reaction comes
+    from a hidden byte, and only an A pressed before 290 brings it on. Out
+    of sync from 300 unless the A came and 0xD46F is over 100; frames 260 to
+    299 are a little off without the A, so the A alone gets nearer, not
+    further, and the write alone changes nothing. A B there gets nearer
+    still, and leads nowhere (the beam's START menus)."""
+
+    def step(self):
+        from scripts.sync_opening import TEXT_LIMIT
+
+        v = self.e
+        for address, value in self.writes.get(v, ()):
+            self.memory[address] = value
+        if v < 290 and int(self.masks[v]) & A:
+            self.memory["talked"] = 1
+        if v < 290 and int(self.masks[v]) & B:
+            self.memory["b"] = 1
+        self.e += 1
+        talked = self.memory.get("talked", 0)
+        stuck = v >= 300 and not (talked and self.memory[0xD46F] > 100)
+        share = 1.0 if v < 260 or self.memory.get("b") else 0.995 if talked else 0.99
+        return v, share, TEXT_LIMIT if stuck else 0
+
+
+def test_an_edit_that_gets_nearer_is_given_a_write():
+    from scripts.repair_labels import PIKACHU, Search, repair
+
+    n = 1000
+    search = Search(_TalkWall(), (0, {0xFFD8: 0, 0xD084: 0, 0xD46F: 95, 0xD470: 128}), n)
+    masks = np.zeros(n, np.int64)
+    lost = search.base(masks, 0)
+    assert lost == 300
+    _, lost, edits = repair(search, masks, _held(n), np.zeros((n, 8), np.float32), lost, n,
+                            max_edits=5, max_backtracks=1, max_window=300, tiers=(PIKACHU,))
+    assert lost == n
+    assert "add a" in edits[0]["edit"] and "write D46F=101" in edits[0]["edit"]
 
 
 def _pikachu(memory=None):
