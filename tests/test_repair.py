@@ -62,6 +62,47 @@ def test_repair_adds_missed_taps_and_drops_false_ones():
     assert lost == n and np.array_equal(masks, truth)
 
 
+def test_repair_hands_each_further_reach_to_progress():
+    # 2026-11-10: a run the watchdog stopped lost 3,400 verified frames, as
+    # the labels were written only at the end. Each further reach goes to
+    # `progress`, which saves it.
+    from scripts.repair_labels import repair
+
+    n = 1200
+    truth = np.zeros(n, np.int64)
+    truth[300:305] = A
+    truth[700:760] = A
+    decoded = np.zeros(n, np.int64)
+    onset = np.zeros((n, 8), np.float32)
+    onset[700, BUTTONS.index("a")] = 0.3
+    search = _fake_search(truth, n)
+    seen = []
+    masks, lost, edits = repair(search, decoded, _held(n), onset,
+                                search.base(decoded, 0), n, max_edits=10, max_backtracks=3,
+                                progress=lambda m, at, e, w: seen.append((at, m.copy(), e)),
+                                progress_every=1)
+    reaches = [at for at, _, _ in seen]
+    assert reaches == sorted(set(reaches)) and reaches[-1] == lost == n
+    assert np.array_equal(seen[-1][1], truth) and seen[-1][2] == edits
+
+
+def test_progress_waits_for_progress_every_frames():
+    from scripts.repair_labels import repair
+
+    n = 1200
+    truth = np.zeros(n, np.int64)
+    for k in range(6):
+        truth[150 + 150 * k:155 + 150 * k] = A     # six missed taps, 150 frames apart
+    decoded = np.zeros(n, np.int64)
+    search = _fake_search(truth, n)
+    start = search.base(decoded, 0)
+    seen = []
+    repair(search, decoded, _held(n), np.zeros((n, 8), np.float32), start, n,
+           max_edits=10, max_backtracks=3,
+           progress=lambda m, at, e, w: seen.append(at), progress_every=400)
+    assert seen and all(b - a >= 400 for a, b in zip([start] + seen, seen))
+
+
 def test_beam_finds_two_taps_closer_than_the_margin():
     from scripts.repair_labels import MARGIN, repair
 

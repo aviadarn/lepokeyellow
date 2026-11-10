@@ -102,6 +102,9 @@ TIERS = {"tile": TILE_ANIMATION, "menu": MENU_CURSOR, "badges": BADGES, "random"
 # to 110 frames back reaches (38,174).
 RESYNC_LEADS = (40, 80, 160, 320, 640)
 PARTIAL_TIES = 32   # writes a tier ties furthest short of MARGIN, played for nearness
+# Video frames of further reach between saves of a run's labels: one the
+# watchdog stops keeps all but these.
+SAVE_EVERY = 2000
 # CPU-s for the narrow beam before the resyncs: 9 in 10 of its finds took
 # under 330, the blackboard at 34,712 took 424.
 NARROW_FIRST = 600
@@ -467,7 +470,8 @@ def resync(search: Search, masks: np.ndarray, lost: int, limit: int, tiers,
 def repair(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.ndarray,
            lost: int, limit: int, max_edits: int, max_backtracks: int, width: int = 4,
            depth: int = 12, window: int = 300, max_window: int = 2400, cap: int = 400,
-           stuck_budget: float | None = None, tiers=(), workers: int = 4, sweep=None):
+           stuck_budget: float | None = None, tiers=(), workers: int = 4, sweep=None,
+           progress=None, progress_every: int = SAVE_EVERY):
     """Greedy repair with backtracking: (masks, video frame sync is lost at, edits).
 
     Each step takes the best set of edits at the current loss of sync
@@ -479,6 +483,8 @@ def repair(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.nd
     A stuck point that takes more than `stuck_budget` CPU seconds, searching
     and backtracking, ends the run: a wall no edit passes (the tile
     animation at 13,048) is a stop, not hours of search.
+    The furthest labels so far go to `progress(masks, lost, edits, writes)`
+    each time they reach `progress_every` frames past the last it was given.
     """
     def size(tier):
         return int(np.prod([len(values) for _, values in tier]))
@@ -551,6 +557,7 @@ def repair(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.nd
     search.best_writes = dict(search.writes)
     backtracks = 0
     budget_from = None       # the loss the running budget started at
+    handed = lost            # the reach `progress` was last given
     while lost < limit and len(stack) < max_edits:
         t, cpu = time.time(), time.process_time()
         # A wall's budget is its own: it starts afresh only once the loss has
@@ -595,6 +602,9 @@ def repair(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.nd
             best = (masks, lost, [{"edit": e.what, "at": e.first, "lost_before": lb,
                                    "prior": round(e.prior, 3)} for _, lb, e, _, _ in stack])
             search.best_writes = dict(search.writes)
+            if progress is not None and lost >= handed + progress_every:
+                progress(*best, dict(search.best_writes))
+                handed = lost
     return best
 
 
@@ -766,6 +776,8 @@ def main() -> None:
                         help="CPU seconds a stuck point may take before the run stops there")
     parser.add_argument("--only-if-better", action="store_true",
                         help="write only if this run verifies further than the file already does")
+    parser.add_argument("--save-every", type=int, default=SAVE_EVERY,
+                        help="video frames of further reach between saves of the labels")
     parser.add_argument("--name", default="poweron")
     parser.add_argument("--dry-run", action="store_true", help="do not write the labels file")
     args = parser.parse_args()
@@ -817,15 +829,6 @@ def main() -> None:
     lost = search.base(masks, first_frame)
     print(f"labels as decoded: in sync until video frame {lost}", flush=True)
     tiers = parse_tiers(args.resync)
-    masks, lost, edits = repair(search, masks, held_p, onset_p, lost, limit, args.max_edits,
-                                args.max_backtracks, args.width, args.depth, args.window,
-                                args.max_window, args.cap, args.stuck_budget, tiers)
-    writes = search.best_writes
-    if env:
-        env.close()
-    else:
-        pyboy.stop(save=False)
-
     judge_from = first_frame + (0 if args.anchor_state else args.settle)
     fresh_envs = []
 
@@ -841,29 +844,45 @@ def main() -> None:
         fresh_envs.append(boot())
         return Replayer(fresh_envs[-1], snapper, video, masks, offset)
 
-    searched = int(lost)
-    lost = min(searched, fresh_reach(new_replayer, masks, first_frame, limit, judge_from,
-                                     writes=writes))
-    for made in fresh_envs:
-        made.close() if args.anchor_state else made.stop(save=False)
-    print(f"fresh replay of the result: in sync until {lost} (search: {searched})", flush=True)
+    def save(masks, searched, edits, writes, final=True):
+        # What is written is what a fresh replay verifies, as a run's end
+        # and every `--save-every` frames of further reach on the way.
+        searched = int(searched)
+        lost = min(searched, fresh_reach(new_replayer, masks, first_frame, limit, judge_from,
+                                         writes=writes))
+        for made in fresh_envs:
+            made.close() if args.anchor_state else made.stop(save=False)
+        fresh_envs.clear()
+        print(f"fresh replay of the result: in sync until {lost} (search: {searched})", flush=True)
+        changed = int((masks != original).sum())
+        report = {"name": args.name, "start": first_frame, "verified_until": int(lost),
+                  "rebuilt": rebuilt if args.anchor_state and args.rebuild else None,
+                  "search_reach": searched, "state_writes": rows_from_writes(writes).tolist(),
+                  "limit": limit, "edits": edits, "frames_changed": changed,
+                  "anchor_state": args.anchor_state, "seconds": round(time.time() - started)}
+        print(f"{'' if final else 'saved so far: '}verified video frames {first_frame}-{lost} "
+              f"with {len(edits)} edits ({changed} frames changed) in {report['seconds']}s",
+              flush=True)
+        Path(f"results/repair_{args.name}.json").write_text(json.dumps(report, indent=1))
+        if not args.dry_run:
+            with h5py.File(args.labels, "a") as labels:
+                if args.only_if_better and not should_write(labels, first_frame, int(lost)):
+                    print("not written: the labels file already verifies further", flush=True)
+                else:
+                    write_repair(labels, key, masks, first_frame, int(lost), limit, args.name,
+                                 len(edits), writes)
 
-    changed = int((masks != original).sum())
-    report = {"name": args.name, "start": first_frame, "verified_until": int(lost),
-              "rebuilt": rebuilt if args.anchor_state and args.rebuild else None,
-              "search_reach": searched, "state_writes": rows_from_writes(writes).tolist(),
-              "limit": limit, "edits": edits, "frames_changed": changed,
-              "anchor_state": args.anchor_state, "seconds": round(time.time() - started)}
-    print(f"verified video frames {first_frame}-{lost} with {len(edits)} edits "
-          f"({changed} frames changed) in {report['seconds']}s", flush=True)
-    Path(f"results/repair_{args.name}.json").write_text(json.dumps(report, indent=1))
-    if not args.dry_run:
-        with h5py.File(args.labels, "a") as labels:
-            if args.only_if_better and not should_write(labels, first_frame, int(lost)):
-                print("not written: the labels file already verifies further", flush=True)
-            else:
-                write_repair(labels, key, masks, first_frame, int(lost), limit, args.name,
-                             len(edits), writes)
+    masks, lost, edits = repair(search, masks, held_p, onset_p, lost, limit, args.max_edits,
+                                args.max_backtracks, args.width, args.depth, args.window,
+                                args.max_window, args.cap, args.stuck_budget, tiers,
+                                progress=lambda *best: save(*best, final=False),
+                                progress_every=args.save_every)
+    writes = search.best_writes
+    if env:
+        env.close()
+    else:
+        pyboy.stop(save=False)
+    save(masks, lost, edits, writes)
 
 
 if __name__ == "__main__":
