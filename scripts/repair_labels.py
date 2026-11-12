@@ -213,6 +213,34 @@ RESYNC_LEADS = (40, 80, 160, 320, 640)
 # undoes a write made earlier (61,714: a miss drawn at 61,663, shown 51
 # frames later).
 RANDOM_BYTES, DRAW_SPAN, DRAWS = (0xFFD3, 0xFFD4), 160, 4
+# ... and on those nearest where the difference that ran into the loss began
+# (`onset`): NPCs that walked off on the draws just after the player came in
+# stood in the way 900 frames later (70,174), the judge forgiving them till
+# then.
+ONSET_BEFORE, ONSET_AFTER = 30, 90
+NEAR = 0.005        # within a sprite of the video (1 - rng_sync.STRICT_SHARE)
+GAP = 120           # near frames in a row that end a difference: a talk's box hides
+                    # sprites (83 frames at 69,954)
+ONSET_BACK = 3000   # frames before a loss looked through for where it began
+
+
+def onset(search: "Search", lost: int) -> int | None:
+    """Where the difference from the video that ran into the loss at `lost`
+    began, on the recorded path: the first frame more than NEAR from the
+    video after the last GAP frames in a row within it; None when the
+    frames before the loss are near."""
+    first, near = None, 0
+    for v in range(lost - 1, max(lost - ONSET_BACK, search.judge_from) - 1, -1):
+        cost = search.base_cost.get(v)
+        if cost is None:
+            continue
+        if cost > NEAR:
+            first, near = v, 0
+        else:
+            near += 1
+            if near >= GAP:
+                break
+    return first
 PARTIAL_TIES = 32   # writes a tier ties furthest short of MARGIN, played for nearness
 # Video frames of further reach between saves of a run's labels: one the
 # watchdog stops keeps all but these.
@@ -554,6 +582,11 @@ def resync(search: Search, masks: np.ndarray, lost: int, limit: int, tiers,
 
     partial, whole, done = [], [], set()
     near = sorted((d for d in search.draws if lost - DRAW_SPAN <= d < lost), reverse=True)[:DRAWS]
+    began = onset(search, lost)
+    if began is not None:
+        near += sorted((d for d in search.draws
+                        if began - ONSET_BEFORE <= d <= began + ONSET_AFTER and d < lost),
+                       key=lambda d: abs(d - began))[:DRAWS]
     plan = [(lead, False) for lead in leads]
     plan[1:1] = [(lost - d, True) for d in near if leads == RESYNC_LEADS]
     for lead, drawn in plan:

@@ -227,6 +227,17 @@ bought in the grinding the video cut out. The `shown` tier (now
 fullest one first in the bag (`poke.party.bag_writes`); the bag reader had
 dropped POKé BALL, a name with an é and a space. It plays to 65,261.
 
+70,174 (19 min 30 s), in Viridian's nickname house: the video's player
+walks left, the emulator's is blocked. Its NPCs had walked off differently
+on the draws made just after the player came in, at 69,259 -- 900 frames
+of a sprite or two out of place, which the judge forgives, before one of
+them stood in the way. A write of hRandomAdd on the draw at 69,277 (13
+values) or 69,312 (45) puts them right. `onset` finds where the difference
+that ran into a loss began: walking back from it, the first frame more than
+0.005 off the video after the last 120 frames in a row within it (a talk's
+box hides the sprites for 83); the random tier is also written on the
+draws nearest it.
+
 The random numbers part too: from 2:36 Pallet Town's NPCs stand on the same
 tiles but face other ways, which the judge forgives (a sprite is ~1 % of the
 screen). Writing the random bytes where that shows (at the one point tried,

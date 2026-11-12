@@ -1488,3 +1488,45 @@ def test_the_shown_tier_writes_the_bag_a_list_shows():
     for a, v in writes.items():
         memory[a] = v
     assert shown(memory) == ()
+
+
+class _OnsetWall(_HiddenWall):
+    """70,174 in Viridian's nickname house: the NPCs walked off on draws
+    made just after the player came in, 900 frames before one stood in the
+    player's way. Here a draw at 120 decides it (a write before is undone by
+    the game's stirring); from it to 300 the frames are a sprite's worth
+    off -- inside what the judge forgives -- except 40 behind a text box;
+    from 300 out of sync. A draw at 280 decides nothing."""
+
+    def step(self):
+        from scripts.sync_opening import TEXT_LIMIT
+
+        v = self.e
+        if v < 120:
+            self.memory[0xFFD3] = 0
+        for address, value in self.writes.get(v, ()):
+            self.memory[address] = value
+        if v in (120, 280):
+            self.drawn.append(v)
+        if v == 120:
+            self.memory["walked"] = int(self.memory[0xFFD3] >= 12)
+        self.e += 1
+        right = self.memory.get("walked", 0)
+        share = 1.0 if v < 120 or right or 200 <= v < 240 else 0.99
+        return v, share, TEXT_LIMIT if v >= 300 and not right else 0
+
+
+def test_the_random_bytes_are_written_where_a_forgiven_difference_began():
+    from scripts.repair_labels import Search, onset, repair
+
+    n = 1000
+    wall = _OnsetWall()
+    wall.drawn = []
+    search = Search(wall, (0, {0xFFD8: 0, 0xD084: 0, 0xFFD3: 0}), n)
+    masks = np.zeros(n, np.int64)
+    lost = search.base(masks, 0)
+    assert lost == 300 and onset(search, lost) == 120
+    _, lost, edits = repair(search, masks, _held(n), np.zeros((n, 8), np.float32), lost, n,
+                            max_edits=5, max_backtracks=1, max_window=300,
+                            tiers=(((0xFFD3, range(16)),),))
+    assert lost == n and edits[0]["edit"] == "write FFD3=12 @120"
