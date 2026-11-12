@@ -1530,3 +1530,54 @@ def test_the_random_bytes_are_written_where_a_forgiven_difference_began():
                             max_edits=5, max_backtracks=1, max_window=300,
                             tiers=(((0xFFD3, range(16)),),))
     assert lost == n and edits[0]["edit"] == "write FFD3=12 @120"
+
+
+class _TurnWall(_HiddenWall):
+    """73,829 in Viridian Forest: on the draw at 250 a trainer turns, by
+    hRandomAdd (facing in 0xC1A9); turned left it sees the player, and from
+    300 a battle starts where the video's player reads a sign. Not turned
+    left, nothing stops the player -- but only an A at the sign, 285 to 295,
+    reads it, or from 297 the video's text box is missing: no value of the
+    draw alone plays further."""
+
+    def __init__(self):
+        super().__init__()
+        self.drawn = []
+
+    def load(self, snapshot):
+        from collections import defaultdict
+
+        super().load(snapshot)
+        self.memory = defaultdict(int, self.memory)
+
+    def step(self):
+        from scripts.sync_opening import TEXT_LIMIT
+
+        v = self.e
+        for address, value in self.writes.get(v, ()):
+            self.memory[address] = value
+        if v == 250:
+            self.drawn.append(v)
+            self.memory[0xC1A9] = self.memory[0xFFD3] % 4
+        if 285 <= v < 295 and int(self.masks[v]) & A:
+            self.memory["read"] = 1
+        self.e += 1
+        spotted = v >= 250 and self.memory[0xC1A9] == 2
+        stuck = (spotted and v >= 300) or (not spotted and v >= 297 and not self.memory["read"])
+        return v, 1.0, TEXT_LIMIT if stuck else 0
+
+
+def test_a_draws_kinds_of_outcome_are_each_given_an_edit():
+    from scripts.repair_labels import Search, repair
+
+    n = 1000
+    wall = _TurnWall()
+    search = Search(wall, (0, {0xFFD8: 0, 0xD084: 0, 0xFFD3: 6, 0xC1A9: 0}), n)
+    masks = np.zeros(n, np.int64)
+    lost = search.base(masks, 0)
+    assert lost == 300
+    _, lost, edits = repair(search, masks, _held(n), np.zeros((n, 8), np.float32), lost, n,
+                            max_edits=5, max_backtracks=1, max_window=300,
+                            tiers=(((0xFFD3, range(16)),),))
+    assert lost == n
+    assert edits[0]["edit"].startswith("write FFD3=") and " + add a " in edits[0]["edit"]

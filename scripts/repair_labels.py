@@ -218,6 +218,12 @@ RANDOM_BYTES, DRAW_SPAN, DRAWS = (0xFFD3, 0xFFD4), 160, 4
 # stood in the way 900 frames later (70,174), the judge forgiving them till
 # then.
 ONSET_BEFORE, ONSET_AFTER = 30, 90
+# On a draw where no value of the random bytes plays further, one of each
+# kind of what the values do to the sprites OUTCOME frames on (where each
+# NPC is and faces: wSpriteStateData1 and 2), KINDS at most, goes to the
+# narrow beam: at 73,829 a trainer turned to face the player on one draw,
+# and only an A after a value that keeps it facing away reached the sign.
+OUTCOME, KINDS, SPRITES = 12, 6, range(0xC100, 0xC300)
 NEAR = 0.005        # within a sprite of the video (1 - rng_sync.STRICT_SHARE)
 GAP = 120           # near frames in a row that end a difference: a talk's box hides
                     # sprites (83 frames at 69,954)
@@ -483,6 +489,14 @@ def parse_tiers(text: str) -> tuple:
     return tuple(TIERS[t] for t in names)
 
 
+def _read(memory, address: int) -> int:
+    """A byte of the emulator's memory; 0 where a fake's has none."""
+    try:
+        return int(memory[address])
+    except KeyError:
+        return 0
+
+
 def _with(writes: dict, frame: int, pairs) -> dict:
     out = dict(writes)
     out[frame] = out.get(frame, ()) + tuple(pairs)
@@ -580,6 +594,35 @@ def resync(search: Search, masks: np.ndarray, lost: int, limit: int, tiers,
                 out.append(found)
         return out
 
+    def kinds(tier, now, at):
+        k = next((i for i, (a, _) in enumerate(tier) if a in RANDOM_BYTES), None)
+        if k is None:
+            return []
+        rep = search.rep
+        seen: dict = {}
+        for value in tier[k][1]:
+            if search.out_of_time():
+                break
+            combo = tuple(int(value) if j == k else c for j, c in enumerate(now))
+            rep.load(latest(search.snapshots, at)[1])
+            rep.masks = masks
+            rep.writes = _with(search.writes, at, ((a, v) for (a, _), v in zip(tier, combo)))
+            while rep.e + rep.offset < at + OUTCOME:
+                rep.step()
+            memory = getattr(rep, "pyboy", rep).memory
+            seen.setdefault(tuple(_read(memory, a) for a in SPRITES), []).append(combo)
+        out = []
+        for combos in sorted(seen.values(), key=len, reverse=True):
+            if tuple(now) in combos or len(out) >= KINDS:
+                continue
+            combo = min(combos, key=lambda c: change(c, now))
+            writes = _with(search.writes, at, ((a, v) for (a, _), v in zip(tier, combo)))
+            found = Candidate(write(tier, combo, at), masks=masks, first=first_of(at), prior=0.0,
+                              reach=reach_of(at, writes))
+            found.cost, found.writes = search.last_cost, writes
+            out.append(found)
+        return out
+
     partial, whole, done = [], [], set()
     near = sorted((d for d in search.draws if lost - DRAW_SPAN <= d < lost), reverse=True)[:DRAWS]
     began = onset(search, lost)
@@ -638,6 +681,8 @@ def resync(search: Search, masks: np.ndarray, lost: int, limit: int, tiers,
             if found is not None:
                 return found
             partial += short(tier, now, ranked, at)
+            if drawn and complete is not None:
+                partial += kinds(tier, now, at)
             if (lead == leads[0] and IN_PROCESS < total <= WHOLE_MAX
                     and len(tier) > 1):
                 whole.append((tier, now, ranked, total, snapshot, at))

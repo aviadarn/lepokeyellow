@@ -248,6 +248,16 @@ shade of two maps' palettes. Shapes still tell a difference; the offset
 tracker and the text check keep exact colours. The labels then play to
 71,808.
 
+73,829 (20 min 30 s), Viridian Forest: the video's player reads a sign,
+the emulator's is seen by a trainer and a battle starts. The trainer had
+turned to face the player on the draw at 73,755. Written there, no value
+of hRandomAdd plays further on its own -- the labels' A was wrong too --
+but after one that keeps the trainer facing away, the narrow beam finds
+the A (`add a 73824x60`, to 74,065, 14 CPU-s). On a draw where no value
+plays further, the values are now grouped by what they do to the sprites
+12 frames on (where each NPC is and faces), and one of each kind, six at
+most, goes to the narrow beam as a write an edit may complete.
+
 Verified means the emulator reproduces the screens under the judge, which
 forgives, besides the three below: colours up to 32 apart taken as one.
 
