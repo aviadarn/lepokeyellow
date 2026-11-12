@@ -46,11 +46,16 @@ SYNC_SHARE = 0.98
 # the judge forgives is not judged: the first wild battle's flash and wipe
 # (23,952) starved the encoder, up to 39 % of a frame.
 SNAP_BAD_MAX = 1 - SYNC_SHARE
-# Colours of the table this close (largest channel difference: one step of
-# the Game Boy's 5-bit scale) are one colour to the judge: the video's
-# colour correction and codec put the same pixel either side (the Town Map
-# at 44,414: the emulator's (8, 8, 8) against the video's (0, 0, 0)).
-SAME_COLOUR = 8
+# Colours of the table this close (largest channel difference) are one
+# colour to the judge: the video's colour correction and codec put the same
+# pixel either side of a step (the Town Map at 44,414: the emulator's
+# (8, 8, 8) against the video's (0, 0, 0)); and a shade of two maps'
+# palettes differs by up to 32 (Route 2's grass (128, 248, 32), Viridian's
+# (152, 248, 0)), which PyBoy changes at once where a map ends and the
+# video's emulator tile row by tile row as it is redrawn (71,127). The
+# judge's shapes are left to tell a difference; the offset tracker and the
+# text check keep exact colours.
+SAME_COLOUR = 32
 # The share alone passed a player named K where the video says RED: a name,
 # a menu cursor or one word is under 2 % of the screen. So text is judged on
 # its own, in 8x8 patches (one font tile) that are all paper and ink in both

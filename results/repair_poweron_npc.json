@@ -1,9 +1,9 @@
 {
  "name": "poweron_npc",
  "start": 0,
- "verified_until": 70174,
+ "verified_until": 71127,
  "rebuilt": null,
- "search_reach": 70174,
+ "search_reach": 71127,
  "state_writes": [
   [
    13008,
@@ -484,120 +484,28 @@
    65152,
    54044,
    3
+  ],
+  [
+   69277,
+   65491,
+   233
+  ],
+  [
+   69277,
+   65492,
+   248
   ]
  ],
  "limit": 108000,
  "edits": [
   {
-   "edit": "write D31D=20 D31E=5 D31F=5 D320=1 D321=4 D322=10 D323=255 D31C=3 @65152",
-   "at": 65152,
-   "lost_before": 65192,
+   "edit": "write FFD3=233 FFD4=248 @69277",
+   "at": 69277,
+   "lost_before": 70174,
    "prior": 0.0
-  },
-  {
-   "edit": "swap a->down 65260-65265 + swap a->down 65283-65288",
-   "at": 65260,
-   "lost_before": 65261,
-   "prior": -30.755
-  },
-  {
-   "edit": "drop up 65296-65297",
-   "at": 65296,
-   "lost_before": 65298,
-   "prior": -0.012
-  },
-  {
-   "edit": "end a 65863->65895",
-   "at": 65863,
-   "lost_before": 65869,
-   "prior": 26.859
-  },
-  {
-   "edit": "start a 66121->65993",
-   "at": 65993,
-   "lost_before": 66122,
-   "prior": 14.521
-  },
-  {
-   "edit": "add a 66204x60",
-   "at": 66204,
-   "lost_before": 66204,
-   "prior": 35.848
-  },
-  {
-   "edit": "add a 66311x60",
-   "at": 66311,
-   "lost_before": 66311,
-   "prior": 40.481
-  },
-  {
-   "edit": "length a 66387-66392->60",
-   "at": 66392,
-   "lost_before": 66431,
-   "prior": 48.607
-  },
-  {
-   "edit": "add b 66444x60",
-   "at": 66444,
-   "lost_before": 66483,
-   "prior": 5.077
-  },
-  {
-   "edit": "swap up->a 66513-66528 + start b 66444->66445",
-   "at": 66444,
-   "lost_before": 66519,
-   "prior": 8.564
-  },
-  {
-   "edit": "split down 66878-66928@66903",
-   "at": 66901,
-   "lost_before": 67155,
-   "prior": -9.19
-  },
-  {
-   "edit": "add a 67740",
-   "at": 67736,
-   "lost_before": 67736,
-   "prior": -9.337
-  },
-  {
-   "edit": "add a 69360x60",
-   "at": 69360,
-   "lost_before": 69431,
-   "prior": 70.84
-  },
-  {
-   "edit": "add a 69334x60",
-   "at": 69334,
-   "lost_before": 69512,
-   "prior": 43.332
-  },
-  {
-   "edit": "swap a->b 69800-69805",
-   "at": 69800,
-   "lost_before": 69820,
-   "prior": -29.212
-  },
-  {
-   "edit": "end up 69870->69869 + add a 69786",
-   "at": 69786,
-   "lost_before": 69871,
-   "prior": 2.794
-  },
-  {
-   "edit": "add a 69948",
-   "at": 69948,
-   "lost_before": 69952,
-   "prior": -3.245
-  },
-  {
-   "edit": "add a 70032",
-   "at": 70032,
-   "lost_before": 70037,
-   "prior": 0.038
   }
  ],
- "frames_changed": 490,
+ "frames_changed": 0,
  "anchor_state": null,
- "seconds": 2603
+ "seconds": 1481
 }

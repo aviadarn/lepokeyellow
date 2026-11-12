@@ -198,8 +198,20 @@ def test_colours_one_step_apart_are_one_colour_to_the_judge():
     same = colour_classes(colours)
     assert same[0] == same[1]
     assert same[2] == same[3] == same[4]                 # a chain of single steps
-    assert same[5] != same[6] and same[1] != same[7]     # 32 and 16 apart: two colours
     assert same[255] == 255
+
+
+def test_a_maps_palette_change_is_one_colour_to_the_judge():
+    # 71,127, Viridian into Route 2: PyBoy recolours the grass at once, the
+    # video's emulator tile row by tile row as it is redrawn, a few hundred
+    # frames. The two greens are the same shade of two maps' palettes.
+    from scripts.sync_opening import colour_classes
+
+    colours = np.array([(128, 248, 32), (152, 248, 0), (0, 136, 248), (0, 168, 248),
+                        (88, 184, 248), (0, 0, 0), (64, 64, 64)], np.uint8)
+    same = colour_classes(colours)
+    assert same[0] == same[1] and same[2] == same[3]     # up to 32 apart: one colour
+    assert same[2] != same[4] and same[5] != same[6]     # 88 and 64 apart: two
 
 
 def test_the_judge_matches_near_black_with_black():

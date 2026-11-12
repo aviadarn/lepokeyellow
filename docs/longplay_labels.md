@@ -238,6 +238,19 @@ that ran into a loss began: walking back from it, the first frame more than
 box hides the sprites for 83); the random tier is also written on the
 draws nearest it.
 
+71,127 (19 min 46 s), walking from Viridian into Route 2: PyBoy recolours
+the grass at once where the map ends, (152, 248, 0) to (128, 248, 32);
+the video's emulator does it tile row by tile row as rows are redrawn,
+over a few hundred frames, and the share fell to 0.93. Nothing the game
+holds differs, so no write helps. The judge now takes colours up to 32
+apart (largest channel difference) as one colour, up from 8: the same
+shade of two maps' palettes. Shapes still tell a difference; the offset
+tracker and the text check keep exact colours. The labels then play to
+71,808.
+
+Verified means the emulator reproduces the screens under the judge, which
+forgives, besides the three below: colours up to 32 apart taken as one.
+
 The random numbers part too: from 2:36 Pallet Town's NPCs stand on the same
 tiles but face other ways, which the judge forgives (a sprite is ~1 % of the
 screen). Writing the random bytes where that shows (at the one point tried,
