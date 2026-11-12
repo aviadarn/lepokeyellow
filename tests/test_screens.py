@@ -94,6 +94,21 @@ def test_a_drawn_battle_hud_names_the_players_member_its_level_and_hp():
     assert battle_hud(_screen(font, {(14, 1): "Go! PIKACHU!"}), CLASSES, font) is None
 
 
+def test_a_drawn_level_up_window_reads_its_four_stats():
+    # 60,612: "PIKACHU grew to level 10!" over ATTACK 18, DEFENSE 13,
+    # SPEED 25, SPECIAL 17.
+    from poke.screens import level_up_stats
+
+    font = _font()
+    frame = _screen(font, {(3, 11): "ATTACK", (4, 16): "18", (5, 11): "DEFENSE", (6, 16): "13",
+                           (7, 11): "SPEED", (8, 15): "125", (9, 11): "SPECIAL", (10, 16): "17",
+                           (14, 1): "PIKACHU grew"})
+    assert level_up_stats(frame, CLASSES, font) == {"attack": 18, "defense": 13, "speed": 125,
+                                                     "special": 17}
+    partial = _screen(font, {(7, 11): "SPEED", (8, 16): "25", (9, 11): "SPECIAL", (10, 16): "17"})
+    assert level_up_stats(partial, CLASSES, font) is None
+
+
 @pytest.mark.skipif(not (ROM.exists() and VIDEO.exists()), reason="needs the ROM and the video")
 def test_the_videos_battle_hud_parses():
     import h5py
@@ -108,9 +123,15 @@ def test_the_videos_battle_hud_parses():
         classes = text_classes(h5["colours"][:])
         go = video_frames(h5, 57265, 1)[0]
         appeared = video_frames(h5, 57186, 1)[0]
+        grew = video_frames(h5, 60612, 1)[0]
     assert battle_hud(go, classes, glyphs) == {"name": "PIKACHU", "level": 9, "hp": 26,
                                                 "max_hp": 26}
     assert battle_hud(appeared, classes, glyphs) is None
+    from poke.screens import level_up_stats
+
+    assert level_up_stats(grew, classes, glyphs) == {"attack": 18, "defense": 13, "speed": 25,
+                                                      "special": 17}
+    assert level_up_stats(go, classes, glyphs) is None
 
 
 @pytest.mark.skipif(not (ROM.exists() and VIDEO.exists()), reason="needs the ROM and the video")

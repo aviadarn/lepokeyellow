@@ -1384,3 +1384,41 @@ def test_a_tier_that_looks_at_the_video_is_shown_each_loss():
                             max_window=300, tiers=(looking,))
     assert looking.losses[0] == 300
     assert lost == n and edits[0]["edit"].startswith("write FFD8=7")
+
+
+def test_the_shown_tier_gives_a_level_up_it_shows_what_it_needs():
+    # 60,441: the box shows :L9 23/26, then :L10 25/28 and the level-up
+    # window; the emulator's Pikachu, at :L9 23/26 with 856 EXP, never
+    # grows.
+    from pathlib import Path
+
+    from poke.party import species_by_name
+    from poke.symbols import load
+    from scripts.repair_labels import ShownParty
+
+    rom_path = Path("pokeyellow.gbc")
+    if not rom_path.exists():
+        pytest.skip("needs the ROM")
+    rom, symbols = rom_path.read_bytes(), load()
+    before = {"name": "PIKACHU", "level": 9, "hp": 23, "max_hp": 26}
+    after = {"name": "PIKACHU", "level": 10, "hp": 25, "max_hp": 28}
+    window = {"attack": 18, "defense": 13, "speed": 25, "special": 17}
+    video = ["before"] * 40 + ["after"] * 20 + ["window"] * 20 + ["after"] * 20
+    shown = ShownParty(video, lambda f: {"before": before, "after": after}.get(f), rom, symbols,
+                       stats=lambda f: window if f == "window" else None)
+    shown.BEFORE, shown.AFTER = 0, 100
+    mon, nicks = symbols["wPartyMon1"][1], symbols["wPartyMonNicks"][1]
+    memory = np.zeros(0x10000, np.uint8)
+    memory[symbols["wPartyCount"][1]] = 1
+    memory[mon] = species_by_name(rom, symbols)["PIKACHU"]
+    memory[mon + 1:mon + 3] = (0, 23)
+    memory[mon + 3] = memory[mon + 33] = 9
+    memory[mon + 34:mon + 36] = (0, 26)
+    memory[mon + 14:mon + 17] = (0, 3, 0x58)
+    memory[mon + 27:mon + 29] = (0x4A, 0x5C)
+    memory[nicks:nicks + 8] = (0x8F, 0x88, 0x8A, 0x80, 0x82, 0x87, 0x94, 0x50)
+    shown.look(0)
+    writes = dict((a, v) for a, (v,) in shown(memory))
+    assert (writes[mon + 15], writes[mon + 16]) == (3, 0xE8)            # 1000 EXP
+    assert (writes[mon + 19], writes[mon + 20]) == (2210 >> 8, 2210 & 255)
+    assert mon + 33 not in writes                                       # the game levels it

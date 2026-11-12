@@ -236,3 +236,50 @@ def level_writes(memory, rom: bytes, symbols, slot: int, level: int, hp: int,
             out += [(symbols["wBattleMonMoves"][1] + k, moves[k]),
                     (symbols["wBattleMonPP"][1] + k, _pp(rom, symbols, moves[k]))]
     return out
+
+
+def _least_stat_exp(base: int, dv: int, stat_exp: int, level: int, shown: int,
+                    hp: bool = False) -> int | None:
+    """The least stat experience, no less than `stat_exp`, that gives the
+    stat `shown` at `level`; None if none does (another DV, say)."""
+    root = 0
+    while root * root < stat_exp and root < 255:
+        root += 1
+    for r in range(root, 256):
+        value = _stat(base, dv, max(stat_exp, (r - 1) ** 2 + 1 if r else 0), level, hp)
+        if value == shown:
+            return max(stat_exp, (r - 1) ** 2 + 1 if r else 0)
+        if value > shown:
+            return None
+    return None
+
+
+def levelup_writes(memory, rom: bytes, symbols, slot: int, level: int, max_hp: int,
+                   stats: dict | None = None) -> list[tuple[int, int]]:
+    """[(address, value)] for a level-up the video shows and the emulator's
+    member would not make: what a cut in the video took of grinding. EXP is
+    raised to the level's least, if below it; each stat shown (max HP in the
+    box after it, the others in the window "grew to level N!" lists) gets
+    the least stat experience, no less than the member's, that gives it with
+    its DVs. The game's own level-up then makes the stats, HP and moves."""
+    mon = symbols["wPartyMon1"][1] + slot * MON_BYTES
+    base = _base(rom, symbols, int(memory[mon]))
+    word = lambda at: int(memory[at]) << 8 | int(memory[at + 1])     # noqa: E731
+    attack, defense = int(memory[mon + 27]) >> 4, int(memory[mon + 27]) & 15
+    speed, special = int(memory[mon + 28]) >> 4, int(memory[mon + 28]) & 15
+    dvs = {"hp": (attack & 1) << 3 | (defense & 1) << 2 | (speed & 1) << 1 | special & 1,
+           "attack": attack, "defense": defense, "speed": speed, "special": special}
+    out = []
+    exp = int(memory[mon + 14]) << 16 | word(mon + 15)
+    least = _exp(base[19], level)
+    if exp < least:
+        out += [(mon + 14, least >> 16), (mon + 15, least >> 8 & 255), (mon + 16, least & 255)]
+    shown = {"hp": max_hp, **(stats or {})}
+    for k, stat in enumerate(("hp", "attack", "defense", "speed", "special")):
+        if stat not in shown:
+            continue
+        at = mon + 17 + 2 * k
+        need = _least_stat_exp(base[1 + k], dvs[stat], word(at), level, shown[stat], stat == "hp")
+        if need is not None and need != word(at):
+            out += [(at, need >> 8), (at + 1, need & 255)]
+    return out

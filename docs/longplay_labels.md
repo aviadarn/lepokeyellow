@@ -194,6 +194,18 @@ stats from its own DVs and stat experience; EXP into the level's range;
 moves learned on the way into empty slots (THUNDER WAVE, at 8). It plays
 to 57,422, the FIGHT menu matching.
 
+That run stopped at 60,441 (16 min 47 s), in the rival battle on Route 22:
+after "PIKACHU gained 111 EXP. Points!" the video's grows to level 10, at
+25/28 with ATTACK 18, DEFENSE 13, SPEED 25, SPECIAL 17; the emulator's,
+given level 9's least EXP at the cut, never grows. The grinding's EXP and
+stat experience are hidden until a level-up shows them. The `shown` tier
+now also reads the window a level-up lists (`poke.screens.level_up_stats`)
+and, where a later box shows a level more than the emulator's member has,
+writes what that level-up needs (`poke.party.levelup_writes`): EXP up to
+the level's least, and for each stat shown the least stat experience that
+gives it with the member's DVs (HP 530, ATTACK 2,210, SPEED 1,522; DEFENSE
+and SPECIAL show as they are). It plays to 60,851.
+
 The random numbers part too: from 2:36 Pallet Town's NPCs stand on the same
 tiles but face other ways, which the judge forgives (a sprite is ~1 % of the
 screen). Writing the random bytes where that shows (at the one point tried,

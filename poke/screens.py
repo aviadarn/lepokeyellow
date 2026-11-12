@@ -1,5 +1,6 @@
 """Game state the screen shows: the party menu, its submenu, a battle's move
-menu and the player's member's box, and the bag's item list.
+menu, the player's member's box and the stats a level-up lists, and the
+bag's item list.
 
 Read with `poke.screen_text`, from a video frame or an emulator frame. A
 window of the longplay replayed from a door's save state has that state's
@@ -103,6 +104,23 @@ def battle_hud(frame: np.ndarray, classes: np.ndarray, glyphs: np.ndarray) -> di
         return None
     return {"name": name, "level": int(level.group(1)), "hp": int(hp.group(1)),
             "max_hp": int(hp.group(2))}
+
+
+LEVEL_UP_STATS = ("ATTACK", "DEFENSE", "SPEED", "SPECIAL")
+
+
+def level_up_stats(frame: np.ndarray, classes: np.ndarray, glyphs: np.ndarray) -> dict | None:
+    """{attack, defense, speed, special} the window after "grew to level N!"
+    lists, or None until all four are drawn: each name in column 11 of rows
+    3, 5, 7 and 9, its value up to column 17 of the row under it."""
+    out = {}
+    for k, stat in enumerate(LEVEL_UP_STATS):
+        name = read_row(frame, classes, glyphs, 3 + 2 * k)[11:19].strip()
+        value = re.fullmatch(r"\s*(\d+)\s*", read_row(frame, classes, glyphs, 4 + 2 * k)[12:18])
+        if name != stat or not value:
+            return None
+        out[stat.lower()] = int(value.group(1))
+    return out
 
 
 def bag_screen(frame: np.ndarray, classes: np.ndarray, glyphs: np.ndarray) -> list[tuple[str, int]] | None:

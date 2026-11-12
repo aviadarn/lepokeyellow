@@ -141,3 +141,32 @@ def test_a_member_is_brought_to_the_level_a_cut_shows():
     assert writes[symbols["wBattleMonMaxHP"][1] + 1] == 26
     assert writes[symbols["wBattleMonAttack"][1] + 1] == 15
     assert writes[symbols["wBattleMonMoves"][1] + 3] == moves["THUNDER WAVE"]
+
+
+@pytest.mark.skipif(not ROM.exists(), reason="needs the ROM")
+def test_a_level_up_the_video_shows_gets_the_exp_and_stat_exp_it_needs():
+    # 60,441: after "PIKACHU gained 111 EXP. Points!" (856 in all) the
+    # video's grows to level 10 with 25/28, ATTACK 18, DEFENSE 13, SPEED 25,
+    # SPECIAL 17. The cut before took the grinding's EXP and stat exp; the
+    # least of each that gives what the level-up shows is written.
+    from poke.party import _stat, levelup_writes, species_by_name
+    from poke.symbols import load
+
+    rom, symbols = ROM.read_bytes(), load()
+    mon = symbols["wPartyMon1"][1]
+    memory = np.zeros(0x10000, np.uint8)
+    memory[mon] = species_by_name(rom, symbols)["PIKACHU"]
+    memory[mon + 3] = memory[mon + 33] = 9
+    memory[mon + 14:mon + 17] = (0, 3, 0x58)                 # 856 EXP
+    memory[mon + 27:mon + 29] = (0x4A, 0x5C)
+    stats = {"attack": 18, "defense": 13, "speed": 25, "special": 17}
+    writes = dict(levelup_writes(memory, rom, symbols, 0, level=10, max_hp=28, stats=stats))
+    word = lambda at: writes[at] << 8 | writes[at + 1]       # noqa: E731
+    assert writes[mon + 14] << 16 | word(mon + 15) == 1000    # 10 ** 3
+    assert word(mon + 17) == 530 and word(mon + 19) == 2210 and word(mon + 23) == 1522
+    assert mon + 21 not in writes and mon + 25 not in writes  # DEFENSE and SPECIAL show as they are
+    assert _stat(35, 2, 530, 10, hp=True) == 28 and _stat(35, 2, 529, 10, hp=True) == 27
+    assert _stat(55, 4, 2210, 10) == 18 and _stat(55, 4, 2209, 10) == 17
+    # Without the window, the box's max HP alone.
+    alone = dict(levelup_writes(memory, rom, symbols, 0, level=10, max_hp=28))
+    assert mon + 17 in alone and mon + 19 not in alone
