@@ -159,17 +159,26 @@ def set_moves(pyboy, rom: bytes, symbols, slot: int, names: list[str],
 def set_bag(pyboy, rom: bytes, symbols, items: list[tuple[str, int]]) -> None:
     """Put `items` ((name, quantity), as `poke.screens.bag_screen` reads
     them) first in the bag, in order, then whatever else it held."""
-    m = pyboy.memory
+    for address, value in bag_writes(pyboy.memory, rom, symbols, items, always=True):
+        pyboy.memory[address] = value
+
+
+def bag_writes(memory, rom: bytes, symbols, items: list[tuple[str, int]],
+               always: bool = False) -> list[tuple[int, int]]:
+    """[(address, value)] that put `items` ((name, quantity), as
+    `poke.screens.bag_screen` reads them) first in the bag, in order, then
+    whatever else it held; none where the bag starts with them already
+    (unless `always`)."""
     ids = items_by_name(rom, symbols)
     count, at = symbols["wNumBagItems"][1], symbols["wBagItems"][1]
-    held = [(m[at + 2 * i], m[at + 2 * i + 1]) for i in range(m[count])]
+    held = [(int(memory[at + 2 * i]), int(memory[at + 2 * i + 1])) for i in range(int(memory[count]))]
     shown = [(ids[n], q) for n, q in items if n in ids]
+    if not always and held[:len(shown)] == shown:
+        return []
     rest = [(item, q) for item, q in held if item not in {i for i, _ in shown}]
     bag = (shown + rest)[:20]
-    for i, (item, q) in enumerate(bag):
-        m[at + 2 * i], m[at + 2 * i + 1] = item, q
-    m[at + 2 * len(bag)] = 0xFF
-    m[count] = len(bag)
+    out = [(at + 2 * i + k, value) for i, pair in enumerate(bag) for k, value in enumerate(pair)]
+    return out + [(at + 2 * len(bag), 0xFF), (count, len(bag))]
 
 
 def learnset(rom: bytes, symbols, species: int) -> list[tuple[int, int]]:

@@ -38,6 +38,17 @@ def test_a_bag_list_over_the_start_menu_parses_with_its_quantities():
     assert bag_screen(frame, CLASSES, font) == [("BICYCLE", 1), ("POTION", 3)]
 
 
+def test_an_item_with_an_e_acute_and_a_space_is_read():
+    # 65,192: the bag's POKé BALL x10 was dropped, its name neither all
+    # capitals nor one word.
+    from poke.screens import bag_screen
+
+    font = _font()
+    frame = _screen(font, {(4, 6): "POTION", (5, 14): "× 5", (6, 6): "TOWN MAP",
+                           (8, 6): "POKé BALL", (9, 14): "×10", (10, 6): "CANCEL"})
+    assert bag_screen(frame, CLASSES, font) == [("POTION", 5), ("TOWN MAP", 1), ("POKé BALL", 10)]
+
+
 def test_the_start_menu_is_not_a_bag_list():
     from poke.screens import bag_screen
 

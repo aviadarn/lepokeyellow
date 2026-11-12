@@ -1,9 +1,9 @@
 {
  "name": "poweron_npc",
  "start": 0,
- "verified_until": 61714,
+ "verified_until": 65192,
  "rebuilt": null,
- "search_reach": 61714,
+ "search_reach": 65192,
  "state_writes": [
   [
    13008,
@@ -424,42 +424,98 @@
    60401,
    53634,
    242
+  ],
+  [
+   61663,
+   65491,
+   68
+  ],
+  [
+   61663,
+   65492,
+   46
+  ],
+  [
+   63953,
+   65491,
+   157
+  ],
+  [
+   63953,
+   65492,
+   146
   ]
  ],
  "limit": 108000,
  "edits": [
   {
-   "edit": "write D178=0 D179=3 D17A=232 D17B=2 D17C=18 D17D=8 D17E=162 D181=5 D182=242 @60401",
-   "at": 60401,
-   "lost_before": 60441,
+   "edit": "write FFD3=68 FFD4=46 @61663",
+   "at": 61663,
+   "lost_before": 61714,
    "prior": 0.0
   },
   {
-   "edit": "add up 60841 + start a 60873->60871",
-   "at": 60841,
-   "lost_before": 60851,
-   "prior": 0.827
+   "edit": "add a 61800x20",
+   "at": 61800,
+   "lost_before": 61813,
+   "prior": 17.861
   },
   {
-   "edit": "start a 61204->61202",
-   "at": 61202,
-   "lost_before": 61217,
-   "prior": 6.722
+   "edit": "start a 62697->62693",
+   "at": 62693,
+   "lost_before": 62811,
+   "prior": 0.056
   },
   {
-   "edit": "swap left->up 61380-61383 + swap up->down 61380-61383",
-   "at": 61380,
-   "lost_before": 61387,
-   "prior": -13.944
+   "edit": "add a 62910x20",
+   "at": 62910,
+   "lost_before": 62934,
+   "prior": 18.702
   },
   {
-   "edit": "start a 61419->61423 + start a 61663->61407",
-   "at": 61407,
-   "lost_before": 61653,
-   "prior": 331.288
+   "edit": "add start 63963",
+   "at": 63963,
+   "lost_before": 63968,
+   "prior": -16.015
+  },
+  {
+   "edit": "start a 63994->63996",
+   "at": 63994,
+   "lost_before": 64003,
+   "prior": -3.364
+  },
+  {
+   "edit": "add up 64026",
+   "at": 64026,
+   "lost_before": 64054,
+   "prior": -5.849
+  },
+  {
+   "edit": "write FFD3=157 FFD4=146 @63953",
+   "at": 63953,
+   "lost_before": 64113,
+   "prior": 0.0
+  },
+  {
+   "edit": "start a 64367->64111",
+   "at": 64111,
+   "lost_before": 64418,
+   "prior": 130.69
+  },
+  {
+   "edit": "swap a->up 64606-64611",
+   "at": 64606,
+   "lost_before": 64607,
+   "prior": -18.635
+  },
+  {
+   "edit": "add a 64622x60",
+   "at": 64622,
+   "lost_before": 64859,
+   "prior": 56.522
   }
  ],
- "frames_changed": 263,
+ "frames_changed": 336,
  "anchor_state": null,
- "seconds": 3495
+ "seconds": 2048
 }

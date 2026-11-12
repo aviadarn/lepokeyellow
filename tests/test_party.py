@@ -170,3 +170,26 @@ def test_a_level_up_the_video_shows_gets_the_exp_and_stat_exp_it_needs():
     # Without the window, the box's max HP alone.
     alone = dict(levelup_writes(memory, rom, symbols, 0, level=10, max_hp=28))
     assert mon + 17 in alone and mon + 19 not in alone
+
+
+@pytest.mark.skipif(not ROM.exists(), reason="needs the ROM")
+def test_a_bag_the_video_shows_is_written_first():
+    # 65,192: after the cut, the video's bag lists POTION x5, TOWN MAP and
+    # POKé BALL x10; the emulator's POTION x2 and TOWN MAP.
+    from poke.party import bag_writes, items_by_name
+    from poke.symbols import load
+
+    rom, symbols = ROM.read_bytes(), load()
+    ids = items_by_name(rom, symbols)
+    count, at = symbols["wNumBagItems"][1], symbols["wBagItems"][1]
+    memory = np.zeros(0x10000, np.uint8)
+    memory[count] = 2
+    memory[at:at + 5] = (ids["POTION"], 2, ids["TOWN MAP"], 1, 0xFF)
+    shown = [("POTION", 5), ("TOWN MAP", 1), ("POKé BALL", 10)]
+    for a, v in bag_writes(memory, rom, symbols, shown):
+        memory[a] = v
+    assert memory[count] == 3
+    assert memory[at:at + 7].tolist() == [ids["POTION"], 5, ids["TOWN MAP"], 1,
+                                          ids["POKé BALL"], 10, 0xFF]
+    assert bag_writes(memory, rom, symbols, shown) == []          # it agrees now
+    assert bag_writes(memory, rom, symbols, [("POTION", 5)]) == []  # what is shown is there

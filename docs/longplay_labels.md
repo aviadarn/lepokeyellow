@@ -220,6 +220,13 @@ random tier is also written on the nearest four of them within 160 frames
 of a loss. At 61,663, 14 of hRandomAdd's 256 values miss (TACKLE's 242 in
 256 to hit), and play to 61,813.
 
+The next stop, 65,192 (18 min 7 s), was the bag: the video's lists POTION
+x5, TOWN MAP and POKé BALL x10, the emulator's POTION x2 and TOWN MAP --
+bought in the grinding the video cut out. The `shown` tier (now
+`repair_labels.Shown`) also reads bag lists near a loss and writes the
+fullest one first in the bag (`poke.party.bag_writes`); the bag reader had
+dropped POKé BALL, a name with an é and a space. It plays to 65,261.
+
 The random numbers part too: from 2:36 Pallet Town's NPCs stand on the same
 tiles but face other ways, which the judge forgives (a sprite is ~1 % of the
 screen). Writing the random bytes where that shows (at the one point tried,

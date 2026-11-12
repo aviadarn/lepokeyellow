@@ -140,7 +140,7 @@ def bag_screen(frame: np.ndarray, classes: np.ndarray, glyphs: np.ndarray) -> li
             return None
         if name == "CANCEL":
             break
-        if NAME.match(name) or name.replace("é", "E").isalnum():
+        if re.fullmatch(r"[A-Z][A-Z0-9é.'\- ]*", name):
             quantity = re.search(r"×\s*(\d+)", rows[row + 1])
             items.append((name, int(quantity.group(1)) if quantity else 1))
     return items or None

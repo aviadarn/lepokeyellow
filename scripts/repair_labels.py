@@ -112,8 +112,9 @@ def PIKACHU(memory) -> tuple:
             (PIKACHU_MOOD, nearest(memory[PIKACHU_MOOD], MOOD_BANDS)))
 
 
-class ShownParty:
-    """The party member a battle's box shows near a loss, as one write.
+class Shown:
+    """What the video's screens show near a loss of the party and the bag,
+    as one write.
     After grinding the video cut out, no button reaches the levels the video
     went on with (57,250: "Go! PIKACHU!" at :L9 26/26, the emulator's :L6
     20/20), nor the EXP and stat experience its next level-up shows (60,441:
@@ -124,22 +125,26 @@ class ShownParty:
     memory, the tier is the writes for the member of the first box's name:
     to that box (`poke.party.level_writes`) where it disagrees with the
     emulator; else, where a later box shows a level more, what that
-    level-up needs (`poke.party.levelup_writes`); else nothing."""
+    level-up needs (`poke.party.levelup_writes`). And the items the fullest
+    bag list `bag(frame)` reads, first in the bag, where it does not start
+    with them (65,192: POKé BALLs bought in a cut; `poke.party.bag_writes`)."""
 
     BEFORE, AFTER, STEP = 60, 240, 2
 
-    def __init__(self, video, read, rom: bytes, symbols, stats=None):
+    def __init__(self, video, read, rom: bytes, symbols, stats=None, bag=None):
         self.video, self.read, self.stats, self.rom, self.symbols = video, read, stats, rom, symbols
+        self.bag = bag
         self.boxes: list[dict] = []
         self.windows: list[dict] = []
+        self.bags: list[list] = []
 
     @property
     def shown(self):
         return self.boxes[0] if self.boxes else None
 
     def look(self, lost: int) -> None:
-        self.boxes, self.windows = [], []
-        previous = {"box": None, "window": None}
+        self.boxes, self.windows, self.bags = [], [], []
+        previous = {"box": None, "window": None, "bag": None}
         for v in range(max(lost - self.BEFORE, 0), min(lost + self.AFTER, len(self.video)),
                        self.STEP):
             try:
@@ -147,17 +152,27 @@ class ShownParty:
             except IndexError:            # before the window the run judges
                 continue
             for kind, reader, kept in (("box", self.read, self.boxes),
-                                       ("window", self.stats, self.windows)):
+                                       ("window", self.stats, self.windows),
+                                       ("bag", self.bag, self.bags)):
                 got = reader(frame) if reader is not None else None
                 if got is not None and got == previous[kind] and (not kept or kept[-1] != got):
                     kept.append(got)
                 previous[kind] = got
 
     def __call__(self, memory) -> tuple:
+        from poke.party import bag_writes
+
+        writes = self._party(memory)
+        if self.bags:
+            # The fullest list: one is drawn top to bottom over a few frames.
+            writes += bag_writes(memory, self.rom, self.symbols, max(self.bags, key=len))
+        return tuple((a, (v,)) for a, v in writes)
+
+    def _party(self, memory) -> list:
         from poke.party import MON_BYTES, NAME_BYTES, _decode, level_writes, levelup_writes
 
         if not self.boxes:
-            return ()
+            return []
         first = self.boxes[0]
         nicks, mon = self.symbols["wPartyMonNicks"][1], self.symbols["wPartyMon1"][1]
         named = [k for k in range(min(int(memory[self.symbols["wPartyCount"][1]]), 6))
@@ -165,7 +180,7 @@ class ShownParty:
                                                           nicks + NAME_BYTES * (k + 1)]))
                  == first["name"]]
         if len(named) != 1:
-            return ()
+            return []
         at = mon + MON_BYTES * named[0]
         level = int(memory[at + 33])
         if (level, int(memory[at + 1]) << 8 | int(memory[at + 2]),
@@ -177,17 +192,17 @@ class ShownParty:
             grown = [b for b in self.boxes[1:] if b["name"] == first["name"]
                      and b["level"] == level + 1]
             if not grown:
-                return ()
+                return []
             writes = levelup_writes(memory, self.rom, self.symbols, named[0], level + 1,
                                     grown[0]["max_hp"],
                                     self.windows[0] if self.windows else None)
-        return tuple((a, (v,)) for a, v in writes)
+        return list(writes)
 
 
 TIERS = {"tile": TILE_ANIMATION, "menu": MENU_CURSOR, "badges": BADGES, "random": RANDOM,
          "dvs": PARTY_DVS, "enemy": ENEMY_STATS, "pikachu": PIKACHU,
          # Made in main, from the video and the ROM's font.
-         "shown": ShownParty}
+         "shown": Shown}
 # Frames before the loss a write goes in: just before it, and further back,
 # doubling, before what the judge forgives has decided it -- an NPC a tile
 # off (22,760: 120 frames); the water's turn, whose counter only a write 60
@@ -968,8 +983,8 @@ def main() -> None:
     parser.add_argument("--resync", default="tile,random,dvs,enemy,pikachu,shown",
                         help="hidden-state tiers to try where no edit helps: tile, menu, badges, "
                              "random, dvs (the party's), enemy (its stats, in a battle), pikachu "
-                             "(its happiness and mood), shown (the level, HP and level-ups a "
-                             "battle's box shows: a cut in the video), or none")
+                             "(its happiness and mood), shown (the levels, HP, level-ups and bag "
+                             "the screens show: a cut in the video), or none")
     parser.add_argument("--rebuild", action="store_true",
                         help="anchored runs: set the party and bag the window's own screens show")
     parser.add_argument("--stuck-budget", type=float, default=None,
@@ -1029,17 +1044,23 @@ def main() -> None:
     lost = search.base(masks, first_frame)
     print(f"labels as decoded: in sync until video frame {lost}", flush=True)
     tiers = parse_tiers(args.resync)
-    if ShownParty in tiers:
+    if Shown in tiers:
         from poke.screen_text import font
-        from poke.screens import battle_hud, level_up_stats
+        from poke.party import items_by_name
+        from poke.screens import bag_screen, battle_hud, level_up_stats
         from poke.symbols import load as load_symbols
         from scripts.sync_opening import text_classes
 
         rom, symbols = Path(ROM).read_bytes(), load_symbols()
         glyphs, classes = font(rom, symbols), text_classes(snapper.colours)
-        shown = ShownParty(video, lambda frame: battle_hud(frame, classes, glyphs), rom, symbols,
-                           stats=lambda frame: level_up_stats(frame, classes, glyphs))
-        tiers = tuple(shown if tier is ShownParty else tier for tier in tiers)
+        items = items_by_name(rom, symbols)
+        shown = Shown(video, lambda frame: battle_hud(frame, classes, glyphs), rom, symbols,
+                      stats=lambda frame: level_up_stats(frame, classes, glyphs),
+                      # Only names that are items: the START menu's OPTION is a list too.
+                      bag=lambda frame: [(name, q) for name, q
+                                         in bag_screen(frame, classes, glyphs) or []
+                                         if name in items] or None)
+        tiers = tuple(shown if tier is Shown else tier for tier in tiers)
     judge_from = first_frame + (0 if args.anchor_state else args.settle)
     fresh_envs = []
 

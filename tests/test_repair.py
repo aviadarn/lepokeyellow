@@ -1333,7 +1333,7 @@ def test_the_shown_tier_writes_the_level_a_battle_shows():
 
     from poke.party import moves_by_name, species_by_name
     from poke.symbols import load
-    from scripts.repair_labels import ShownParty
+    from scripts.repair_labels import Shown
 
     rom_path = Path("pokeyellow.gbc")
     if not rom_path.exists():
@@ -1341,7 +1341,7 @@ def test_the_shown_tier_writes_the_level_a_battle_shows():
     rom, symbols = rom_path.read_bytes(), load()
     hud = {"name": "PIKACHU", "level": 9, "hp": 26, "max_hp": 26}
     video = [None] * 400
-    shown = ShownParty(video, lambda frame: hud if frame is not None else None, rom, symbols)
+    shown = Shown(video, lambda frame: hud if frame is not None else None, rom, symbols)
     for v in range(310, 400):
         video[v] = "hud"
     mon, nicks = symbols["wPartyMon1"][1], symbols["wPartyMonNicks"][1]
@@ -1394,7 +1394,7 @@ def test_the_shown_tier_gives_a_level_up_it_shows_what_it_needs():
 
     from poke.party import species_by_name
     from poke.symbols import load
-    from scripts.repair_labels import ShownParty
+    from scripts.repair_labels import Shown
 
     rom_path = Path("pokeyellow.gbc")
     if not rom_path.exists():
@@ -1404,7 +1404,7 @@ def test_the_shown_tier_gives_a_level_up_it_shows_what_it_needs():
     after = {"name": "PIKACHU", "level": 10, "hp": 25, "max_hp": 28}
     window = {"attack": 18, "defense": 13, "speed": 25, "special": 17}
     video = ["before"] * 40 + ["after"] * 20 + ["window"] * 20 + ["after"] * 20
-    shown = ShownParty(video, lambda f: {"before": before, "after": after}.get(f), rom, symbols,
+    shown = Shown(video, lambda f: {"before": before, "after": after}.get(f), rom, symbols,
                        stats=lambda f: window if f == "window" else None)
     shown.BEFORE, shown.AFTER = 0, 100
     mon, nicks = symbols["wPartyMon1"][1], symbols["wPartyMonNicks"][1]
@@ -1459,3 +1459,32 @@ def test_the_random_bytes_are_written_where_the_game_draws():
                             max_edits=5, max_backtracks=1, max_window=300,
                             tiers=(((0xFFD3, range(16)),),))
     assert lost == n and edits[0]["edit"] == "write FFD3=12 @249"
+
+
+def test_the_shown_tier_writes_the_bag_a_list_shows():
+    # 65,192: the video's bag lists POTION x5, TOWN MAP, POKé BALL x10 --
+    # bought in the grinding the video cut out.
+    from pathlib import Path
+
+    from poke.party import items_by_name
+    from poke.symbols import load
+    from scripts.repair_labels import Shown
+
+    rom_path = Path("pokeyellow.gbc")
+    if not rom_path.exists():
+        pytest.skip("needs the ROM")
+    rom, symbols = rom_path.read_bytes(), load()
+    ids = items_by_name(rom, symbols)
+    listed = [("POTION", 5), ("TOWN MAP", 1), ("POKé BALL", 10)]
+    video = [None] * 50 + ["bag"] * 50
+    shown = Shown(video, lambda f: None, rom, symbols, bag=lambda f: listed if f == "bag" else None)
+    count, at = symbols["wNumBagItems"][1], symbols["wBagItems"][1]
+    memory = np.zeros(0x10000, np.uint8)
+    memory[count] = 2
+    memory[at:at + 5] = (ids["POTION"], 2, ids["TOWN MAP"], 1, 0xFF)
+    shown.look(60)
+    writes = dict((a, v) for a, (v,) in shown(memory))
+    assert writes[count] == 3 and writes[at + 5] == 10
+    for a, v in writes.items():
+        memory[a] = v
+    assert shown(memory) == ()
