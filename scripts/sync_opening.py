@@ -317,6 +317,21 @@ def rows_from_writes(writes: dict) -> np.ndarray:
     return np.array(rows, np.int32).reshape(-1, 3)
 
 
+# Random_ (bank 3D) stirs hRandomAdd, then hRandomSub: each is loaded, added
+# to rDIV and stored back. PyBoy's frames end at a fixed point of the
+# hardware's frame, and in a battle's waits mostly inside the VBlank
+# handler's call to it (61,663: 371 of 400 frames); a write made between
+# frames while Random_ holds the old byte is stored over. Where a frame ended
+# between the load and the store (PC as listed), the byte is written again
+# where Random_ returns into Random.
+RANDOM_BANK, LOADED_BANK = 0x3D, 0xFFB8          # Random_'s bank, hLoadedROMBank
+RANDOM_WINDOWS = {0xFFD3: (0x67E1, 0x67E2), 0xFFD4: (0x67E9, 0x67EA)}
+RANDOM_RESUME = (0x00, 0x3E78)                   # Random, after its farcall
+# Random's entry, and where the VBlank handler's call to it returns: any other
+# call draws a number the game decides with (61,663: an accuracy check).
+RANDOM_ENTRY, VBLANK_RANDOM_RETURN = (0x00, 0x3E6D), 0x1E2B
+
+
 class Replayer:
     """Labelled buttons pressed into the emulator a frame at a time and
     compared with the video, tracking the frame offset (see `replay`).
@@ -341,6 +356,36 @@ class Replayer:
         # animation counters, random bytes), written just before the tick
         # that draws that video frame: {video frame: ((address, value), ...)}.
         self.writes: dict[int, tuple] = {}
+        self._again: tuple = ()
+        # Video frames on which the game drew a random number, as played.
+        self.drawn: list[int] = []
+        if hasattr(pyboy, "hook_register"):
+            # The newest replayer of an emulator takes its hooks over.
+            for at, callback in ((RANDOM_RESUME, self._write_again), (RANDOM_ENTRY, self._drew)):
+                try:
+                    pyboy.hook_deregister(*at)
+                except (ValueError, AttributeError):
+                    pass
+                pyboy.hook_register(*at, callback, None)
+
+    def _drew(self, _context) -> None:
+        sp = self.pyboy.register_file.SP
+        if int(self.pyboy.memory[sp]) | int(self.pyboy.memory[sp + 1]) << 8 != VBLANK_RANDOM_RETURN:
+            self.drawn.append(self.e + self.offset)
+
+    def _write_again(self, _context) -> None:
+        for address, value in self._again:
+            self.pyboy.memory[address] = value
+        self._again = ()
+
+    def _lost(self, address: int) -> bool:
+        """Whether a write to `address` now would be stored over (see
+        RANDOM_WINDOWS)."""
+        window = RANDOM_WINDOWS.get(address)
+        registers = getattr(self.pyboy, "register_file", None)
+        return bool(window and registers is not None
+                    and self.pyboy.memory[LOADED_BANK] == RANDOM_BANK
+                    and registers.PC in window)
 
     def frame(self) -> np.ndarray:
         q = np.asarray(self.pyboy.screen.ndarray[:, :, :3]).astype(np.int32) >> 3
@@ -353,9 +398,12 @@ class Replayer:
         has no video neighbours to compare with."""
         v = self.e + self.offset
         self.pad.set(int(self.masks[v]) if 0 <= v < len(self.masks) else 0)
-        for address, value in self.writes.get(v, ()):
+        writes = self.writes.get(v, ())
+        for address, value in writes:
             self.pyboy.memory[address] = value
+        self._again = tuple((a, value) for a, value in writes if self._lost(a))
         self.pyboy.tick(1, True)
+        self._again = ()
         self.e += 1
         if not self.slack <= v < len(self.video) - self.slack:
             return None

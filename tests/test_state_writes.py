@@ -79,6 +79,60 @@ def test_a_write_before_the_snapshot_is_not_replayed():
     assert pyboy.memory.log == []
 
 
+class _MidRandom(_FakePyBoy):
+    """61,663: in a battle, 195 of 400 frames end with Random_ (bank 3D)
+    between loading hRandomAdd and storing it back, at `pc`. A tick stores
+    the value loaded before the frame ended, plus one, then returns into
+    Random."""
+
+    def __init__(self, pc):
+        from types import SimpleNamespace
+
+        super().__init__()
+        dict.update(self.memory, {0xFFD3: 10, 0xFFB8: 0x3D})
+        self.register_file = SimpleNamespace(PC=pc)
+        self.hooks, self.loaded = {}, 10
+
+    def hook_register(self, bank, address, callback, context):
+        self.hooks[(bank, address)] = (callback, context)
+
+    def tick(self, *args):
+        from scripts.sync_opening import RANDOM_RESUME, RANDOM_WINDOWS
+
+        super().tick()
+        if self.register_file.PC in RANDOM_WINDOWS[0xFFD3]:
+            dict.__setitem__(self.memory, 0xFFD3, (self.loaded + 1) & 255)
+        callback, context = self.hooks.get(RANDOM_RESUME, (None, None))
+        if callback:
+            callback(context)
+        self.loaded = self.memory[0xFFD3]
+
+
+def _mid_random(pc, writes):
+    pyboy = _MidRandom(pc)
+    replayer = Replayer(pyboy, Snapper(COLOURS), np.full((20, 144, 160), 3, np.uint8),
+                        np.zeros(20, np.int64), 0)
+    replayer.writes = writes
+    return replayer, pyboy
+
+
+def test_a_random_write_the_frames_end_would_lose_is_made_again():
+    # A write between frames, with Random_ holding the old hRandomAdd, was
+    # stored over: the random tier changed nothing at 61,714.
+    replayer, pyboy = _mid_random(0x67E1, {3: ((0xFFD3, 99),)})
+    for _ in range(4):
+        replayer.step()
+    assert pyboy.memory[0xFFD3] == 99
+    assert [w for w in pyboy.memory.log if w[1] == 0xFFD3] == [(3, 0xFFD3, 99), (4, 0xFFD3, 99)]
+
+
+def test_a_random_write_outside_the_window_is_made_once():
+    replayer, pyboy = _mid_random(0x67E4, {3: ((0xFFD3, 99),)})     # stored already
+    for _ in range(4):
+        replayer.step()
+    assert [w for w in pyboy.memory.log if w[1] == 0xFFD3] == [(3, 0xFFD3, 99)]
+
+
 def test_a_video_window_reads_only_its_frames_by_absolute_index():
     import pytest
 
@@ -155,3 +209,38 @@ def test_the_judge_matches_near_black_with_black():
     replayer = Replayer(pyboy, Snapper(COLOURS), video, np.zeros(20, np.int64), 0)
     out = [replayer.step() for _ in range(6)]
     assert out[4][1] == 1.0
+
+
+class _Draws(_FakePyBoy):
+    """Random is called from the VBlank handler every frame, and on frame 3
+    from a battle's accuracy check too (its return address elsewhere)."""
+
+    def __init__(self):
+        from types import SimpleNamespace
+
+        super().__init__()
+        self.register_file = SimpleNamespace(PC=0, SP=0xDFC3)
+        self.hooks = {}
+
+    def hook_register(self, bank, address, callback, context):
+        self.hooks[(bank, address)] = (callback, context)
+
+    def tick(self, *args):
+        from scripts.sync_opening import RANDOM_ENTRY, VBLANK_RANDOM_RETURN
+
+        callback, context = self.hooks[RANDOM_ENTRY]
+        for caller in [VBLANK_RANDOM_RETURN] + ([0x6790] if self.ticks[0] == 3 else []):
+            dict.update(self.memory, {0xDFC3: caller & 255, 0xDFC4: caller >> 8})
+            callback(context)
+        super().tick()
+
+
+def test_the_frames_the_game_draws_a_random_number_are_noted():
+    # 61,714: the miss the video shows was drawn at 61,663, 51 frames
+    # before the loss; the VBlank handler's own call each frame is not a draw.
+    pyboy = _Draws()
+    replayer = Replayer(pyboy, Snapper(COLOURS), np.full((20, 144, 160), 3, np.uint8),
+                        np.zeros(20, np.int64), 0)
+    for _ in range(6):
+        replayer.step()
+    assert replayer.drawn == [3]

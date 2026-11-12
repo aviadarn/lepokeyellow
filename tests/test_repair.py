@@ -1422,3 +1422,40 @@ def test_the_shown_tier_gives_a_level_up_it_shows_what_it_needs():
     assert (writes[mon + 15], writes[mon + 16]) == (3, 0xE8)            # 1000 EXP
     assert (writes[mon + 19], writes[mon + 20]) == (2210 >> 8, 2210 & 255)
     assert mon + 33 not in writes                                       # the game levels it
+
+
+class _DrawWall(_HiddenWall):
+    """61,714: the game draws a random number at 249 and shows what it drew
+    only from 300 (a miss). It sets the byte itself each frame before, so a
+    write there is undone; only one on the draw's frame decides it."""
+
+    def step(self):
+        from scripts.sync_opening import TEXT_LIMIT
+
+        v = self.e
+        if v < 249:
+            self.memory[0xFFD3] = 0
+        for address, value in self.writes.get(v, ()):
+            self.memory[address] = value
+        if v == 249:
+            self.drawn.append(v)
+            self.memory["missed"] = int(self.memory[0xFFD3] >= 12)
+        self.e += 1
+        stuck = v >= 300 and not self.memory.get("missed")
+        return v, 1.0, TEXT_LIMIT if stuck else 0
+
+
+def test_the_random_bytes_are_written_where_the_game_draws():
+    from scripts.repair_labels import Search, repair
+
+    n = 1000
+    wall = _DrawWall()
+    wall.drawn = []
+    search = Search(wall, (0, {0xFFD8: 0, 0xD084: 0, 0xFFD3: 0}), n)
+    masks = np.zeros(n, np.int64)
+    lost = search.base(masks, 0)
+    assert lost == 300 and 249 in search.draws
+    _, lost, edits = repair(search, masks, _held(n), np.zeros((n, 8), np.float32), lost, n,
+                            max_edits=5, max_backtracks=1, max_window=300,
+                            tiers=(((0xFFD3, range(16)),),))
+    assert lost == n and edits[0]["edit"] == "write FFD3=12 @249"

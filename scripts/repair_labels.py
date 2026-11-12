@@ -193,6 +193,11 @@ TIERS = {"tile": TILE_ANIMATION, "menu": MENU_CURSOR, "badges": BADGES, "random"
 # off (22,760: 120 frames); the water's turn, whose counter only a write 60
 # to 110 frames back reaches (38,174).
 RESYNC_LEADS = (40, 80, 160, 320, 640)
+# The random bytes are also written on the frames the game drew a number in,
+# the nearest DRAWS within DRAW_SPAN before the loss: the game's own stirring
+# undoes a write made earlier (61,714: a miss drawn at 61,663, shown 51
+# frames later).
+RANDOM_BYTES, DRAW_SPAN, DRAWS = (0xFFD3, 0xFFD4), 160, 4
 PARTIAL_TIES = 32   # writes a tier ties furthest short of MARGIN, played for nearness
 # Video frames of further reach between saves of a run's labels: one the
 # watchdog stops keeps all but these.
@@ -241,6 +246,8 @@ class Search:
         # ... and how far each of its frames was from the video (1 - share).
         self.base_cost: dict[int, float] = {}
         self.last_cost = 0.0
+        # Video frames the recorded path drew a random number on.
+        self.draws: set[int] = set()
         # The last beam's sets that got nearer the video, or a little
         # further, without reaching MARGIN past the loss: best first.
         self.nearer: list = []
@@ -276,6 +283,11 @@ class Search:
                 self.snapshots.append((self._next(), self.rep.save()))
             out = self.rep.step()
             self.played += 1
+            drawn = getattr(self.rep, "drawn", None)
+            if drawn:
+                if record:
+                    self.draws.update(drawn)
+                drawn.clear()
             if out is None:
                 if self._next() >= stop_at:
                     return stop_at
@@ -316,6 +328,7 @@ class Search:
         self.snapshots = [s for s in self.snapshots if s[0] <= frame] or self.snapshots[:1]
         start = self.snapshots[-1][0]
         self.keys = {v: k for v, k in self.keys.items() if v < start}
+        self.draws = {v for v in self.draws if v < start}
         self.base_cost = {v: c for v, c in self.base_cost.items() if v < start}
         return self.play(self.snapshots[-1][1], masks, self.limit, record=True)
 
@@ -525,7 +538,10 @@ def resync(search: Search, masks: np.ndarray, lost: int, limit: int, tiers,
         return out
 
     partial, whole, done = [], [], set()
-    for lead in leads:
+    near = sorted((d for d in search.draws if lost - DRAW_SPAN <= d < lost), reverse=True)[:DRAWS]
+    plan = [(lead, False) for lead in leads]
+    plan[1:1] = [(lost - d, True) for d in near if leads == RESYNC_LEADS]
+    for lead, drawn in plan:
         at = max(lost - lead, search.judge_from, 0)
         if at in done:
             continue
@@ -535,7 +551,8 @@ def resync(search: Search, masks: np.ndarray, lost: int, limit: int, tiers,
         memory = getattr(search.rep, "pyboy", search.rep).memory
         # Read before anything is replayed: a replay leaves the emulator elsewhere.
         resolved = [tier(memory) if callable(tier) else tier for tier in tiers]
-        resolved = [(tier, [int(memory[a]) for a, _ in tier]) for tier in resolved if tier]
+        resolved = [(tier, [int(memory[a]) for a, _ in tier]) for tier in resolved if tier
+                    and (not drawn or any(a in RANDOM_BYTES for a, _ in tier))]
         # Cheapest first, once a tier made from memory has its size.
         resolved.sort(key=lambda t: math.prod(len(values) for _, values in t[0]) > IN_PROCESS)
         for tier, now in resolved:

@@ -206,6 +206,20 @@ the level's least, and for each stat shown the least stat experience that
 gives it with the member's DVs (HP 530, ATTACK 2,210, SPEED 1,522; DEFENSE
 and SPECIAL show as they are). It plays to 60,851.
 
+The run after stopped at 61,714 (17 min 9 s): the video's EEVEE's TACKLE
+misses, the emulator's hits, and no write of the random bytes changed it.
+Two things undid them. PyBoy's frames end at a fixed point of the
+hardware's, and in a battle's waits mostly inside the VBlank handler's
+call to Random_, which then stores the byte it had loaded over a write
+(195 of 400 frames for hRandomAdd); such a write is now made again where
+Random_ returns. And the game's own stirring left nothing of a write made
+before the frame the miss was drawn in (61,663, 51 frames before the loss,
+which no lead hit). The replayer now notes the frames the game draws a
+number on (Random called from anywhere but the VBlank handler), and the
+random tier is also written on the nearest four of them within 160 frames
+of a loss. At 61,663, 14 of hRandomAdd's 256 values miss (TACKLE's 242 in
+256 to hit), and play to 61,813.
+
 The random numbers part too: from 2:36 Pallet Town's NPCs stand on the same
 tiles but face other ways, which the judge forgives (a sprite is ~1 % of the
 screen). Writing the random bytes where that shows (at the one point tried,

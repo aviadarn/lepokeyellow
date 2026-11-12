@@ -1,9 +1,9 @@
 {
  "name": "poweron_npc",
  "start": 0,
- "verified_until": 60441,
+ "verified_until": 61714,
  "rebuilt": null,
- "search_reach": 60441,
+ "search_reach": 61714,
  "state_writes": [
   [
    13008,
@@ -379,36 +379,87 @@
    59431,
    65492,
    135
+  ],
+  [
+   60401,
+   53624,
+   0
+  ],
+  [
+   60401,
+   53625,
+   3
+  ],
+  [
+   60401,
+   53626,
+   232
+  ],
+  [
+   60401,
+   53627,
+   2
+  ],
+  [
+   60401,
+   53628,
+   18
+  ],
+  [
+   60401,
+   53629,
+   8
+  ],
+  [
+   60401,
+   53630,
+   162
+  ],
+  [
+   60401,
+   53633,
+   5
+  ],
+  [
+   60401,
+   53634,
+   242
   ]
  ],
  "limit": 108000,
  "edits": [
   {
-   "edit": "write D16B=0 D16C=26 D16D=9 D18B=9 D18C=0 D18D=26 D178=0 D179=2 D17A=217 D18E=0 D18F=15 D190=0 D191=12 D192=0 D193=22 D194=0 D195=16 D175=86 D18A=20 D014=0 D015=26 D021=9 D022=0 D023=26 D024=0 D025=15 D026=0 D027=12 D028=0 D029=22 D02A=0 D02B=16 D01E=86 D02F=20 @57210",
-   "at": 57210,
-   "lost_before": 57250,
+   "edit": "write D178=0 D179=3 D17A=232 D17B=2 D17C=18 D17D=8 D17E=162 D181=5 D182=242 @60401",
+   "at": 60401,
+   "lost_before": 60441,
    "prior": 0.0
   },
   {
-   "edit": "add a 57408x60",
-   "at": 57408,
-   "lost_before": 57422,
-   "prior": 31.427
+   "edit": "add up 60841 + start a 60873->60871",
+   "at": 60841,
+   "lost_before": 60851,
+   "prior": 0.827
   },
   {
-   "edit": "write FFD3=19 FFD4=135 @59431",
-   "at": 59431,
-   "lost_before": 59751,
-   "prior": 0.0
+   "edit": "start a 61204->61202",
+   "at": 61202,
+   "lost_before": 61217,
+   "prior": 6.722
   },
   {
-   "edit": "start a 59989->59987",
-   "at": 59987,
-   "lost_before": 59994,
-   "prior": 7.398
+   "edit": "swap left->up 61380-61383 + swap up->down 61380-61383",
+   "at": 61380,
+   "lost_before": 61387,
+   "prior": -13.944
+  },
+  {
+   "edit": "start a 61419->61423 + start a 61663->61407",
+   "at": 61407,
+   "lost_before": 61653,
+   "prior": 331.288
   }
  ],
- "frames_changed": 57,
+ "frames_changed": 263,
  "anchor_state": null,
- "seconds": 2939
+ "seconds": 3495
 }
