@@ -99,6 +99,24 @@ def ENEMY_STATS(memory) -> tuple:
             *((ENEMY_STATS_AT + 2 * k + 1, range(256)) for k in range(4)))
 
 
+SPRITE_PICTURES, SPRITE_MOVEMENTS, SPRITE_DELAYS = 0xC100, 0xC206, 0xC208
+# x#SPRITESTATEDATA1_PICTUREID, x#SPRITESTATEDATA2_MOVEMENTBYTE1, _MOVEMENTDELAY
+RANDOM_MOVEMENTS, PIKACHU_SPRITE = (0xFE, 0xFF), 15     # WALK, STAY; PIKACHU_SPRITE_INDEX
+
+
+def NPC_DELAYS(memory) -> tuple:
+    """Out of a battle, the movement delay of each NPC that moves at random
+    (WALK, or STAY: it turns): drawn at its last step, it says when it
+    steps next, and only the step shows it (100,253: the emulator's boy in
+    Pewter's museum steps where the video's stays by the player, either
+    way he can step). Pikachu follows the player instead."""
+    if memory[IN_BATTLE]:
+        return ()
+    return tuple((SPRITE_DELAYS + 16 * k, range(256)) for k in range(1, PIKACHU_SPRITE)
+                 if memory[SPRITE_PICTURES + 16 * k]
+                 and memory[SPRITE_MOVEMENTS + 16 * k] in RANDOM_MOVEMENTS)
+
+
 PIKACHU_HAPPINESS, PIKACHU_MOOD = 0xD46F, 0xD470      # wPikachuHappiness, wPikachuMood
 # The bands GetPikaPicAnimationScriptIndex reads them in.
 HAPPINESS_BANDS = ((0, 50), (51, 100), (101, 130), (131, 160), (161, 200), (201, 250), (251, 255))
@@ -268,7 +286,7 @@ class Shown:
 
 
 TIERS = {"tile": TILE_ANIMATION, "menu": MENU_CURSOR, "badges": BADGES, "random": RANDOM,
-         "dvs": PARTY_DVS, "enemy": ENEMY_STATS, "pikachu": PIKACHU,
+         "dvs": PARTY_DVS, "enemy": ENEMY_STATS, "pikachu": PIKACHU, "npc": NPC_DELAYS,
          # Made in main, from the video and the ROM's font.
          "shown": Shown}
 # Frames before the loss a write goes in: just before it, and further back,
@@ -546,8 +564,8 @@ def beam(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.ndar
 
 
 def parse_tiers(text: str) -> tuple:
-    """`--resync`: tier names, comma separated (tile, menu, badges, random, dvs, enemy,
-    pikachu, shown), or none. `shown` comes back as the class, for main to make."""
+    """`--resync`: tier names, comma separated (tile, menu, badges, random, npc, dvs,
+    enemy, pikachu, shown), or none. `shown` comes back as the class, for main to make."""
     if text.strip() in ("", "none"):
         return ()
     names = [t.strip() for t in text.split(",")]
@@ -1128,9 +1146,10 @@ def main() -> None:
     parser.add_argument("--cap", type=int, default=400, help="edits tried per member per round")
     # The enemy's before the party's DVs: in a battle its values are what the
     # turns show, and with three members the DVs are six registers (82,129).
-    parser.add_argument("--resync", default="tile,random,enemy,dvs,pikachu,shown",
+    parser.add_argument("--resync", default="tile,random,npc,enemy,dvs,pikachu,shown",
                         help="hidden-state tiers to try where no edit helps: tile, menu, badges, "
-                             "random, dvs (the party's), enemy (its stats, in a battle), pikachu "
+                             "random, npc (when each NPC steps next), dvs (the party's), enemy "
+                             "(its stats, in a battle), pikachu "
                              "(its happiness and mood), shown (the levels, HP, level-ups and bag "
                              "the screens show: a cut in the video), or none")
     parser.add_argument("--rebuild", action="store_true",

@@ -1013,6 +1013,27 @@ def test_the_enemy_tier_has_the_damage_in_flight():
     assert ENEMY_STATS({0xD056: 1})[0] == (0xD0D7, range(256))    # swept first
 
 
+def test_the_npc_tier_has_the_movement_delay_of_each_npc_that_moves_at_random():
+    # 100,253 in Pewter's museum: the emulator's boy (slot 1, WALK) steps
+    # left at 100,212, the video's stays by the player. Which way he steps
+    # is a draw (left or right only, LEFT_RIGHT: neither the video's); when
+    # is his movement delay, drawn at his last step. Written at 100,201, 8
+    # or more keeps him, and the player bumps him as in the video.
+    import numpy as np
+
+    from scripts.repair_labels import NPC_DELAYS, parse_tiers
+
+    assert parse_tiers("npc") == (NPC_DELAYS,)
+    memory = np.zeros(0x10000, np.uint8)
+    for k, movement in ((1, 0xFE), (2, 0xFF), (3, 0x01), (15, 0xFE)):
+        memory[0xC100 + 16 * k] = 1                                 # a picture: in use
+        memory[0xC206 + 16 * k] = movement
+    memory[0xC206 + 16 * 4] = 0xFE                                   # no picture: unused
+    assert NPC_DELAYS(memory) == ((0xC218, range(256)), (0xC228, range(256)))
+    memory[0xD056] = 1                                               # in a battle
+    assert NPC_DELAYS(memory) == ()
+
+
 def test_the_pikachu_tier_has_the_nearest_value_in_each_band():
     # 52,257: talked to, the video's PIKACHU blinks and the emulator's is
     # bored -- its reaction comes from bands of happiness (95 against more

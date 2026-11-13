@@ -306,6 +306,15 @@ paid for. The `shown` tier also reads the money box
 (`poke.screens.money_box`) and writes the first amount it shows
 (`poke.party.money_writes`, wPlayerMoney in BCD); it plays to 97,684.
 
+100,253 (27 min 51 s): in the museum's second floor the emulator's boy
+(sprite slot 1, WALK, LEFT_RIGHT) steps left at 100,212 and the player,
+pressing left, walks after him; the video's boy stays by the player, who
+bumps him and talks to him. His step's draw has two outcomes, left or
+right, neither the video's: what differs is when he steps, his movement
+delay, drawn at his last step. A new `npc` tier (after `random`) holds the
+movement delay of each NPC that moves at random, out of battles; written
+8 or more at 100,201 he stays, and the loss moves to the talk (100,264).
+
 Verified means the emulator reproduces the screens under the judge, which
 forgives, besides the three below: colours up to 32 apart taken as one.
 
