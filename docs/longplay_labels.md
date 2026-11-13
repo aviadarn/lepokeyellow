@@ -268,6 +268,13 @@ target is now part of its kind, and within the band next to the loss a
 group's places go to the nearest edits first, the model being least to be
 trusted where it has just been wrong. The beam then finds it in 11 CPU-s.
 
+80,656 (22 min 24 s): the video's last step in the grass ends in a wild
+battle, the emulator's in none. The wild-encounter check reads hRandomAdd
+itself, calling no Random, so the replayer had not noted its frame
+(80,644) as a draw; written just before it, 25 of 256 values give the
+encounter (to 80,791). Its read (TryDoWildEncounter, 04:788F) is now a
+draw too.
+
 Verified means the emulator reproduces the screens under the judge, which
 forgives, besides the three below: colours up to 32 apart taken as one.
 

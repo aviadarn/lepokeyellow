@@ -1,9 +1,9 @@
 {
  "name": "poweron_npc",
  "start": 0,
- "verified_until": 74665,
+ "verified_until": 80656,
  "rebuilt": null,
- "search_reach": 74665,
+ "search_reach": 80656,
  "state_writes": [
   [
    13008,
@@ -504,60 +504,148 @@
    73755,
    65492,
    151
+  ],
+  [
+   74739,
+   65491,
+   160
+  ],
+  [
+   74739,
+   65492,
+   75
   ]
  ],
  "limit": 108000,
  "edits": [
   {
-   "edit": "write FFD3=151 FFD4=151 @73755 + add a 73824x60",
-   "at": 73755,
-   "lost_before": 73829,
-   "prior": 13.744
+   "edit": "swap down->up 74660-74665",
+   "at": 74660,
+   "lost_before": 74665,
+   "prior": -8.622
   },
   {
-   "edit": "drop a 74047-74052",
-   "at": 74047,
-   "lost_before": 74065,
-   "prior": -11.108
+   "edit": "swap down->up 74730-74733",
+   "at": 74730,
+   "lost_before": 74735,
+   "prior": -6.837
   },
   {
-   "edit": "drop b 74260-74265",
-   "at": 74260,
-   "lost_before": 74261,
-   "prior": 4.506
+   "edit": "write FFD3=160 FFD4=75 @74739",
+   "at": 74739,
+   "lost_before": 74779,
+   "prior": 0.0
   },
   {
-   "edit": "drop up 74287-74304",
-   "at": 74287,
-   "lost_before": 74292,
-   "prior": -4.753
+   "edit": "start up 75392->75390",
+   "at": 75390,
+   "lost_before": 75420,
+   "prior": -2.21
   },
   {
-   "edit": "start a 74373->74357",
-   "at": 74357,
-   "lost_before": 74370,
-   "prior": 10.771
+   "edit": "start a 75450->75448",
+   "at": 75448,
+   "lost_before": 75674,
+   "prior": -1.988
   },
   {
-   "edit": "add a 74406x60 + add up 74394",
-   "at": 74394,
-   "lost_before": 74404,
-   "prior": 10.109
+   "edit": "add a 75672x60",
+   "at": 75672,
+   "lost_before": 75867,
+   "prior": 54.698
   },
   {
-   "edit": "swap a->down 74474-74479",
-   "at": 74474,
-   "lost_before": 74521,
-   "prior": -17.642
+   "edit": "swap a->up 75944-75949",
+   "at": 75944,
+   "lost_before": 75945,
+   "prior": -20.755
   },
   {
-   "edit": "add start 74550",
-   "at": 74550,
-   "lost_before": 74557,
-   "prior": -2.229
+   "edit": "start a 75964->75965",
+   "at": 75964,
+   "lost_before": 76195,
+   "prior": -3.668
+  },
+  {
+   "edit": "swap a->down 76619-76624 + swap a->down 76640-76645",
+   "at": 76619,
+   "lost_before": 76620,
+   "prior": -30.071
+  },
+  {
+   "edit": "start a 76660->76652",
+   "at": 76652,
+   "lost_before": 76934,
+   "prior": 10.899
+  },
+  {
+   "edit": "end a 77356->77612",
+   "at": 77356,
+   "lost_before": 77467,
+   "prior": 102.7
+  },
+  {
+   "edit": "add b 77538",
+   "at": 77538,
+   "lost_before": 77540,
+   "prior": -19.86
+  },
+  {
+   "edit": "add a 77640x60",
+   "at": 77640,
+   "lost_before": 77640,
+   "prior": 41.953
+  },
+  {
+   "edit": "add a 77760x20 + swap a->b 77760-77780",
+   "at": 77760,
+   "lost_before": 77804,
+   "prior": -25.819
+  },
+  {
+   "edit": "end down 77975->78007",
+   "at": 77975,
+   "lost_before": 77977,
+   "prior": 20.014
+  },
+  {
+   "edit": "start b 77760->77768",
+   "at": 77760,
+   "lost_before": 78065,
+   "prior": 9.031
+  },
+  {
+   "edit": "drop left 79033-79034",
+   "at": 79033,
+   "lost_before": 79036,
+   "prior": -0.23
+  },
+  {
+   "edit": "end down 79566->79694",
+   "at": 79566,
+   "lost_before": 79644,
+   "prior": 40.749
+  },
+  {
+   "edit": "length left 79740-79791->20 + add left 79781x20",
+   "at": 79760,
+   "lost_before": 79765,
+   "prior": -61.154
+  },
+  {
+   "edit": "end up 79878->80006",
+   "at": 79878,
+   "lost_before": 79924,
+   "prior": 10.596
+  },
+  {
+   "edit": "end down 80281->80409",
+   "at": 80281,
+   "lost_before": 80283,
+   "prior": 19.987
   }
  ],
- "frames_changed": 168,
+ "frames_changed": 501,
  "anchor_state": null,
- "seconds": 2253
+ "seconds": 2574
 }

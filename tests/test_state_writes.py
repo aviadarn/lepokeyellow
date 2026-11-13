@@ -238,11 +238,14 @@ class _Draws(_FakePyBoy):
         self.hooks[(bank, address)] = (callback, context)
 
     def tick(self, *args):
-        from scripts.sync_opening import RANDOM_ENTRY, VBLANK_RANDOM_RETURN
+        from scripts.sync_opening import ENCOUNTER_READ, RANDOM_ENTRY, VBLANK_RANDOM_RETURN
 
         callback, context = self.hooks[RANDOM_ENTRY]
         for caller in [VBLANK_RANDOM_RETURN] + ([0x6790] if self.ticks[0] == 3 else []):
             dict.update(self.memory, {0xDFC3: caller & 255, 0xDFC4: caller >> 8})
+            callback(context)
+        if self.ticks[0] == 4:                   # a step in the grass ends
+            callback, context = self.hooks[ENCOUNTER_READ]
             callback(context)
         super().tick()
 
@@ -255,4 +258,14 @@ def test_the_frames_the_game_draws_a_random_number_are_noted():
                         np.zeros(20, np.int64), 0)
     for _ in range(6):
         replayer.step()
-    assert replayer.drawn == [3]
+    assert replayer.drawn == [3, 4]
+
+
+def test_the_wild_encounter_check_is_a_draw():
+    # 80,656 in Viridian Forest: the video's step in the grass ended in a
+    # battle. TryDoWildEncounter reads hRandomAdd itself, calling no Random,
+    # so its frame (80,644) was no draw; written just before, 25 of 256
+    # values give the encounter.
+    from scripts.sync_opening import ENCOUNTER_READ
+
+    assert ENCOUNTER_READ == (0x04, 0x788F)

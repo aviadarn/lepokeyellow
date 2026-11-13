@@ -335,6 +335,9 @@ RANDOM_RESUME = (0x00, 0x3E78)                   # Random, after its farcall
 # Random's entry, and where the VBlank handler's call to it returns: any other
 # call draws a number the game decides with (61,663: an accuracy check).
 RANDOM_ENTRY, VBLANK_RANDOM_RETURN = (0x00, 0x3E6D), 0x1E2B
+# The wild-encounter check reads hRandomAdd itself, calling no Random: its
+# read (TryDoWildEncounter.CanEncounter + 1) is a draw too (80,644).
+ENCOUNTER_READ = (0x04, 0x788F)
 
 
 class Replayer:
@@ -366,12 +369,16 @@ class Replayer:
         self.drawn: list[int] = []
         if hasattr(pyboy, "hook_register"):
             # The newest replayer of an emulator takes its hooks over.
-            for at, callback in ((RANDOM_RESUME, self._write_again), (RANDOM_ENTRY, self._drew)):
+            for at, callback in ((RANDOM_RESUME, self._write_again), (RANDOM_ENTRY, self._drew),
+                                 (ENCOUNTER_READ, self._encounter)):
                 try:
                     pyboy.hook_deregister(*at)
                 except (ValueError, AttributeError):
                     pass
                 pyboy.hook_register(*at, callback, None)
+
+    def _encounter(self, _context) -> None:
+        self.drawn.append(self.e + self.offset)
 
     def _drew(self, _context) -> None:
         sp = self.pyboy.register_file.SP
