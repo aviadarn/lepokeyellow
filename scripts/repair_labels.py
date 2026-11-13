@@ -93,9 +93,10 @@ def ENEMY_STATS(memory) -> tuple:
     make 28, against a PIDGEY of 22 HP the video's leaves a sliver of."""
     if not memory[IN_BATTLE]:
         return ()
-    return ((ENEMY_LEVEL, range(256)),
-            *((ENEMY_STATS_AT + 2 * k + 1, range(256)) for k in range(4)),
-            (DAMAGE, range(256)))
+    # The damage first: the registers are swept one at a time, and at
+    # 82,129 the budget ran out on the stats, after the level.
+    return ((DAMAGE, range(256)), (ENEMY_LEVEL, range(256)),
+            *((ENEMY_STATS_AT + 2 * k + 1, range(256)) for k in range(4)))
 
 
 PIKACHU_HAPPINESS, PIKACHU_MOOD = 0xD46F, 0xD470      # wPikachuHappiness, wPikachuMood

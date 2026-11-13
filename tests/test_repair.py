@@ -988,7 +988,7 @@ def test_the_enemy_tier_has_its_stats_only_in_a_battle():
     from scripts.repair_labels import ENEMY_STATS, parse_tiers
 
     assert parse_tiers("enemy") == (ENEMY_STATS,)
-    assert ENEMY_STATS({0xD056: 1})[1:5] == ((0xCFF6, range(256)), (0xCFF8, range(256)),
+    assert ENEMY_STATS({0xD056: 1})[2:6] == ((0xCFF6, range(256)), (0xCFF8, range(256)),
                                              (0xCFFA, range(256)), (0xCFFC, range(256)))
     assert ENEMY_STATS({0xD056: 0}) == ()
 
@@ -1010,7 +1010,7 @@ def test_the_enemy_tier_has_the_damage_in_flight():
     # bar, the damage worked out and not yet taken is written as it is.
     from scripts.repair_labels import ENEMY_STATS
 
-    assert (0xD0D7, range(256)) in ENEMY_STATS({0xD056: 1})
+    assert ENEMY_STATS({0xD056: 1})[0] == (0xD0D7, range(256))    # swept first
 
 
 def test_the_pikachu_tier_has_the_nearest_value_in_each_band():
