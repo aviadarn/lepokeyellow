@@ -314,6 +314,9 @@ right, neither the video's: what differs is when he steps, his movement
 delay, drawn at his last step. A new `npc` tier (after `random`) holds the
 movement delay of each NPC that moves at random, out of battles; written
 8 or more at 100,201 he stays, and the loss moves to the talk (100,264).
+The first run found it at lead 80 but ran out of budget on the leads
+behind before trying it with an edit: a write that plays past the loss is
+now completed (write + narrow beam) at the lead it is found.
 
 Verified means the emulator reproduces the screens under the judge, which
 forgives, besides the three below: colours up to 32 apart taken as one.

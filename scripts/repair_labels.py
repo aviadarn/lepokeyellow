@@ -600,7 +600,10 @@ def resync(search: Search, masks: np.ndarray, lost: int, limit: int, tiers,
     tried cheapest first: a small one's every combination here; a large
     one's registers one at a time, on workers. Then `complete` is handed the
     writes that gained less than MARGIN, nearest the video first: an edit
-    may do the rest. Last, every combination of each large tier of at most
+    may do the rest -- those that play past the loss at all at the lead
+    they were found, before the leads behind it are swept (100,253: an
+    NPC's delay at lead 80 plays 11 frames on, and the budget ran out at
+    lead 320). Last, every combination of each large tier of at most
     WHOLE_MAX, at the nearest lead -- or, given `later`, a call that makes
     those sweeps is appended to it instead. The furthest-reaching write is
     kept (ties: the smallest change from the values the emulator has there).
@@ -709,7 +712,7 @@ def resync(search: Search, masks: np.ndarray, lost: int, limit: int, tiers,
             out.append(found)
         return out
 
-    partial, whole, done = [], [], set()
+    partial, whole, done, handed = [], [], set(), set()
     near = sorted((d for d in search.draws if lost - DRAW_SPAN <= d < lost), reverse=True)[:DRAWS]
     began = onset(search, lost)
     if began is not None:
@@ -772,8 +775,15 @@ def resync(search: Search, masks: np.ndarray, lost: int, limit: int, tiers,
             if (lead == leads[0] and IN_PROCESS < total <= WHOLE_MAX
                     and len(tier) > 1):
                 whole.append((tier, now, ranked, total, snapshot, at))
-    if complete is not None and partial and not search.out_of_time():
-        found = complete(sorted(partial, key=lambda c: (-c.reach, c.cost)))
+        past = [p for p in partial if p.reach > lost and p.what not in handed]
+        if complete is not None and past and not search.out_of_time():
+            handed.update(p.what for p in past)
+            found = complete(sorted(past, key=lambda c: (-c.reach, c.cost)))
+            if found is not None:
+                return found
+    rest = [p for p in partial if p.what not in handed]
+    if complete is not None and rest and not search.out_of_time():
+        found = complete(sorted(rest, key=lambda c: (-c.reach, c.cost)))
         if found is not None:
             return found
     # Every combination last: the random bytes' 65,536 take about 8 minutes,

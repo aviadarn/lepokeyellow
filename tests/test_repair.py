@@ -568,6 +568,33 @@ def test_writes_short_of_the_margin_are_completed_nearest_the_video_first(monkey
     assert 65536 not in sizes
 
 
+def test_a_write_past_the_loss_is_completed_before_further_leads_are_swept():
+    # 100,253: the npc tier's delay at lead 80 plays 11 frames past the
+    # loss; the budget ran out sweeping the leads behind it before that
+    # write and an edit were tried together.
+    import scripts.repair_labels as rl
+
+    n = 1000
+    search, masks, lost = _late_npc_search(n, talk=True)
+    plays, handed = [], []
+    reach = search.reach
+
+    def logged(masks, first, *args, **kw):
+        plays.append(first)
+        return reach(masks, first, *args, **kw)
+
+    search.reach = logged
+
+    def complete(partials):
+        handed.append([p.what for p in partials])
+        return partials[0]
+
+    found = rl.resync(search, masks, lost, n, (((0xFFD3, range(16)),),), complete=complete)
+    assert found is not None and found.what == "write FFD3=9 @140"
+    assert handed == [["write FFD3=9 @140"]]
+    assert 0 not in plays                    # lead 320, at frame 0, never played
+
+
 class _Noisy(_HiddenWall):
     """Video frames 300-359: every other one did not snap (a battle's flash),
     and with `wrong` the emulator is out of sync from 300 on."""
