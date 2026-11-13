@@ -1087,7 +1087,9 @@ def main() -> None:
                         help="frames before the loss of sync that edits may touch")
     parser.add_argument("--max-window", type=int, default=2400)
     parser.add_argument("--cap", type=int, default=400, help="edits tried per member per round")
-    parser.add_argument("--resync", default="tile,random,dvs,enemy,pikachu,shown",
+    # The enemy's before the party's DVs: in a battle its values are what the
+    # turns show, and with three members the DVs are six registers (82,129).
+    parser.add_argument("--resync", default="tile,random,enemy,dvs,pikachu,shown",
                         help="hidden-state tiers to try where no edit helps: tile, menu, badges, "
                              "random, dvs (the party's), enemy (its stats, in a battle), pikachu "
                              "(its happiness and mood), shown (the levels, HP, level-ups and bag "
