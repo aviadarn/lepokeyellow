@@ -1539,6 +1539,33 @@ def test_the_shown_tier_gives_the_member_a_level_up_window_names_the_dvs_it_show
     assert shown(memory) == ()
 
 
+def test_the_shown_tier_writes_the_moves_a_battle_menu_lists():
+    # 107,946: the video's NIDORAN♀ lists SCRATCH first, the emulator's
+    # GROWL.
+    from pathlib import Path
+
+    from poke.party import moves_by_name
+    from poke.symbols import load
+    from scripts.repair_labels import Shown
+
+    rom_path = Path("pokeyellow.gbc")
+    if not rom_path.exists():
+        pytest.skip("needs the ROM")
+    rom, symbols = rom_path.read_bytes(), load()
+    ids = moves_by_name(rom, symbols)
+    listed = ("NIDORAN♀", ["SCRATCH", "TACKLE", "GROWL", "DOUBLE KICK"], 0, 35, 35)
+    shown = Shown([None] * 40 + ["menu"] * 40, lambda f: None, rom, symbols,
+                  moves=lambda f: listed if f == "menu" else None)
+    mon, nicks = symbols["wPartyMon1"][1], symbols["wPartyMonNicks"][1]
+    memory = np.zeros(0x10000, np.uint8)
+    memory[symbols["wPartyCount"][1]] = 1
+    memory[nicks:nicks + 9] = (0x8D, 0x88, 0x83, 0x8E, 0x91, 0x80, 0x8D, 0xF5, 0x50)   # NIDORAN♀
+    memory[mon + 8:mon + 12] = [ids[m] for m in ("GROWL", "TACKLE", "SCRATCH", "DOUBLE KICK")]
+    shown.look(60)
+    writes = dict((a, v) for a, (v,) in shown(memory))
+    assert writes[mon + 8] == ids["SCRATCH"] and writes[mon + 10] == ids["GROWL"]
+
+
 def test_the_shown_tier_writes_the_money_a_box_shows():
     # 97,541: the museum's box shows ¥655, then ¥605 once the ticket is
     # paid; the emulator has ¥3555. The first it shows is written.

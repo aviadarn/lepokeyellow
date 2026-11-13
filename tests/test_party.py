@@ -221,6 +221,37 @@ def test_a_level_up_window_gets_the_dvs_that_show_its_stats():
     assert writes[symbols["wBattleMonAttack"][1] + 7] == 11
 
 
+@pytest.mark.skipif(not ROM.exists(), reason="needs the ROM")
+def test_moves_a_menu_lists_are_written_in_its_order_with_their_pp():
+    # 107,946 in Pewter's gym: the video's NIDORAN♀ lists SCRATCH, TACKLE,
+    # GROWL, DOUBLE KICK; the emulator's (moves a cut's write put in its
+    # empty slots) GROWL, TACKLE, SCRATCH, DOUBLE KICK. Each keeps its PP.
+    from poke.party import moves_by_name, moves_writes
+    from poke.symbols import load
+
+    rom, symbols = ROM.read_bytes(), load()
+    ids = moves_by_name(rom, symbols)
+    mon = symbols["wPartyMon1"][1]
+    memory = np.zeros(0x10000, np.uint8)
+    memory[mon + 8:mon + 12] = [ids[m] for m in ("GROWL", "TACKLE", "SCRATCH", "DOUBLE KICK")]
+    memory[mon + 29:mon + 33] = (40, 33, 35, 30)
+    shown = ["SCRATCH", "TACKLE", "GROWL", "DOUBLE KICK"]
+    writes = dict(moves_writes(memory, rom, symbols, 0, shown))
+    assert [writes[mon + 8 + k] for k in range(4)] == [ids[m] for m in shown]
+    assert [writes[mon + 29 + k] for k in range(4)] == [35, 33, 40, 30]
+    assert symbols["wBattleMonMoves"][1] not in writes           # not in a battle
+    memory[symbols["wIsInBattle"][1]] = 2                         # in one, sent out
+    writes = dict(moves_writes(memory, rom, symbols, 0, shown))
+    assert writes[symbols["wBattleMonMoves"][1]] == ids["SCRATCH"]
+    assert writes[symbols["wBattleMonPP"][1] + 2] == 40
+    for a, v in writes.items():
+        memory[a] = v
+    assert moves_writes(memory, rom, symbols, 0, shown) == []
+    # A move the member does not know comes with full PP.
+    memory[mon + 11] = 0
+    assert dict(moves_writes(memory, rom, symbols, 0, shown))[mon + 32] == 30
+
+
 def test_money_a_box_shows_is_written_in_bcd():
     from poke.party import money_writes
     from poke.symbols import load

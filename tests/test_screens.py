@@ -183,6 +183,12 @@ def test_the_videos_battle_hud_parses():
         museum = video_frames(h5, 97580, 1)[0]
     assert money_box(museum, classes, glyphs) == 655
     assert money_box(go, classes, glyphs) is None
+    from poke.screens import battle_moves
+
+    with h5py.File(VIDEO) as h5:
+        gym = video_frames(h5, 107960, 1)[0]
+    assert battle_moves(gym, classes, glyphs) == (
+        "NIDORAN♀", ["SCRATCH", "TACKLE", "GROWL", "DOUBLE KICK"], 0, 35, 35)
 
 
 @pytest.mark.skipif(not (ROM.exists() and VIDEO.exists()), reason="needs the ROM and the video")

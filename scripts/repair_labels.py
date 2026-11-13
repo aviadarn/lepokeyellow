@@ -155,17 +155,20 @@ class Shown:
     the member a level-up window's text `grew(frame)` names, at that level
     already, the DVs that give the window's stats where its are not them
     (`poke.party.window_writes`). And the money the first box `money(frame)`
-    reads shows (`poke.party.money_writes`)."""
+    reads shows (`poke.party.money_writes`). And the moves, in order, of
+    the member the first battle menu `moves(frame)` lists them for
+    (`poke.party.moves_writes`)."""
 
     # AFTER: a trainer battle's first box comes 660 frames after the loss
     # its lead's level makes (107,139: the transition the level picks).
     BEFORE, AFTER, STEP = 60, 900, 2
 
     def __init__(self, video, read, rom: bytes, symbols, stats=None, bag=None, party=None,
-                 grew=None, money=None):
+                 grew=None, money=None, moves=None):
         self.video, self.read, self.stats, self.rom, self.symbols = video, read, stats, rom, symbols
         self.bag, self.party, self.grew, self.money = bag, party, grew, money
         self.moneys: list[int] = []
+        self.moves, self.movesets = moves, []
         self.boxes: list[dict] = []
         self.windows: list[dict] = []
         self.bags: list[list] = []
@@ -179,9 +182,9 @@ class Shown:
 
     def look(self, lost: int) -> None:
         self.boxes, self.windows, self.bags, self.menus, self.texts, self.grown = [], [], [], [], [], []
-        self.moneys = []
+        self.moneys, self.movesets = [], []
         previous = {"box": None, "window": None, "bag": None, "menu": None, "grew": None,
-                    "money": None}
+                    "money": None, "moves": None}
         for v in range(max(lost - self.BEFORE, 0), min(lost + self.AFTER, len(self.video)),
                        self.STEP):
             try:
@@ -194,7 +197,8 @@ class Shown:
                                        ("bag", self.bag, self.bags),
                                        ("menu", self.party, self.menus),
                                        ("grew", self.grew, self.texts),
-                                       ("money", self.money, self.moneys)):
+                                       ("money", self.money, self.moneys),
+                                       ("moves", self.moves, self.movesets)):
                 got = reader(frame) if reader is not None else None
                 stable[kind] = got if got is not None and got == previous[kind] else None
                 if stable[kind] is not None and (not kept or kept[-1] != got):
@@ -206,9 +210,14 @@ class Shown:
                     self.grown.append(together)
 
     def __call__(self, memory) -> tuple:
-        from poke.party import bag_writes, money_writes
+        from poke.party import bag_writes, money_writes, moves_writes
 
         writes = self._party(memory) + self._menu(memory) + self._grown(memory)
+        if self.movesets:
+            name, moves = self.movesets[0][:2]
+            named = self._named(memory, name)
+            if len(named) == 1:
+                writes += moves_writes(memory, self.rom, self.symbols, named[0], moves)
         if self.moneys:
             writes += money_writes(memory, self.symbols, self.moneys[0])
         if self.bags:
@@ -1226,8 +1235,8 @@ def main() -> None:
     if Shown in tiers:
         from poke.screen_text import font
         from poke.party import items_by_name
-        from poke.screens import (bag_screen, battle_hud, level_up_stats, level_up_text,
-                                  money_box, party_screen)
+        from poke.screens import (bag_screen, battle_hud, battle_moves, level_up_stats,
+                                  level_up_text, money_box, party_screen)
         from poke.symbols import load as load_symbols
         from scripts.sync_opening import text_classes
 
@@ -1242,7 +1251,8 @@ def main() -> None:
                                          if name in items] or None,
                       party=lambda frame: party_screen(frame, classes, glyphs),
                       grew=lambda frame: level_up_text(frame, classes, glyphs),
-                      money=lambda frame: money_box(frame, classes, glyphs))
+                      money=lambda frame: money_box(frame, classes, glyphs),
+                      moves=lambda frame: battle_moves(frame, classes, glyphs))
         tiers = tuple(shown if tier is Shown else tier for tier in tiers)
     judge_from = first_frame + (0 if args.anchor_state else args.settle)
     fresh_envs = []

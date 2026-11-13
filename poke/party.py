@@ -183,6 +183,28 @@ def bag_writes(memory, rom: bytes, symbols, items: list[tuple[str, int]],
     return out + [(at + 2 * len(bag), 0xFF), (count, len(bag))]
 
 
+def moves_writes(memory, rom: bytes, symbols, slot: int, names: list[str]
+                 ) -> list[tuple[int, int]]:
+    """[(address, value)] that give party member `slot` the moves a battle's
+    menu lists, in its order: each with the PP it has, full PP for a move
+    it does not know; in a battle with it out, the battle's copy too. []
+    where they are so already (107,946: the video's NIDORAN♀ lists
+    SCRATCH first, where a cut's write put it in an empty slot)."""
+    ids = moves_by_name(rom, symbols)
+    mon = symbols["wPartyMon1"][1] + slot * MON_BYTES
+    moves = ([ids[n] for n in names] + [0] * 4)[:4]
+    known = {int(memory[mon + 8 + k]): int(memory[mon + 29 + k]) for k in range(4)}
+    if [int(memory[mon + 8 + k]) for k in range(4)] == moves:
+        return []
+    pp = [known.get(mv, _pp(rom, symbols, mv)) if mv else 0 for mv in moves]
+    out = [(mon + 8 + k, mv) for k, mv in enumerate(moves)]
+    out += [(mon + 29 + k, p) for k, p in enumerate(pp)]
+    if memory[symbols["wIsInBattle"][1]] and memory[symbols["wPlayerMonNumber"][1]] == slot:
+        out += [(symbols["wBattleMonMoves"][1] + k, mv) for k, mv in enumerate(moves)]
+        out += [(symbols["wBattleMonPP"][1] + k, p) for k, p in enumerate(pp)]
+    return out
+
+
 def money_writes(memory, symbols, money: int) -> list[tuple[int, int]]:
     """[(address, value)] that make the player's money (wPlayerMoney, three
     bytes of BCD) `money`; [] where it is that already. What a cut bought

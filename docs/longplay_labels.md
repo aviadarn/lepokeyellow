@@ -326,6 +326,14 @@ shows first in "Go! NIDORAN♀!", 660 frames after the loss, so the `shown`
 tier now reads 900 frames past a loss (was 240); its box's write (as for
 57,250) plays to 107,541.
 
+107,946 (29 min 59 s): the move menu. The video's NIDORAN♀ lists SCRATCH,
+TACKLE, GROWL, DOUBLE KICK; the emulator's GROWL, TACKLE, SCRATCH,
+DOUBLE KICK, where the cut's write put the moves it learned in its empty
+slots. The `shown` tier also reads a battle's move menu
+(`poke.screens.battle_moves`) and writes the moves of the member it names
+in that order, each with its PP (`poke.party.moves_writes`); 26 frames on,
+the cursor's presses are an edit's.
+
 Verified means the emulator reproduces the screens under the judge, which
 forgives, besides the three below: colours up to 32 apart taken as one.
 
