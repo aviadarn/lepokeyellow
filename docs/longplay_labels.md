@@ -318,6 +318,14 @@ The first run found it at lead 80 but ran out of budget on the leads
 behind before trying it with an edit: a write that plays past the loss is
 now completed (write + narrow beam) at the lead it is found.
 
+107,139 (29 min 46 s): a JR.TRAINER♂ in Pewter's gym; the video's battle
+opens with the inward spiral, the emulator's with the outward one. The
+transition compares the enemy's level with the lead's plus 3: the video's
+NIDORAN♀ is :L12 38/38 (grinding cut out), the emulator's :L3. The level
+shows first in "Go! NIDORAN♀!", 660 frames after the loss, so the `shown`
+tier now reads 900 frames past a loss (was 240); its box's write (as for
+57,250) plays to 107,541.
+
 Verified means the emulator reproduces the screens under the judge, which
 forgives, besides the three below: colours up to 32 apart taken as one.
 
@@ -436,7 +444,7 @@ uv run python -m scripts.repair_labels --name poweron_generic --frames 18000 \
 uv run python -m scripts.repair_labels --name poweron_resync --buttons buttons_repaired \
     --frames 24000 --only-if-better --stuck-budget 1800  # writes at 13,008; stops at 20,281 (~66 min)
 uv run python -m scripts.repair_labels --name poweron_npc --buttons buttons_repaired \
-    --frames 108000 --only-if-better --stuck-budget 2400  # saves every 2,000 frames; run again after each fix; 54,000 with --frames 54000
+    --frames 160000 --only-if-better --stuck-budget 2400  # saves every 2,000 frames; run again after each fix; 54,000 with --frames 54000
 uv run python -m scripts.sync_opening --buttons buttons_repaired
 uv run python -m scripts.export_video
 

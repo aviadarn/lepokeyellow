@@ -1397,9 +1397,9 @@ def test_the_shown_tier_writes_the_level_a_battle_shows():
         pytest.skip("needs the ROM")
     rom, symbols = rom_path.read_bytes(), load()
     hud = {"name": "PIKACHU", "level": 9, "hp": 26, "max_hp": 26}
-    video = [None] * 400
+    video = [None] * 1400
     shown = Shown(video, lambda frame: hud if frame is not None else None, rom, symbols)
-    for v in range(310, 400):
+    for v in range(1310, 1400):
         video[v] = "hud"
     mon, nicks = symbols["wPartyMon1"][1], symbols["wPartyMonNicks"][1]
     memory = np.zeros(0x10000, np.uint8)
@@ -1410,8 +1410,8 @@ def test_the_shown_tier_writes_the_level_a_battle_shows():
     memory[mon + 8:mon + 11] = [moves_by_name(rom, symbols)[m] for m in ("THUNDERSHOCK", "GROWL", "TAIL WHIP")]
     memory[nicks:nicks + 8] = (0x8F, 0x88, 0x8A, 0x80, 0x82, 0x87, 0x94, 0x50)   # PIKACHU
     shown.look(40)
-    assert shown(memory) == ()                     # no box from 0 to 280
-    shown.look(300)
+    assert shown(memory) == ()                     # no box from 0 to 940
+    shown.look(1300)
     writes = dict((a, v) for a, (v,) in shown(memory))
     assert writes[mon + 33] == 9 and writes[mon + 35] == 26
     for a, v in writes.items():
@@ -1479,6 +1479,19 @@ def test_the_shown_tier_gives_a_level_up_it_shows_what_it_needs():
     assert (writes[mon + 15], writes[mon + 16]) == (3, 0xE8)            # 1000 EXP
     assert (writes[mon + 19], writes[mon + 20]) == (2210 >> 8, 2210 & 255)
     assert mon + 33 not in writes                                       # the game levels it
+
+
+def test_the_shown_tier_looks_as_far_as_a_trainer_battles_first_box():
+    # 107,139 in Pewter's gym: the video's battle opens with the inward
+    # spiral, the emulator's with the outward -- its lead NIDORAN♀ is :L3,
+    # the video's :L12 (a cut). The level shows first in "Go! NIDORAN♀!",
+    # 660 frames after the loss, past the trainer's text and DIGLETT.
+    from scripts.repair_labels import Shown
+
+    box = {"name": "NIDORAN♀", "level": 12, "hp": 38, "max_hp": 38}
+    shown = Shown([None] * 800 + ["box"] * 10, lambda f: box if f else None, b"", {})
+    shown.look(140)
+    assert shown.boxes == [box]
 
 
 def test_the_shown_tier_gives_the_member_a_level_up_window_names_the_dvs_it_shows():

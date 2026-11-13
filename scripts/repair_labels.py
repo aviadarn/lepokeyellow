@@ -157,7 +157,9 @@ class Shown:
     (`poke.party.window_writes`). And the money the first box `money(frame)`
     reads shows (`poke.party.money_writes`)."""
 
-    BEFORE, AFTER, STEP = 60, 240, 2
+    # AFTER: a trainer battle's first box comes 660 frames after the loss
+    # its lead's level makes (107,139: the transition the level picks).
+    BEFORE, AFTER, STEP = 60, 900, 2
 
     def __init__(self, video, read, rom: bytes, symbols, stats=None, bag=None, party=None,
                  grew=None, money=None):
