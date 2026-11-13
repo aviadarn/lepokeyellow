@@ -95,10 +95,12 @@ def test_screen_keeps_every_kind():
     held_p, onset_p = _probs(n)
     cands = candidates(masks, held_p, onset_p, 1800, 600)
     assert len(cands) >= 1000
+    from scripts.edits import _group
+
     before = {_kind_and_button(c.what) for c in cands}
     kept = screen(cands, 48 * 2)
     assert {_kind_and_button(c.what) for c in kept} == before
-    assert len(kept) <= max(96, 2 * len(before))
+    assert len(kept) <= max(96, 2 * len({_group(c) for c in cands}))
     assert LENGTHS[0] == TAP_FRAMES
 
 
@@ -112,3 +114,28 @@ def test_screen_keeps_edits_near_the_loss_when_the_prior_says_nothing():
     kept = {c.what for c in screen(cands, 200, lost=320)}
     assert "add a 300" in kept and "add down 318" in kept
     assert "add a 24" not in kept
+
+
+def test_a_swaps_target_is_part_of_its_kind():
+    from scripts.edits import Candidate, _group
+
+    assert _group(Candidate("swap down->up 74660-74665")) == ("swap", "down->up")
+    assert _group(Candidate("end down 74665->74669")) == ("end", "down")
+    assert _group(Candidate("start a 74373->74357")) == ("start", "a")
+
+
+def test_screen_keeps_the_edit_next_to_the_loss_the_model_was_sure_against():
+    # 74,665 in Viridian Forest: the labels hold DOWN at 74,660-74,665
+    # (held_p 0.95), the video's player walks on up. Swapping it to UP plays
+    # 70 frames further, but its prior (-8.6) came last of the swaps of DOWN
+    # to UP near the loss, and 400 other edits filled the screen.
+    from scripts.edits import Candidate
+
+    lost = 74665
+    near = [Candidate(f"swap down->up {s}-{s + 2}", first=s, prior=p)
+            for s, p in ((74650, 2.99), (74657, 2.25), (74652, 0.13))]
+    near.append(Candidate("swap down->up 74660-74665", first=74660, prior=-8.6))
+    fill = [Candidate(f"add a {t}", first=t, prior=10.0) for t in range(74400, 74660)]
+    fill += [Candidate(f"add b {t}", first=t, prior=10.0) for t in range(74400, 74660)]
+    kept = {c.what for c in screen(near + fill, 400, lost=lost)}
+    assert "swap down->up 74660-74665" in kept

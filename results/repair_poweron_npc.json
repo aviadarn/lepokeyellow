@@ -1,9 +1,9 @@
 {
  "name": "poweron_npc",
  "start": 0,
- "verified_until": 73829,
+ "verified_until": 74665,
  "rebuilt": null,
- "search_reach": 73829,
+ "search_reach": 74665,
  "state_writes": [
   [
    13008,
@@ -494,48 +494,70 @@
    69277,
    65492,
    248
+  ],
+  [
+   73755,
+   65491,
+   151
+  ],
+  [
+   73755,
+   65492,
+   151
   ]
  ],
  "limit": 108000,
  "edits": [
   {
-   "edit": "add a 71652",
-   "at": 71652,
-   "lost_before": 71808,
-   "prior": -4.234
+   "edit": "write FFD3=151 FFD4=151 @73755 + add a 73824x60",
+   "at": 73755,
+   "lost_before": 73829,
+   "prior": 13.744
   },
   {
-   "edit": "add a 71616",
-   "at": 71616,
-   "lost_before": 71876,
-   "prior": -9.625
+   "edit": "drop a 74047-74052",
+   "at": 74047,
+   "lost_before": 74065,
+   "prior": -11.108
   },
   {
-   "edit": "add b 72423",
-   "at": 72423,
-   "lost_before": 72448,
-   "prior": 3.273
+   "edit": "drop b 74260-74265",
+   "at": 74260,
+   "lost_before": 74261,
+   "prior": 4.506
   },
   {
-   "edit": "add a 72558x20",
-   "at": 72558,
-   "lost_before": 72564,
-   "prior": 2.41
+   "edit": "drop up 74287-74304",
+   "at": 74287,
+   "lost_before": 74292,
+   "prior": -4.753
   },
   {
-   "edit": "add start 73038",
-   "at": 73038,
-   "lost_before": 73043,
-   "prior": -22.976
+   "edit": "start a 74373->74357",
+   "at": 74357,
+   "lost_before": 74370,
+   "prior": 10.771
   },
   {
-   "edit": "add a 73611",
-   "at": 73611,
-   "lost_before": 73612,
-   "prior": 2.101
+   "edit": "add a 74406x60 + add up 74394",
+   "at": 74394,
+   "lost_before": 74404,
+   "prior": 10.109
+  },
+  {
+   "edit": "swap a->down 74474-74479",
+   "at": 74474,
+   "lost_before": 74521,
+   "prior": -17.642
+  },
+  {
+   "edit": "add start 74550",
+   "at": 74550,
+   "lost_before": 74557,
+   "prior": -2.229
   }
  ],
- "frames_changed": 39,
+ "frames_changed": 168,
  "anchor_state": null,
- "seconds": 1250
+ "seconds": 2253
 }

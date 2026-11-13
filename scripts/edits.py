@@ -168,8 +168,11 @@ def candidates(masks: np.ndarray, held_p: np.ndarray, onset_p: np.ndarray, lost:
 
 
 def _group(c: Candidate) -> tuple[str, str]:
+    """(kind, button) of an edit; a swap's target is part of its kind, so
+    no button a press may turn into crowds out another."""
     kind, rest = c.what.split(" ", 1)
-    return kind, rest.split(" ")[0].split("->")[0]
+    word = rest.split(" ")[0]
+    return kind, word if kind == "swap" else word.split("->")[0]
 
 
 BANDS = (30, 100, 300)    # frames before the loss: edits nearer it are likelier causes
@@ -187,15 +190,24 @@ def screen(cands: list[Candidate], cap: int, lost: int | None = None) -> list[Ca
     button) group and, given `lost`, every distance band before it -- the
     model can be confidently wrong, so no kind of fix may be crowded out,
     and a flat prior must not push out the edits next to the loss. Then the
-    rest. Order: likelier first, then nearer the loss."""
+    rest. Order: likelier first, then nearer the loss -- except, for a
+    group's places in the band next to the loss, nearer first: the model
+    was sure there, and that is where it went wrong (74,665: DOWN at 0.95
+    where the video's player walks on up, its swap to UP the least likely
+    of four)."""
     def order(c):
         return (-c.prior, abs(lost - c.first) if lost is not None else 0)
+
+    def places(c):
+        if lost is not None and _band(c, lost) == 0:
+            return (abs(lost - c.first), -c.prior)
+        return order(c)
 
     ranked = sorted(cands, key=order)
     per_group = max(1, cap // (48 * (len(BANDS) + 1 if lost is not None else 1)))
     per_group = max(per_group, 2 if lost is None else 1)
     kept, counts = [], {}
-    for c in ranked:
+    for c in sorted(cands, key=places):
         g = _group(c) + (_band(c, lost),)
         if counts.get(g, 0) < per_group:
             counts[g] = counts.get(g, 0) + 1

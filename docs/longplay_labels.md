@@ -258,6 +258,16 @@ plays further, the values are now grouped by what they do to the sprites
 12 frames on (where each NPC is and faces), and one of each kind, six at
 most, goes to the narrow beam as a write an edit may complete.
 
+74,665 (20 min 44 s), further into the forest: in the tall grass the label
+model flips between UP and DOWN from frame to frame (both held_p above 0.7)
+while the video's player walks on up; the DOWN it was surest of (0.95 at
+74,660) turns the emulator's around. Swapping that press to UP plays 70
+frames further, and the beam had it -- but screened it out: a swap of DOWN
+to UP, A or B shared one group, and its prior came last of four. A swap's
+target is now part of its kind, and within the band next to the loss a
+group's places go to the nearest edits first, the model being least to be
+trusted where it has just been wrong. The beam then finds it in 11 CPU-s.
+
 Verified means the emulator reproduces the screens under the judge, which
 forgives, besides the three below: colours up to 32 apart taken as one.
 
