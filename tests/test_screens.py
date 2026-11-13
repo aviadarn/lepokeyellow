@@ -120,6 +120,20 @@ def test_a_drawn_level_up_window_reads_its_four_stats():
     assert level_up_stats(partial, CLASSES, font) is None
 
 
+def test_a_drawn_level_up_text_names_who_grew_and_to_what_level():
+    # 85,850: "NIDORAN♀ grew / to level 3!" under PIKACHU's box: the member
+    # that grew is not the one out.
+    from poke.screens import level_up_text
+
+    font = _font()
+    frame = _screen(font, {(7, 10): "PIKACHU", (14, 1): "NIDORAN♀ grew", (16, 1): "to level 3!"})
+    assert level_up_text(frame, CLASSES, font) == ("NIDORAN♀", 3)
+    ten = _screen(font, {(14, 1): "PIKACHU grew", (16, 1): "to level 10!"})
+    assert level_up_text(ten, CLASSES, font) == ("PIKACHU", 10)
+    assert level_up_text(_screen(font, {(14, 1): "NIDORAN♀ grew"}), CLASSES, font) is None
+    assert level_up_text(_screen(font, {(14, 1): "Go! PIKACHU!"}), CLASSES, font) is None
+
+
 @pytest.mark.skipif(not (ROM.exists() and VIDEO.exists()), reason="needs the ROM and the video")
 def test_the_videos_battle_hud_parses():
     import h5py
@@ -143,6 +157,14 @@ def test_the_videos_battle_hud_parses():
     assert level_up_stats(grew, classes, glyphs) == {"attack": 18, "defense": 13, "speed": 25,
                                                       "special": 17}
     assert level_up_stats(go, classes, glyphs) is None
+    from poke.screens import level_up_text
+
+    with h5py.File(VIDEO) as h5:
+        nidoran = video_frames(h5, 85880, 1)[0]
+    assert level_up_text(nidoran, classes, glyphs) == ("NIDORAN♀", 3)
+    assert level_up_stats(nidoran, classes, glyphs) == {"attack": 8, "defense": 8, "speed": 8,
+                                                         "special": 8}
+    assert level_up_text(go, classes, glyphs) is None
 
 
 @pytest.mark.skipif(not (ROM.exists() and VIDEO.exists()), reason="needs the ROM and the video")

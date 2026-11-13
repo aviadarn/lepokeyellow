@@ -12,6 +12,8 @@ and the stats those give.
 
 from __future__ import annotations
 
+import itertools
+
 from poke.screen_text import CHARS
 from poke.screens import FIELD_MOVES
 from poke.warp import _offset
@@ -291,4 +293,53 @@ def levelup_writes(memory, rom: bytes, symbols, slot: int, level: int, max_hp: i
         need = _least_stat_exp(base[1 + k], dvs[stat], word(at), level, shown[stat], stat == "hp")
         if need is not None and need != word(at):
             out += [(at, need >> 8), (at + 1, need & 255)]
+    return out
+
+
+def window_writes(memory, rom: bytes, symbols, slot: int, stats: dict) -> list[tuple[int, int]]:
+    """[(address, value)] for a level-up window ("grew to level N!") whose
+    stats the emulator's member, at that level already, does not have: its
+    DVs, random when it was caught, are not the video's (85,864: NIDORAN♀'s
+    SPECIAL 8, the emulator's 7). Each stat shown gets a DV that gives it
+    with the member's stat experience: of those, the fewest changed and
+    nearest its own that keep its max HP (the HP DV is the others' low
+    bits), else that change it.
+    The DVs and the stats shown are written, max HP and HP where they move;
+    in a battle, the battle's copy of the member too. [] where the member
+    has them already, or no DV gives one."""
+    mon = symbols["wPartyMon1"][1] + slot * MON_BYTES
+    base, level = _base(rom, symbols, int(memory[mon])), int(memory[mon + 33])
+    word = lambda at: int(memory[at]) << 8 | int(memory[at + 1])     # noqa: E731
+    names = ("attack", "defense", "speed", "special")
+    dvs = (int(memory[mon + 27]) >> 4, int(memory[mon + 27]) & 15,
+           int(memory[mon + 28]) >> 4, int(memory[mon + 28]) & 15)
+    if all(word(mon + 36 + 2 * k) == stats[name] for k, name in enumerate(names) if name in stats):
+        return []
+    choices = []
+    for k, name in enumerate(names):
+        fits = [d for d in range(16) if name not in stats and d == dvs[k] or name in stats
+                and _stat(base[2 + k], d, word(mon + 19 + 2 * k), level) == stats[name]]
+        if not fits:
+            return []
+        choices.append(fits)
+    max_hp = lambda d: _stat(base[1], (d[0] & 1) << 3 | (d[1] & 1) << 2 | (d[2] & 1) << 1  # noqa: E731
+                             | d[3] & 1, word(mon + 17), level, hp=True)
+    new = min(itertools.product(*choices), key=lambda d: (
+        max_hp(d) != word(mon + 34), sum(a != b for a, b in zip(d, dvs)),
+        sum(abs(a - b) for a, b in zip(d, dvs))))
+    out = [(mon + 27, new[0] << 4 | new[1]), (mon + 28, new[2] << 4 | new[3])]
+    for k, name in enumerate(names):
+        if name in stats:
+            out += [(mon + 36 + 2 * k, stats[name] >> 8), (mon + 37 + 2 * k, stats[name] & 255)]
+    copies = [(27, "wBattleMonDVs", 2), (36, "wBattleMonAttack", 8)]
+    if max_hp(new) != word(mon + 34):
+        hp = max(word(mon + 1) + max_hp(new) - word(mon + 34), 0)
+        out += [(mon + 34, max_hp(new) >> 8), (mon + 35, max_hp(new) & 255),
+                (mon + 1, hp >> 8), (mon + 2, hp & 255)]
+        copies += [(1, "wBattleMonHP", 2), (34, "wBattleMonMaxHP", 2)]
+    if memory[symbols["wIsInBattle"][1]] and memory[symbols["wPlayerMonNumber"][1]] == slot:
+        party = dict(out)
+        for offset, name, size in copies:
+            out += [(symbols[name][1] + i, party.get(mon + offset + i, int(memory[mon + offset + i])))
+                    for i in range(size)]
     return out

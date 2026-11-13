@@ -1433,6 +1433,51 @@ def test_the_shown_tier_gives_a_level_up_it_shows_what_it_needs():
     assert mon + 33 not in writes                                       # the game levels it
 
 
+def test_the_shown_tier_gives_the_member_a_level_up_window_names_the_dvs_it_shows():
+    # 85,864: under PIKACHU's box, "NIDORAN♀ grew to level 3!" lists
+    # SPECIAL 8; the emulator's NIDORAN♀, at :L3 already, has 7.
+    from pathlib import Path
+
+    from poke.party import species_by_name
+    from poke.symbols import load
+    from scripts.repair_labels import Shown
+
+    rom_path = Path("pokeyellow.gbc")
+    if not rom_path.exists():
+        pytest.skip("needs the ROM")
+    rom, symbols = rom_path.read_bytes(), load()
+    hud = {"name": "PIKACHU", "level": 10, "hp": 15, "max_hp": 28}
+    window = {"attack": 8, "defense": 8, "speed": 8, "special": 8}
+    video = ["box"] * 40 + ["grew"] * 40
+    shown = Shown(video, lambda f: hud if f else None, rom, symbols,
+                  stats=lambda f: window if f == "grew" else None,
+                  grew=lambda f: ("NIDORAN♀", 3) if f == "grew" else None)
+    species = species_by_name(rom, symbols)
+    mon, nicks, size = symbols["wPartyMon1"][1], symbols["wPartyMonNicks"][1], 44
+    memory = np.zeros(0x10000, np.uint8)
+    memory[symbols["wPartyCount"][1]] = 2
+    codes = {"N": 0x8D, "I": 0x88, "D": 0x83, "O": 0x8E, "R": 0x91, "A": 0x80, "♀": 0xF5, "P": 0x8F,
+             "K": 0x8A, "C": 0x82, "H": 0x87, "U": 0x94}
+    for k, name in enumerate(("NIDORAN♀", "PIKACHU")):
+        memory[nicks + 11 * k:nicks + 11 * k + len(name) + 1] = [codes[c] for c in name] + [0x50]
+        memory[mon + size * k] = species[name]
+    memory[mon + 1:mon + 3] = (0, 16)
+    memory[mon + 3] = memory[mon + 33] = 3
+    memory[mon + 17:mon + 27] = (0, 42, 0, 37, 0, 37, 0, 50, 0, 27)
+    memory[mon + 27:mon + 29] = (0xE0, 0xD9)
+    memory[mon + 34:mon + 44] = (0, 16, 0, 8, 0, 8, 0, 8, 0, 7)
+    pikachu = mon + size
+    memory[pikachu + 1:pikachu + 3] = (0, 15)
+    memory[pikachu + 3] = memory[pikachu + 33] = 10
+    memory[pikachu + 34:pikachu + 36] = (0, 28)
+    shown.look(60)
+    writes = dict((a, v) for a, (v,) in shown(memory))
+    assert writes[mon + 28] == 0xDA and writes[mon + 43] == 8
+    assert not any(pikachu <= a < pikachu + size for a in writes)      # the box agrees
+    memory[mon + 33] = 2                                                # not grown yet
+    assert shown(memory) == ()
+
+
 class _DrawWall(_HiddenWall):
     """61,714: the game draws a random number at 249 and shows what it drew
     only from 300 (a miss). It sets the byte itself each frame before, so a

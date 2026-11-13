@@ -1,6 +1,6 @@
 """Game state the screen shows: the party menu, its submenu, a battle's move
-menu, the player's member's box and the stats a level-up lists, and the
-bag's item list.
+menu, the player's member's box, who a level-up grew and the stats it
+lists, and the bag's item list.
 
 Read with `poke.screen_text`, from a video frame or an emulator frame. A
 window of the longplay replayed from a door's save state has that state's
@@ -121,6 +121,18 @@ def level_up_stats(frame: np.ndarray, classes: np.ndarray, glyphs: np.ndarray) -
             return None
         out[stat.lower()] = int(value.group(1))
     return out
+
+
+def level_up_text(frame: np.ndarray, classes: np.ndarray, glyphs: np.ndarray
+                  ) -> tuple[str, int] | None:
+    """(name, level) of "<name> grew / to level N!" in the text box, rows 14
+    and 16 from column 1, or None until both lines are drawn. The member
+    that grew need not be the one out (85,850: NIDORAN♀ under PIKACHU)."""
+    grew = re.fullmatch(r"(.+) grew\s*", read_row(frame, classes, glyphs, 14)[1:19])
+    level = re.fullmatch(r"to level (\d+)!\s*", read_row(frame, classes, glyphs, 16)[1:19])
+    if not (grew and level and NAME.match(grew.group(1))):
+        return None
+    return grew.group(1), int(level.group(1))
 
 
 def bag_screen(frame: np.ndarray, classes: np.ndarray, glyphs: np.ndarray) -> list[tuple[str, int]] | None:

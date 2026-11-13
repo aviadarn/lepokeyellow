@@ -133,44 +133,57 @@ class Shown:
     level-up needs (`poke.party.levelup_writes`). And the items the fullest
     bag list `bag(frame)` reads, first in the bag, where it does not start
     with them (65,192: POKé BALLs bought in a cut; `poke.party.bag_writes`). And each member the fullest party menu
-    `party(frame)` lists, where the emulator's of that slot disagrees."""
+    `party(frame)` lists, where the emulator's of that slot disagrees. And
+    the member a level-up window's text `grew(frame)` names, at that level
+    already, the DVs that give the window's stats where its are not them
+    (`poke.party.window_writes`)."""
 
     BEFORE, AFTER, STEP = 60, 240, 2
 
-    def __init__(self, video, read, rom: bytes, symbols, stats=None, bag=None, party=None):
+    def __init__(self, video, read, rom: bytes, symbols, stats=None, bag=None, party=None,
+                 grew=None):
         self.video, self.read, self.stats, self.rom, self.symbols = video, read, stats, rom, symbols
-        self.bag, self.party = bag, party
+        self.bag, self.party, self.grew = bag, party, grew
         self.boxes: list[dict] = []
         self.windows: list[dict] = []
         self.bags: list[list] = []
         self.menus: list[list] = []
+        self.texts: list[tuple] = []
+        self.grown: list[tuple] = []            # (name, level, window) shown together
 
     @property
     def shown(self):
         return self.boxes[0] if self.boxes else None
 
     def look(self, lost: int) -> None:
-        self.boxes, self.windows, self.bags, self.menus = [], [], [], []
-        previous = {"box": None, "window": None, "bag": None, "menu": None}
+        self.boxes, self.windows, self.bags, self.menus, self.texts, self.grown = [], [], [], [], [], []
+        previous = {"box": None, "window": None, "bag": None, "menu": None, "grew": None}
         for v in range(max(lost - self.BEFORE, 0), min(lost + self.AFTER, len(self.video)),
                        self.STEP):
             try:
                 frame = self.video[v]
             except IndexError:            # before the window the run judges
                 continue
+            stable = {}
             for kind, reader, kept in (("box", self.read, self.boxes),
                                        ("window", self.stats, self.windows),
                                        ("bag", self.bag, self.bags),
-                                       ("menu", self.party, self.menus)):
+                                       ("menu", self.party, self.menus),
+                                       ("grew", self.grew, self.texts)):
                 got = reader(frame) if reader is not None else None
-                if got is not None and got == previous[kind] and (not kept or kept[-1] != got):
+                stable[kind] = got if got is not None and got == previous[kind] else None
+                if stable[kind] is not None and (not kept or kept[-1] != got):
                     kept.append(got)
                 previous[kind] = got
+            if stable["window"] and stable["grew"]:
+                together = (*stable["grew"], stable["window"])
+                if together not in self.grown:
+                    self.grown.append(together)
 
     def __call__(self, memory) -> tuple:
         from poke.party import bag_writes
 
-        writes = self._party(memory) + self._menu(memory)
+        writes = self._party(memory) + self._menu(memory) + self._grown(memory)
         if self.bags:
             # The fullest list: one is drawn top to bottom over a few frames.
             writes += bag_writes(memory, self.rom, self.symbols, max(self.bags, key=len))
@@ -198,17 +211,35 @@ class Shown:
                                     shown["hp"], shown["max_hp"])
         return out
 
+    def _named(self, memory, name: str) -> list[int]:
+        from poke.party import NAME_BYTES, _decode
+
+        nicks = self.symbols["wPartyMonNicks"][1]
+        return [k for k in range(min(int(memory[self.symbols["wPartyCount"][1]]), 6))
+                if _decode(bytes(int(b) for b in memory[nicks + NAME_BYTES * k:
+                                                         nicks + NAME_BYTES * (k + 1)])) == name]
+
+    def _grown(self, memory) -> list:
+        # The member a level-up window names, not always the one out
+        # (85,864: NIDORAN♀ under PIKACHU's box), where it has grown.
+        from poke.party import MON_BYTES, window_writes
+
+        out = []
+        for name, level, window in self.grown:
+            named = self._named(memory, name)
+            at = self.symbols["wPartyMon1"][1] + MON_BYTES * named[0] if len(named) == 1 else None
+            if at is not None and int(memory[at + 33]) == level:
+                out += window_writes(memory, self.rom, self.symbols, named[0], window)
+        return out
+
     def _party(self, memory) -> list:
-        from poke.party import MON_BYTES, NAME_BYTES, _decode, level_writes, levelup_writes
+        from poke.party import MON_BYTES, level_writes, levelup_writes
 
         if not self.boxes:
             return []
         first = self.boxes[0]
-        nicks, mon = self.symbols["wPartyMonNicks"][1], self.symbols["wPartyMon1"][1]
-        named = [k for k in range(min(int(memory[self.symbols["wPartyCount"][1]]), 6))
-                 if _decode(bytes(int(b) for b in memory[nicks + NAME_BYTES * k:
-                                                          nicks + NAME_BYTES * (k + 1)]))
-                 == first["name"]]
+        mon = self.symbols["wPartyMon1"][1]
+        named = self._named(memory, first["name"])
         if len(named) != 1:
             return []
         at = mon + MON_BYTES * named[0]
@@ -1157,7 +1188,7 @@ def main() -> None:
     if Shown in tiers:
         from poke.screen_text import font
         from poke.party import items_by_name
-        from poke.screens import bag_screen, battle_hud, level_up_stats, party_screen
+        from poke.screens import bag_screen, battle_hud, level_up_stats, level_up_text, party_screen
         from poke.symbols import load as load_symbols
         from scripts.sync_opening import text_classes
 
@@ -1170,7 +1201,8 @@ def main() -> None:
                       bag=lambda frame: [(name, q) for name, q
                                          in bag_screen(frame, classes, glyphs) or []
                                          if name in items] or None,
-                      party=lambda frame: party_screen(frame, classes, glyphs))
+                      party=lambda frame: party_screen(frame, classes, glyphs),
+                      grew=lambda frame: level_up_text(frame, classes, glyphs))
         tiers = tuple(shown if tier is Shown else tier for tier in tiers)
     judge_from = first_frame + (0 if args.anchor_state else args.settle)
     fresh_envs = []

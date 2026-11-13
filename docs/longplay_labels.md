@@ -291,6 +291,15 @@ low byte, worked out at 81,832 and taken at 81,970) is shown only by the
 HP bar, and is now in the enemy tier; 17 plays to 82,305. A pragmatic
 write: if a stat is wrong, it shows again in later damage.
 
+85,864 (23 min 51 s): under PIKACHU's box, "NIDORAN♀ grew to level 3!"
+lists SPECIAL 8, the emulator's 7: the DVs of the NIDORAN♀ caught in the
+chain (E0 D9) are not the video's. A SPECIAL DV of 10 or more gives 8 at
+:L3. The `shown` tier also reads who a level-up names
+(`poke.screens.level_up_text`), and for that member, at that level
+already, writes the DVs that give the window's stats
+(`poke.party.window_writes`): the fewest changed and nearest that keep
+its max HP, as no screen shows it. D9 becomes DA; it plays to 86,127.
+
 Verified means the emulator reproduces the screens under the judge, which
 forgives, besides the three below: colours up to 32 apart taken as one.
 

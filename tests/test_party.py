@@ -173,6 +173,55 @@ def test_a_level_up_the_video_shows_gets_the_exp_and_stat_exp_it_needs():
 
 
 @pytest.mark.skipif(not ROM.exists(), reason="needs the ROM")
+def test_a_level_up_window_gets_the_dvs_that_show_its_stats():
+    # 85,864: "NIDORAN♀ grew to level 3!" lists ATTACK 8, DEFENSE 8, SPEED 8,
+    # SPECIAL 8; the chain's (DVs E0 D9, caught in it) has SPECIAL 7. Its
+    # SPECIAL DV goes from 9 to the nearest that shows 8, 10: the HP DV
+    # that makes keeps its max HP at 16.
+    from poke.party import _stat, species_by_name, window_writes
+    from poke.symbols import load
+
+    rom, symbols = ROM.read_bytes(), load()
+    mon = symbols["wPartyMon1"][1]
+    memory = np.zeros(0x10000, np.uint8)
+    memory[mon] = species_by_name(rom, symbols)["NIDORAN♀"]
+    memory[mon + 1:mon + 3] = (0, 16)
+    memory[mon + 3] = memory[mon + 33] = 3
+    memory[mon + 17:mon + 27] = (0, 42, 0, 37, 0, 37, 0, 50, 0, 27)
+    memory[mon + 27:mon + 29] = (0xE0, 0xD9)
+    memory[mon + 34:mon + 44] = (0, 16, 0, 8, 0, 8, 0, 8, 0, 7)
+    memory[symbols["wPartyCount"][1]] = 1
+    shown = {"attack": 8, "defense": 8, "speed": 8, "special": 8}
+    writes = dict(window_writes(memory, rom, symbols, 0, shown))
+    assert (writes[mon + 27], writes[mon + 28]) == (0xE0, 0xDA)
+    assert (writes[mon + 42], writes[mon + 43]) == (0, 8)
+    assert mon + 34 not in writes and mon + 1 not in writes       # max HP and HP stay
+    assert symbols["wBattleMonDVs"][1] not in writes              # not in a battle
+    assert _stat(40, 9, 27, 3) == 7 and _stat(40, 10, 27, 3) == 8
+
+    memory[mon + 28], memory[mon + 43] = 0xDA, 8                  # as the window shows
+    assert window_writes(memory, rom, symbols, 0, shown) == []
+
+    # At :L7 SPECIAL 11 takes a DV of 3 to 9 where the chain's is 0; 3, the
+    # nearest, makes the HP DV 3 and max HP 25, 4 keeps it 2 and 24.
+    memory[mon + 3] = memory[mon + 33] = 7
+    memory[mon + 17:mon + 27] = 0
+    memory[mon + 27:mon + 29] = (0xE0, 0xD0)
+    stats = [_stat(b, d, 0, 7) for b, d in ((47, 14), (52, 0), (41, 13))]
+    memory[mon + 34:mon + 44] = (0, 24, 0, stats[0], 0, stats[1], 0, stats[2], 0, 10)
+    writes = dict(window_writes(memory, rom, symbols, 0, dict(zip(
+        ("attack", "defense", "speed", "special"), (*stats, 11)))))
+    assert writes[mon + 28] == 0xD4 and writes[mon + 43] == 11
+    assert _stat(55, 2, 0, 7, hp=True) == 24 and _stat(55, 3, 0, 7, hp=True) == 25
+
+    memory[symbols["wIsInBattle"][1]] = 2                         # in one, sent out
+    writes = dict(window_writes(memory, rom, symbols, 0, dict(zip(
+        ("attack", "defense", "speed", "special"), (*stats, 11)))))
+    assert writes[symbols["wBattleMonDVs"][1] + 1] == 0xD4
+    assert writes[symbols["wBattleMonAttack"][1] + 7] == 11
+
+
+@pytest.mark.skipif(not ROM.exists(), reason="needs the ROM")
 def test_a_bag_the_video_shows_is_written_first():
     # 65,192: after the cut, the video's bag lists POTION x5, TOWN MAP and
     # POKé BALL x10; the emulator's POTION x2 and TOWN MAP.
