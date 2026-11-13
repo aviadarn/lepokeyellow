@@ -221,6 +221,19 @@ def test_a_level_up_window_gets_the_dvs_that_show_its_stats():
     assert writes[symbols["wBattleMonAttack"][1] + 7] == 11
 
 
+def test_money_a_box_shows_is_written_in_bcd():
+    from poke.party import money_writes
+    from poke.symbols import load
+
+    symbols = load()
+    at = symbols["wPlayerMoney"][1]
+    memory = np.zeros(0x10000, np.uint8)
+    memory[at:at + 3] = (0x00, 0x35, 0x55)                      # ¥3555
+    assert money_writes(memory, symbols, 655) == [(at, 0x00), (at + 1, 0x06), (at + 2, 0x55)]
+    assert money_writes(memory, symbols, 3555) == []
+    assert money_writes(memory, symbols, 123456)[0] == (at, 0x12)
+
+
 @pytest.mark.skipif(not ROM.exists(), reason="needs the ROM")
 def test_a_bag_the_video_shows_is_written_first():
     # 65,192: after the cut, the video's bag lists POTION x5, TOWN MAP and

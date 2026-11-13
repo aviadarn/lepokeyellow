@@ -136,14 +136,16 @@ class Shown:
     `party(frame)` lists, where the emulator's of that slot disagrees. And
     the member a level-up window's text `grew(frame)` names, at that level
     already, the DVs that give the window's stats where its are not them
-    (`poke.party.window_writes`)."""
+    (`poke.party.window_writes`). And the money the first box `money(frame)`
+    reads shows (`poke.party.money_writes`)."""
 
     BEFORE, AFTER, STEP = 60, 240, 2
 
     def __init__(self, video, read, rom: bytes, symbols, stats=None, bag=None, party=None,
-                 grew=None):
+                 grew=None, money=None):
         self.video, self.read, self.stats, self.rom, self.symbols = video, read, stats, rom, symbols
-        self.bag, self.party, self.grew = bag, party, grew
+        self.bag, self.party, self.grew, self.money = bag, party, grew, money
+        self.moneys: list[int] = []
         self.boxes: list[dict] = []
         self.windows: list[dict] = []
         self.bags: list[list] = []
@@ -157,7 +159,9 @@ class Shown:
 
     def look(self, lost: int) -> None:
         self.boxes, self.windows, self.bags, self.menus, self.texts, self.grown = [], [], [], [], [], []
-        previous = {"box": None, "window": None, "bag": None, "menu": None, "grew": None}
+        self.moneys = []
+        previous = {"box": None, "window": None, "bag": None, "menu": None, "grew": None,
+                    "money": None}
         for v in range(max(lost - self.BEFORE, 0), min(lost + self.AFTER, len(self.video)),
                        self.STEP):
             try:
@@ -169,7 +173,8 @@ class Shown:
                                        ("window", self.stats, self.windows),
                                        ("bag", self.bag, self.bags),
                                        ("menu", self.party, self.menus),
-                                       ("grew", self.grew, self.texts)):
+                                       ("grew", self.grew, self.texts),
+                                       ("money", self.money, self.moneys)):
                 got = reader(frame) if reader is not None else None
                 stable[kind] = got if got is not None and got == previous[kind] else None
                 if stable[kind] is not None and (not kept or kept[-1] != got):
@@ -181,9 +186,11 @@ class Shown:
                     self.grown.append(together)
 
     def __call__(self, memory) -> tuple:
-        from poke.party import bag_writes
+        from poke.party import bag_writes, money_writes
 
         writes = self._party(memory) + self._menu(memory) + self._grown(memory)
+        if self.moneys:
+            writes += money_writes(memory, self.symbols, self.moneys[0])
         if self.bags:
             # The fullest list: one is drawn top to bottom over a few frames.
             writes += bag_writes(memory, self.rom, self.symbols, max(self.bags, key=len))
@@ -1188,7 +1195,8 @@ def main() -> None:
     if Shown in tiers:
         from poke.screen_text import font
         from poke.party import items_by_name
-        from poke.screens import bag_screen, battle_hud, level_up_stats, level_up_text, party_screen
+        from poke.screens import (bag_screen, battle_hud, level_up_stats, level_up_text,
+                                  money_box, party_screen)
         from poke.symbols import load as load_symbols
         from scripts.sync_opening import text_classes
 
@@ -1202,7 +1210,8 @@ def main() -> None:
                                          in bag_screen(frame, classes, glyphs) or []
                                          if name in items] or None,
                       party=lambda frame: party_screen(frame, classes, glyphs),
-                      grew=lambda frame: level_up_text(frame, classes, glyphs))
+                      grew=lambda frame: level_up_text(frame, classes, glyphs),
+                      money=lambda frame: money_box(frame, classes, glyphs))
         tiers = tuple(shown if tier is Shown else tier for tier in tiers)
     judge_from = first_frame + (0 if args.anchor_state else args.settle)
     fresh_envs = []

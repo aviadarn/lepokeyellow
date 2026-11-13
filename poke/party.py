@@ -183,6 +183,19 @@ def bag_writes(memory, rom: bytes, symbols, items: list[tuple[str, int]],
     return out + [(at + 2 * len(bag), 0xFF), (count, len(bag))]
 
 
+def money_writes(memory, symbols, money: int) -> list[tuple[int, int]]:
+    """[(address, value)] that make the player's money (wPlayerMoney, three
+    bytes of BCD) `money`; [] where it is that already. What a cut bought
+    the video's player is not paid for by the writes that add it
+    (97,541: ¥655 in the video, the emulator's ¥3555)."""
+    at = symbols["wPlayerMoney"][1]
+    digits = f"{money:06d}"
+    bcd = [int(digits[2 * k]) << 4 | int(digits[2 * k + 1]) for k in range(3)]
+    if [int(memory[at + k]) for k in range(3)] == bcd:
+        return []
+    return [(at + k, value) for k, value in enumerate(bcd)]
+
+
 def learnset(rom: bytes, symbols, species: int) -> list[tuple[int, int]]:
     """[(level, move)] the species learns by levelling up, from
     EvosMovesPointerTable: its evolutions first (EVOLVE_ITEM entries are four

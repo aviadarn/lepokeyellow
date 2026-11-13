@@ -134,6 +134,18 @@ def test_a_drawn_level_up_text_names_who_grew_and_to_what_level():
     assert level_up_text(_screen(font, {(14, 1): "Go! PIKACHU!"}), CLASSES, font) is None
 
 
+def test_a_drawn_money_box_reads_its_amount():
+    # 97,541 in Pewter's museum: the box over "It's ¥50 for a child's
+    # ticket." shows ¥655, the emulator's ¥3555 -- POKé BALLs a cut bought.
+    from poke.screens import money_box
+
+    font = _font()
+    assert money_box(_screen(font, {(0, 13): "MONEY", (1, 15): "¥655"}), CLASSES, font) == 655
+    assert money_box(_screen(font, {(0, 13): "MONEY", (1, 13): "¥3555"}), CLASSES, font) == 3555
+    assert money_box(_screen(font, {(0, 13): "MONEY"}), CLASSES, font) is None
+    assert money_box(_screen(font, {(1, 15): "¥655"}), CLASSES, font) is None
+
+
 @pytest.mark.skipif(not (ROM.exists() and VIDEO.exists()), reason="needs the ROM and the video")
 def test_the_videos_battle_hud_parses():
     import h5py
@@ -165,6 +177,12 @@ def test_the_videos_battle_hud_parses():
     assert level_up_stats(nidoran, classes, glyphs) == {"attack": 8, "defense": 8, "speed": 8,
                                                          "special": 8}
     assert level_up_text(go, classes, glyphs) is None
+    from poke.screens import money_box
+
+    with h5py.File(VIDEO) as h5:
+        museum = video_frames(h5, 97580, 1)[0]
+    assert money_box(museum, classes, glyphs) == 655
+    assert money_box(go, classes, glyphs) is None
 
 
 @pytest.mark.skipif(not (ROM.exists() and VIDEO.exists()), reason="needs the ROM and the video")

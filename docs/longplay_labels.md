@@ -300,6 +300,12 @@ already, writes the DVs that give the window's stats
 (`poke.party.window_writes`): the fewest changed and nearest that keep
 its max HP, as no screen shows it. D9 becomes DA; it plays to 86,127.
 
+97,541 (27 min 5 s): in Pewter's museum the money box shows ¥655, the
+emulator's ¥3555: the POKé BALLs written at 65,192 for a cut were never
+paid for. The `shown` tier also reads the money box
+(`poke.screens.money_box`) and writes the first amount it shows
+(`poke.party.money_writes`, wPlayerMoney in BCD); it plays to 97,684.
+
 Verified means the emulator reproduces the screens under the judge, which
 forgives, besides the three below: colours up to 32 apart taken as one.
 

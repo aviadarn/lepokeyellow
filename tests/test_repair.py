@@ -1478,6 +1478,24 @@ def test_the_shown_tier_gives_the_member_a_level_up_window_names_the_dvs_it_show
     assert shown(memory) == ()
 
 
+def test_the_shown_tier_writes_the_money_a_box_shows():
+    # 97,541: the museum's box shows ¥655, then ¥605 once the ticket is
+    # paid; the emulator has ¥3555. The first it shows is written.
+    from poke.symbols import load
+    from scripts.repair_labels import Shown
+
+    symbols = load()
+    video = [None] * 40 + [655] * 40 + [605] * 20
+    shown = Shown(video, lambda f: None, b"", symbols, money=lambda f: f)
+    at = symbols["wPlayerMoney"][1]
+    memory = np.zeros(0x10000, np.uint8)
+    memory[at:at + 3] = (0x00, 0x35, 0x55)
+    shown.look(60)
+    assert dict((a, v) for a, (v,) in shown(memory)) == {at: 0x00, at + 1: 0x06, at + 2: 0x55}
+    memory[at:at + 3] = (0x00, 0x06, 0x55)
+    assert shown(memory) == ()
+
+
 class _DrawWall(_HiddenWall):
     """61,714: the game draws a random number at 249 and shows what it drew
     only from 300 (a miss). It sets the byte itself each frame before, so a

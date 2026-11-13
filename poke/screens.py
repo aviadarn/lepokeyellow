@@ -1,6 +1,6 @@
 """Game state the screen shows: the party menu, its submenu, a battle's move
 menu, the player's member's box, who a level-up grew and the stats it
-lists, and the bag's item list.
+lists, the bag's item list and the money box.
 
 Read with `poke.screen_text`, from a video frame or an emulator frame. A
 window of the longplay replayed from a door's save state has that state's
@@ -133,6 +133,17 @@ def level_up_text(frame: np.ndarray, classes: np.ndarray, glyphs: np.ndarray
     if not (grew and level and NAME.match(grew.group(1))):
         return None
     return grew.group(1), int(level.group(1))
+
+
+def money_box(frame: np.ndarray, classes: np.ndarray, glyphs: np.ndarray) -> int | None:
+    """The player's money in the box at the top right (a mart's, a gate's,
+    97,541: Pewter's museum), or None out of sight: "MONEY" in its top
+    border, "¥" and the amount on the row under."""
+    top = read_row(frame, classes, glyphs, 0)
+    if "MONEY" not in top:
+        return None
+    amount = re.search(r"¥\s*(\d+)", read_row(frame, classes, glyphs, 1)[max(top.index("MONEY") - 2, 0):])
+    return int(amount.group(1)) if amount else None
 
 
 def bag_screen(frame: np.ndarray, classes: np.ndarray, glyphs: np.ndarray) -> list[tuple[str, int]] | None:
