@@ -275,6 +275,12 @@ itself, calling no Random, so the replayer had not noted its frame
 encounter (to 80,791). Its read (TryDoWildEncounter, 04:788F) is now a
 draw too.
 
+81,221 (22 min 34 s): the video's party menu lists the PIDGEY caught in
+the forest at :L6 21/21, the emulator's at :L8 26/26. The `shown` tier
+also reads party menus near a loss (`poke.screens.party_screen`) and
+writes each member of that slot and name that disagrees, as for a cut
+(`poke.party.level_writes`). It plays to 81,257.
+
 Verified means the emulator reproduces the screens under the judge, which
 forgives, besides the three below: colours up to 32 apart taken as one.
 

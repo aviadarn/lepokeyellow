@@ -1,9 +1,9 @@
 {
  "name": "poweron_npc",
  "start": 0,
- "verified_until": 80656,
+ "verified_until": 81221,
  "rebuilt": null,
- "search_reach": 80656,
+ "search_reach": 81221,
  "state_writes": [
   [
    13008,
@@ -514,138 +514,34 @@
    74739,
    65492,
    75
+  ],
+  [
+   80644,
+   65491,
+   42
+  ],
+  [
+   80644,
+   65492,
+   173
   ]
  ],
  "limit": 108000,
  "edits": [
   {
-   "edit": "swap down->up 74660-74665",
-   "at": 74660,
-   "lost_before": 74665,
-   "prior": -8.622
-  },
-  {
-   "edit": "swap down->up 74730-74733",
-   "at": 74730,
-   "lost_before": 74735,
-   "prior": -6.837
-  },
-  {
-   "edit": "write FFD3=160 FFD4=75 @74739",
-   "at": 74739,
-   "lost_before": 74779,
+   "edit": "write FFD3=42 FFD4=173 @80644",
+   "at": 80644,
+   "lost_before": 80656,
    "prior": 0.0
   },
   {
-   "edit": "start up 75392->75390",
-   "at": 75390,
-   "lost_before": 75420,
-   "prior": -2.21
-  },
-  {
-   "edit": "start a 75450->75448",
-   "at": 75448,
-   "lost_before": 75674,
-   "prior": -1.988
-  },
-  {
-   "edit": "add a 75672x60",
-   "at": 75672,
-   "lost_before": 75867,
-   "prior": 54.698
-  },
-  {
-   "edit": "swap a->up 75944-75949",
-   "at": 75944,
-   "lost_before": 75945,
-   "prior": -20.755
-  },
-  {
-   "edit": "start a 75964->75965",
-   "at": 75964,
-   "lost_before": 76195,
-   "prior": -3.668
-  },
-  {
-   "edit": "swap a->down 76619-76624 + swap a->down 76640-76645",
-   "at": 76619,
-   "lost_before": 76620,
-   "prior": -30.071
-  },
-  {
-   "edit": "start a 76660->76652",
-   "at": 76652,
-   "lost_before": 76934,
-   "prior": 10.899
-  },
-  {
-   "edit": "end a 77356->77612",
-   "at": 77356,
-   "lost_before": 77467,
-   "prior": 102.7
-  },
-  {
-   "edit": "add b 77538",
-   "at": 77538,
-   "lost_before": 77540,
-   "prior": -19.86
-  },
-  {
-   "edit": "add a 77640x60",
-   "at": 77640,
-   "lost_before": 77640,
-   "prior": 41.953
-  },
-  {
-   "edit": "add a 77760x20 + swap a->b 77760-77780",
-   "at": 77760,
-   "lost_before": 77804,
-   "prior": -25.819
-  },
-  {
-   "edit": "end down 77975->78007",
-   "at": 77975,
-   "lost_before": 77977,
-   "prior": 20.014
-  },
-  {
-   "edit": "start b 77760->77768",
-   "at": 77760,
-   "lost_before": 78065,
-   "prior": 9.031
-  },
-  {
-   "edit": "drop left 79033-79034",
-   "at": 79033,
-   "lost_before": 79036,
-   "prior": -0.23
-  },
-  {
-   "edit": "end down 79566->79694",
-   "at": 79566,
-   "lost_before": 79644,
-   "prior": 40.749
-  },
-  {
-   "edit": "length left 79740-79791->20 + add left 79781x20",
-   "at": 79760,
-   "lost_before": 79765,
-   "prior": -61.154
-  },
-  {
-   "edit": "end up 79878->80006",
-   "at": 79878,
-   "lost_before": 79924,
-   "prior": 10.596
-  },
-  {
-   "edit": "end down 80281->80409",
-   "at": 80281,
-   "lost_before": 80283,
-   "prior": 19.987
+   "edit": "start a 80911->80655",
+   "at": 80655,
+   "lost_before": 80961,
+   "prior": 120.423
   }
  ],
- "frames_changed": 501,
+ "frames_changed": 236,
  "anchor_state": null,
- "seconds": 2574
+ "seconds": 1272
 }

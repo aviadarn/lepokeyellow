@@ -127,24 +127,26 @@ class Shown:
     emulator; else, where a later box shows a level more, what that
     level-up needs (`poke.party.levelup_writes`). And the items the fullest
     bag list `bag(frame)` reads, first in the bag, where it does not start
-    with them (65,192: POKé BALLs bought in a cut; `poke.party.bag_writes`)."""
+    with them (65,192: POKé BALLs bought in a cut; `poke.party.bag_writes`). And each member the fullest party menu
+    `party(frame)` lists, where the emulator's of that slot disagrees."""
 
     BEFORE, AFTER, STEP = 60, 240, 2
 
-    def __init__(self, video, read, rom: bytes, symbols, stats=None, bag=None):
+    def __init__(self, video, read, rom: bytes, symbols, stats=None, bag=None, party=None):
         self.video, self.read, self.stats, self.rom, self.symbols = video, read, stats, rom, symbols
-        self.bag = bag
+        self.bag, self.party = bag, party
         self.boxes: list[dict] = []
         self.windows: list[dict] = []
         self.bags: list[list] = []
+        self.menus: list[list] = []
 
     @property
     def shown(self):
         return self.boxes[0] if self.boxes else None
 
     def look(self, lost: int) -> None:
-        self.boxes, self.windows, self.bags = [], [], []
-        previous = {"box": None, "window": None, "bag": None}
+        self.boxes, self.windows, self.bags, self.menus = [], [], [], []
+        previous = {"box": None, "window": None, "bag": None, "menu": None}
         for v in range(max(lost - self.BEFORE, 0), min(lost + self.AFTER, len(self.video)),
                        self.STEP):
             try:
@@ -153,7 +155,8 @@ class Shown:
                 continue
             for kind, reader, kept in (("box", self.read, self.boxes),
                                        ("window", self.stats, self.windows),
-                                       ("bag", self.bag, self.bags)):
+                                       ("bag", self.bag, self.bags),
+                                       ("menu", self.party, self.menus)):
                 got = reader(frame) if reader is not None else None
                 if got is not None and got == previous[kind] and (not kept or kept[-1] != got):
                     kept.append(got)
@@ -162,11 +165,33 @@ class Shown:
     def __call__(self, memory) -> tuple:
         from poke.party import bag_writes
 
-        writes = self._party(memory)
+        writes = self._party(memory) + self._menu(memory)
         if self.bags:
             # The fullest list: one is drawn top to bottom over a few frames.
             writes += bag_writes(memory, self.rom, self.symbols, max(self.bags, key=len))
         return tuple((a, (v,)) for a, v in writes)
+
+    def _menu(self, memory) -> list:
+        # Each member the fullest party menu lists where the emulator's of
+        # that slot and name disagrees (81,221: a PIDGEY caught at :L6, the
+        # emulator's at :L8).
+        from poke.party import MON_BYTES, NAME_BYTES, _decode, level_writes
+
+        if not self.menus:
+            return []
+        nicks, mon = self.symbols["wPartyMonNicks"][1], self.symbols["wPartyMon1"][1]
+        count = min(int(memory[self.symbols["wPartyCount"][1]]), 6)
+        out = []
+        for k, shown in enumerate(max(self.menus, key=len)[:count]):
+            name = _decode(bytes(int(b) for b in memory[nicks + NAME_BYTES * k:
+                                                        nicks + NAME_BYTES * (k + 1)]))
+            at = mon + MON_BYTES * k
+            held = (int(memory[at + 33]), int(memory[at + 1]) << 8 | int(memory[at + 2]),
+                    int(memory[at + 34]) << 8 | int(memory[at + 35]))
+            if name == shown["name"] and held != (shown["level"], shown["hp"], shown["max_hp"]):
+                out += level_writes(memory, self.rom, self.symbols, k, shown["level"],
+                                    shown["hp"], shown["max_hp"])
+        return out
 
     def _party(self, memory) -> list:
         from poke.party import MON_BYTES, NAME_BYTES, _decode, level_writes, levelup_writes
@@ -1125,7 +1150,7 @@ def main() -> None:
     if Shown in tiers:
         from poke.screen_text import font
         from poke.party import items_by_name
-        from poke.screens import bag_screen, battle_hud, level_up_stats
+        from poke.screens import bag_screen, battle_hud, level_up_stats, party_screen
         from poke.symbols import load as load_symbols
         from scripts.sync_opening import text_classes
 
@@ -1137,7 +1162,8 @@ def main() -> None:
                       # Only names that are items: the START menu's OPTION is a list too.
                       bag=lambda frame: [(name, q) for name, q
                                          in bag_screen(frame, classes, glyphs) or []
-                                         if name in items] or None)
+                                         if name in items] or None,
+                      party=lambda frame: party_screen(frame, classes, glyphs))
         tiers = tuple(shown if tier is Shown else tier for tier in tiers)
     judge_from = first_frame + (0 if args.anchor_state else args.settle)
     fresh_envs = []

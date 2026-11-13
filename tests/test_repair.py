@@ -1581,3 +1581,41 @@ def test_a_draws_kinds_of_outcome_are_each_given_an_edit():
                             tiers=(((0xFFD3, range(16)),),))
     assert lost == n
     assert edits[0]["edit"].startswith("write FFD3=") and " + add a " in edits[0]["edit"]
+
+
+def test_the_shown_tier_writes_the_members_a_party_menu_lists():
+    # 81,221 in Viridian Forest: the video's party menu lists PIDGEY :L6
+    # 21/21, the emulator's :L8 26/26 -- the one caught in the forest.
+    from pathlib import Path
+
+    from poke.party import species_by_name
+    from poke.symbols import load
+    from scripts.repair_labels import Shown
+
+    rom_path = Path("pokeyellow.gbc")
+    if not rom_path.exists():
+        pytest.skip("needs the ROM")
+    rom, symbols = rom_path.read_bytes(), load()
+    listed = [{"name": "NIDORAN♀", "level": 2, "hp": 14, "max_hp": 14, "status": None},
+              {"name": "PIKACHU", "level": 10, "hp": 23, "max_hp": 28, "status": None},
+              {"name": "PIDGEY", "level": 6, "hp": 21, "max_hp": 21, "status": "PAR"}]
+    video = [None] * 50 + ["menu"] * 50
+    shown = Shown(video, lambda f: None, rom, symbols, party=lambda f: listed if f == "menu" else None)
+    species = species_by_name(rom, symbols)
+    mon, nicks, size = symbols["wPartyMon1"][1], symbols["wPartyMonNicks"][1], 44
+    memory = np.zeros(0x10000, np.uint8)
+    memory[symbols["wPartyCount"][1]] = 3
+    codes = {"N": 0x8D, "I": 0x88, "D": 0x83, "O": 0x8E, "R": 0x91, "A": 0x80, "♀": 0xF5, "P": 0x8F,
+             "K": 0x8A, "C": 0x82, "H": 0x87, "U": 0x94, "G": 0x86, "E": 0x84, "Y": 0x98}
+    for k, (name, level, hp) in enumerate((("NIDORAN♀", 2, 14), ("PIKACHU", 10, 23), ("PIDGEY", 8, 26))):
+        at = mon + size * k
+        memory[at] = species["NIDORAN♀" if k == 0 else name]
+        memory[at + 1:at + 3] = (0, hp)
+        memory[at + 3] = memory[at + 33] = level
+        memory[at + 34:at + 36] = (0, {0: 14, 1: 28, 2: 26}[k])
+        memory[nicks + 11 * k:nicks + 11 * k + len(name) + 1] = [codes[c] for c in name] + [0x50]
+    shown.look(60)
+    writes = dict((a, v) for a, (v,) in shown(memory))
+    pidgey = mon + 2 * size
+    assert writes[pidgey + 33] == 6 and writes[pidgey + 35] == 21
+    assert mon + 33 not in writes and mon + size + 33 not in writes   # the others agree
