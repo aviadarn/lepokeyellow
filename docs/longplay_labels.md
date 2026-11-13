@@ -281,6 +281,16 @@ also reads party menus near a loss (`poke.screens.party_screen`) and
 writes each member of that slot and name that disagrees, as for a cut
 (`poke.party.level_writes`). It plays to 81,257.
 
+82,129 (22 min 49 s): Pikachu's THUNDERSHOCK knocks out a wild PIDGEY in
+the emulator and leaves it a sliver of HP in the video. The emulator's
+figures are Gen 1's formula exactly (Pikachu :L10 SPECIAL 17, the level-up
+window's; PIDGEY :L6 SPECIAL 10, 22 HP: base damage 30, rolled to 28), and
+no SPECIAL or HP a :L6 PIDGEY can have, nor any random roll, lets it live:
+what differs is not found. The damage of the move in flight (`wDamage`'s
+low byte, worked out at 81,832 and taken at 81,970) is shown only by the
+HP bar, and is now in the enemy tier; 17 plays to 82,305. A pragmatic
+write: if a stat is wrong, it shows again in later damage.
+
 Verified means the emulator reproduces the screens under the judge, which
 forgives, besides the three below: colours up to 32 apart taken as one.
 

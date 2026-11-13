@@ -77,8 +77,8 @@ def PARTY_DVS(memory) -> tuple:
                  for k in range(min(int(memory[PARTY_COUNT]), 6)) for i in range(2))
 
 
-IN_BATTLE, ENEMY_LEVEL, ENEMY_STATS_AT = 0xD056, 0xCFF2, 0xCFF5
-# wIsInBattle, wEnemyMonLevel, wEnemyMonAttack
+IN_BATTLE, ENEMY_LEVEL, ENEMY_STATS_AT, DAMAGE = 0xD056, 0xCFF2, 0xCFF5, 0xD0D7
+# wIsInBattle, wEnemyMonLevel, wEnemyMonAttack, wDamage's low byte
 
 
 def ENEMY_STATS(memory) -> tuple:
@@ -87,11 +87,15 @@ def ENEMY_STATS(memory) -> tuple:
     and shown by one digit and the EXP it gives (PIDGEY's at 48,225); the
     stats are worked out from DVs rolled at the encounter, and shown only
     by the damage and the turns (RATTATA's attack at 24,859). Neither is
-    worked out again in the battle, so they are written, not the DVs."""
+    worked out again in the battle, so they are written, not the DVs. And
+    the damage of the move in flight, worked out and not yet taken: shown
+    only by the HP bar, and at 82,129 a THUNDERSHOCK the emulator's stats
+    make 28, against a PIDGEY of 22 HP the video's leaves a sliver of."""
     if not memory[IN_BATTLE]:
         return ()
     return ((ENEMY_LEVEL, range(256)),
-            *((ENEMY_STATS_AT + 2 * k + 1, range(256)) for k in range(4)))
+            *((ENEMY_STATS_AT + 2 * k + 1, range(256)) for k in range(4)),
+            (DAMAGE, range(256)))
 
 
 PIKACHU_HAPPINESS, PIKACHU_MOOD = 0xD46F, 0xD470      # wPikachuHappiness, wPikachuMood
