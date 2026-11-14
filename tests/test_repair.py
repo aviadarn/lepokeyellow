@@ -1945,6 +1945,37 @@ def test_the_random_bytes_are_written_where_a_turn_drew_before_its_damage():
     assert lost == n and edits[0]["edit"] == "write FFD3=128 @50"
 
 
+class _TwoTurnWall(_MovePickWall):
+    """... with a turn before, its damage worked out at 20: a write there
+    replays the most frames, and the search's budget went on it (574 s at
+    128,356) before the draw that decides (129,255)."""
+
+    def step(self):
+        if self.e == 20:
+            self.memory[0xD0D7] = 5
+        for address, _ in self.writes.get(self.e, ()):
+            if (self.e, address) not in self.tried:
+                self.tried.append((self.e, address))
+        return super().step()
+
+
+def test_the_writes_nearest_the_loss_are_tried_first():
+    from scripts.repair_labels import Search, repair
+
+    n = 1000
+    wall = _TwoTurnWall()
+    wall.drawn, wall.tried = [], []
+    search = Search(wall, (0, {0xFFD8: 0, 0xD084: 0, 0xFFD3: 0, 0xD0D7: 0}), n)
+    masks = np.zeros(n, np.int64)
+    lost = search.base(masks, 0)
+    assert lost == 380 and {20, 70} <= search.worked
+    _, lost, edits = repair(search, masks, _held(n), np.zeros((n, 8), np.float32), lost, n,
+                            max_edits=5, max_backtracks=1, max_window=300,
+                            tiers=(((0xFFD3, range(0, 256, 64)),), ((0xD0D7, range(4)),)))
+    assert lost == n
+    assert (50, 0xFFD3) in wall.tried and (21, 0xD0D7) not in wall.tried
+
+
 class _LateWall(_HiddenWall):
     """119,023: from 250 this emulator shows each video frame 5 frames early
     (the video's game took longer over a battle's text), which the judge

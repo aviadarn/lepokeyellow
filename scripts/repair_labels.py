@@ -815,8 +815,11 @@ def resync(search: Search, masks: np.ndarray, lost: int, limit: int, tiers,
     # (lead, the registers alone written there; all where empty)
     plan = [(lead, ()) for lead in leads]
     if leads == RESYNC_LEADS:
-        plan[1:1] = ([(lost - at, (DAMAGE,)) for at in worked]
-                     + [(lost - d, RANDOM_BYTES) for d in near])
+        # Nearest the loss first: a write further back replays more frames
+        # for each value (129,568: 574 s on damage at 128,356, none left
+        # for the move drawn at 129,255).
+        plan[1:1] = sorted([(lost - at, (DAMAGE,)) for at in worked]
+                           + [(lost - d, RANDOM_BYTES) for d in near], key=lambda p: p[0])
     for lead, only in plan:
         at = max(lost - lead, search.judge_from, 0)
         if (at, ()) in done or (at, only) in done:

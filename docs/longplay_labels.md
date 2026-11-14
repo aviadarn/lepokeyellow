@@ -443,6 +443,10 @@ move shows, past the draws near the loss, the screens equal in between
 The random bytes are now also written on the draws a turn made by the
 start of each of the `WORKED` nearest runs of damage worked out (here
 129,275), where the turn's decisions -- move, critical hit -- are drawn.
+The first run with them spent its budget before 129,255: they went after
+the damage written at the `WORKED` runs, one of them 1,212 frames back
+(574 s at 128,356). The damage and random-byte writes now go nearest the
+loss first.
 
 Verified means the emulator reproduces the screens under the judge, which
 forgives, besides the three below: colours up to 32 apart taken as one.
