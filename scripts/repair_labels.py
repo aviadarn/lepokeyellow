@@ -315,6 +315,12 @@ RANDOM_BYTES, DRAW_SPAN, DRAWS = (0xFFD3, 0xFFD4), 160, 4
 # stood in the way 900 frames later (70,174), the judge forgiving them till
 # then. The beam edits the presses there too.
 ONSET_BEFORE, ONSET_AFTER = 30, 90
+# The damage is also written right after the game worked it out, the
+# WORKED nearest times before the loss, alone: a write before is worked
+# over, one after it is taken comes too late, and the gap can miss every
+# lead (118,739: DOUBLE KICK's worked out 400 frames before ONIX fainted
+# where the video's holds on, and the budget ran out at lead 80).
+WORKED = 2
 # On a draw where no value of the random bytes plays further, one of each
 # kind of what the values do to the sprites OUTCOME frames on (where each
 # NPC is and faces: wSpriteStateData1 and 2), KINDS at most, goes to the
@@ -394,12 +400,18 @@ class Search:
         self.last_cost = 0.0
         # Video frames the recorded path drew a random number on.
         self.draws: set[int] = set()
+        # ... and worked a move's damage out on (wDamage changed).
+        self.worked: set[int] = set()
         # The last beam's sets that got nearer the video, or a little
         # further, without reaching MARGIN past the loss: best first.
         self.nearer: list = []
 
     def _next(self) -> int:
         return self.rep.e + self.rep.offset
+
+    def _damage(self) -> int:
+        memory = getattr(getattr(self.rep, "pyboy", self.rep), "memory", None)
+        return 0 if memory is None else _read(memory, DAMAGE)
 
     def play(self, snapshot: tuple, masks: np.ndarray, stop_at: int, record: bool = False,
              rejoin_after: int | None = None, rejoin_reach: int | None = None,
@@ -427,8 +439,12 @@ class Search:
         while True:
             if record and self._next() % SNAPSHOT_EVERY == 0 and self._next() > self.snapshots[-1][0]:
                 self.snapshots.append((self._next(), self.rep.save()))
+            if record:
+                now, damage = self._next(), self._damage()
             out = self.rep.step()
             self.played += 1
+            if record and self._damage() != damage:
+                self.worked.add(now)
             drawn = getattr(self.rep, "drawn", None)
             if drawn:
                 if record:
@@ -475,6 +491,7 @@ class Search:
         start = self.snapshots[-1][0]
         self.keys = {v: k for v, k in self.keys.items() if v < start}
         self.draws = {v for v in self.draws if v < start}
+        self.worked = {v for v in self.worked if v < start}
         self.base_cost = {v: c for v, c in self.base_cost.items() if v < start}
         return self.play(self.snapshots[-1][1], masks, self.limit, record=True)
 
@@ -736,21 +753,28 @@ def resync(search: Search, masks: np.ndarray, lost: int, limit: int, tiers,
         near += sorted((d for d in search.draws
                         if began - ONSET_BEFORE <= d <= began + ONSET_AFTER and d < lost),
                        key=lambda d: abs(d - began))[:DRAWS]
-    plan = [(lead, False) for lead in leads]
-    plan[1:1] = [(lost - d, True) for d in near if leads == RESYNC_LEADS]
-    for lead, drawn in plan:
+    # The end of each run of frames the game worked damage out on.
+    worked = sorted((d + 1 for d in search.worked if d + 1 not in search.worked and d + 1 < lost),
+                    reverse=True)[:WORKED]
+    # (lead, the registers alone written there; all where empty)
+    plan = [(lead, ()) for lead in leads]
+    if leads == RESYNC_LEADS:
+        plan[1:1] = ([(lost - at, (DAMAGE,)) for at in worked]
+                     + [(lost - d, RANDOM_BYTES) for d in near])
+    for lead, only in plan:
         at = max(lost - lead, search.judge_from, 0)
-        if at in done:
+        if (at, ()) in done or (at, only) in done:
             continue
-        done.add(at)
+        done.add((at, only))
         # Before the edits too: the workers play from here.
         snapshot = latest(search.snapshots, first_of(at))
         search.rep.load(snapshot[1])
         memory = getattr(search.rep, "pyboy", search.rep).memory
         # Read before anything is replayed: a replay leaves the emulator elsewhere.
         resolved = [tier(memory) if callable(tier) else tier for tier in tiers]
-        resolved = [(tier, [int(memory[a]) for a, _ in tier]) for tier in resolved if tier
-                    and (not drawn or any(a in RANDOM_BYTES for a, _ in tier))]
+        if only:
+            resolved = [tuple((a, values) for a, values in tier if a in only) for tier in resolved]
+        resolved = [(tier, [int(memory[a]) for a, _ in tier]) for tier in resolved if tier]
         # Cheapest first, once a tier made from memory has its size.
         resolved.sort(key=lambda t: math.prod(len(values) for _, values in t[0]) > IN_PROCESS)
         for tier, now in resolved:
@@ -788,7 +812,7 @@ def resync(search: Search, masks: np.ndarray, lost: int, limit: int, tiers,
             if found is not None:
                 return found
             partial += short(tier, now, ranked, at)
-            if drawn and complete is not None:
+            if only and complete is not None:
                 partial += kinds(tier, now, at)
             if (lead == leads[0] and IN_PROCESS < total <= WHOLE_MAX
                     and len(tier) > 1):

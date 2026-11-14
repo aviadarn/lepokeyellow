@@ -1786,6 +1786,46 @@ def test_the_random_bytes_are_written_where_the_game_draws():
     assert lost == n and edits[0]["edit"] == "write FFD3=12 @249"
 
 
+class _DamageWall(_HiddenWall):
+    """118,739: BROCK's ONIX. The game works a move's damage out at 100 and
+    takes it off the HP at 120; what is left shows only from 300 (the
+    video's ONIX holds on with 2). A write before 100 is worked over, one
+    after 120 comes too late: only one between decides it."""
+
+    def step(self):
+        from scripts.sync_opening import TEXT_LIMIT
+
+        v = self.e
+        for address, value in self.writes.get(v, ()):
+            self.memory[address] = value
+        if v == 100:
+            self.memory[0xD0D7] = 6
+        if v == 120:
+            self.memory["hp"] = 10 - self.memory[0xD0D7]
+        self.e += 1
+        stuck = v >= 300 and self.memory.get("hp") != 2
+        return v, 1.0, TEXT_LIMIT if stuck else 0
+
+
+def test_the_damage_is_written_right_after_the_game_works_it_out():
+    from scripts.repair_labels import Search, repair
+
+    n = 1000
+    wall = _DamageWall()
+    search = Search(wall, (0, {0xFFD8: 0, 0xD084: 0, 0xD0D7: 0, 0xCFF2: 0}), n)
+    masks = np.zeros(n, np.int64)
+    lost = search.base(masks, 0)
+    assert lost == 300 and 100 in search.worked
+    swept = []
+    # The damage with the enemy's level, as ENEMY_STATS gives them: too many
+    # to try together here, but the damage alone is not.
+    _, lost, edits = repair(search, masks, _held(n), np.zeros((n, 8), np.float32), lost, n,
+                            max_edits=5, max_backtracks=1, max_window=300,
+                            tiers=(((0xD0D7, range(256)), (0xCFF2, range(256))),),
+                            sweep=lambda *a, **k: swept.append(a) or [])
+    assert lost == n and edits[0]["edit"] == "write D0D7=8 @101"
+
+
 def test_the_shown_tier_writes_the_bag_a_list_shows():
     # 65,192: the video's bag lists POTION x5, TOWN MAP, POKé BALL x10 --
     # bought in the grinding the video cut out.

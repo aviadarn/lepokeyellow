@@ -361,6 +361,19 @@ at 117,468 plays to 117,605. A sweep's workers now start before the edit
 as well as before the write: from a snapshot after an edit, it was never
 pressed.
 
+118,739 (32 min 59 s): ONIX faints where the video's holds on with a
+sliver. Its HP had parted from the video's at 117,747: the write that
+passed 117,605 set ONIX's DEFENSE to 44 (45 from its level and DVs) with
+the damage of its TACKLE, and every DOUBLE KICK since took 6 where the
+video's took 5, the bars a few pixels apart, forgiven. The large tiers'
+sweeps had reached lead 80 when the budget ran out; the damage the game
+worked out 400 frames back (118,339) is what decides the end. The damage
+is now also written right after each of the two nearest frames the game
+worked it out on, alone (256 plays here): 4 at 118,340 plays to 118,865.
+The DEFENSE write stays a patch: the A that passed 117,466 is 4 to 6
+frames after the video's player's, which the replayer's offset absorbed,
+and DEFENSE 44 kept the text in step behind it.
+
 Verified means the emulator reproduces the screens under the judge, which
 forgives, besides the three below: colours up to 32 apart taken as one.
 
