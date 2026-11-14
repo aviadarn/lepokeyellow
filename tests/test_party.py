@@ -252,6 +252,37 @@ def test_moves_a_menu_lists_are_written_in_its_order_with_their_pp():
     assert dict(moves_writes(memory, rom, symbols, 0, shown))[mon + 32] == 30
 
 
+def test_a_switch_swaps_two_members_as_the_party_menu_does():
+    # 126,547: after a cut, the video's PIKACHU leads a party the emulator's
+    # NIDORAN♀ leads. The party menu's SWITCH swaps two members' species,
+    # data, OT names and nicknames, and nothing else.
+    from poke.party import MON_BYTES, NAME_BYTES, switch_writes
+    from poke.symbols import load
+
+    symbols = load()
+    species, mon = symbols["wPartySpecies"][1], symbols["wPartyMon1"][1]
+    ot, nicks = symbols["wPartyMonOT"][1], symbols["wPartyMonNicks"][1]
+    memory = np.zeros(0x10000, np.uint8)
+    memory[symbols["wPartyCount"][1]] = 3
+    memory[species:species + 4] = (15, 84, 36, 0xFF)
+    for k in range(3):
+        memory[mon + MON_BYTES * k:mon + MON_BYTES * (k + 1)] = np.arange(MON_BYTES) + 50 * k
+        memory[nicks + NAME_BYTES * k:nicks + NAME_BYTES * (k + 1)] = 0x80 + k
+        memory[ot + NAME_BYTES * k] = 0x91                     # one OT: nothing to swap
+    before = memory.copy()
+    writes = switch_writes(memory, symbols, 0, 1)
+    assert all(int(before[a]) != v for a, v in writes)         # only what changes
+    for a, v in writes:
+        memory[a] = v
+    assert memory[species:species + 4].tolist() == [84, 15, 36, 0xFF]
+    assert np.array_equal(memory[mon:mon + MON_BYTES], before[mon + MON_BYTES:mon + 2 * MON_BYTES])
+    assert np.array_equal(memory[mon + MON_BYTES:mon + 2 * MON_BYTES], before[mon:mon + MON_BYTES])
+    assert memory[nicks] == 0x81 and memory[nicks + NAME_BYTES] == 0x80
+    changed = set(np.flatnonzero(memory != before).tolist())
+    assert changed <= set(range(species, species + 2)) | set(range(mon, mon + 2 * MON_BYTES)) \
+        | set(range(nicks, nicks + 2 * NAME_BYTES))
+
+
 def test_money_a_box_shows_is_written_in_bcd():
     from poke.party import money_writes
     from poke.symbols import load

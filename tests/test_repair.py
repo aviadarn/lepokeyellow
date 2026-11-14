@@ -1696,6 +1696,7 @@ def test_the_shown_tier_gives_the_member_a_level_up_window_names_the_dvs_it_show
     memory[pikachu + 1:pikachu + 3] = (0, 15)
     memory[pikachu + 3] = memory[pikachu + 33] = 10
     memory[pikachu + 34:pikachu + 36] = (0, 28)
+    memory[symbols["wIsInBattle"][1]] = 1                              # PIKACHU switched in
     shown.look(60)
     writes = dict((a, v) for a, (v,) in shown(memory))
     assert writes[mon + 28] == 0xDA and writes[mon + 43] == 8
@@ -1729,6 +1730,83 @@ def test_the_shown_tier_writes_the_moves_a_battle_menu_lists():
     shown.look(60)
     writes = dict((a, v) for a, (v,) in shown(memory))
     assert writes[mon + 8] == ids["SCRATCH"] and writes[mon + 10] == ids["GROWL"]
+
+
+def _led_by_nidoran(rom, symbols, first_out: int):
+    # 126,547 on Route 3: the emulator's party, NIDORAN♀ :L14 43/43 ahead of
+    # PIKACHU :L12 32/32, in a trainer battle.
+    from poke.party import MON_BYTES, NAME_BYTES, _encode, species_by_name
+
+    ids = species_by_name(rom, symbols)
+    species, mon = symbols["wPartySpecies"][1], symbols["wPartyMon1"][1]
+    nicks = symbols["wPartyMonNicks"][1]
+    memory = np.zeros(0x10000, np.uint8)
+    memory[symbols["wPartyCount"][1]] = 2
+    memory[species:species + 3] = (ids["NIDORAN♀"], ids["PIKACHU"], 0xFF)
+    for k, (name, level, hp) in enumerate((("NIDORAN♀", 14, 43), ("PIKACHU", 12, 32))):
+        at = mon + MON_BYTES * k
+        memory[at] = ids[name]
+        memory[at + 1:at + 3] = (0, hp)
+        memory[at + 3] = memory[at + 33] = level
+        memory[at + 34:at + 36] = (0, hp)
+        memory[nicks + NAME_BYTES * k:nicks + NAME_BYTES * (k + 1)] = list(_encode(name))
+    memory[symbols["wIsInBattle"][1]] = 2
+    memory[symbols["wFirstMonsNotOutYet"][1]] = first_out
+    return memory, ids
+
+
+def _go_pikachu(rom, symbols):
+    from scripts.repair_labels import Shown
+
+    hud = {"name": "PIKACHU", "level": 15, "hp": 38, "max_hp": 38}
+    shown = Shown([None] * 40 + ["hud"] * 40, lambda f: hud if f else None, rom, symbols)
+    shown.look(40)
+    return shown
+
+
+def test_the_shown_tier_puts_first_the_member_a_battle_sends_out():
+    # 126,547: "Go! PIKACHU!" at :L15 38/38 -- the video cut grinding and put
+    # PIKACHU first. A battle sends out the first member with HP: while the
+    # emulator's has not sent its first out, the tier switches the box's
+    # member there, as the party menu's SWITCH does, and brings it to the level.
+    from pathlib import Path
+
+    from poke.party import MON_BYTES
+    from poke.symbols import load
+
+    rom_path = Path("pokeyellow.gbc")
+    if not rom_path.exists():
+        pytest.skip("needs the ROM")
+    rom, symbols = rom_path.read_bytes(), load()
+    memory, ids = _led_by_nidoran(rom, symbols, first_out=1)
+    shown = _go_pikachu(rom, symbols)
+    for a, (v,) in shown(memory):
+        memory[a] = v
+    species, mon = symbols["wPartySpecies"][1], symbols["wPartyMon1"][1]
+    assert memory[species:species + 2].tolist() == [ids["PIKACHU"], ids["NIDORAN♀"]]
+    assert memory[mon] == ids["PIKACHU"] and memory[mon + 33] == 15 and memory[mon + 35] == 38
+    assert memory[mon + MON_BYTES] == ids["NIDORAN♀"] and memory[mon + MON_BYTES + 33] == 14
+    assert memory[symbols["wPartyMonNicks"][1]] == 0x8F                # P
+    assert shown(memory) == ()                                          # the emulator agrees now
+
+
+def test_the_shown_tier_switches_no_member_once_a_battle_sent_its_first_out():
+    # A box in a battle whose first are out shows a member switched in: the
+    # party's order stands, the member's level is written where it is.
+    from pathlib import Path
+
+    from poke.party import MON_BYTES
+    from poke.symbols import load
+
+    rom_path = Path("pokeyellow.gbc")
+    if not rom_path.exists():
+        pytest.skip("needs the ROM")
+    rom, symbols = rom_path.read_bytes(), load()
+    memory, ids = _led_by_nidoran(rom, symbols, first_out=0)
+    writes = dict((a, v) for a, (v,) in _go_pikachu(rom, symbols)(memory))
+    species, mon = symbols["wPartySpecies"][1], symbols["wPartyMon1"][1]
+    assert species not in writes and mon not in writes
+    assert writes[mon + MON_BYTES + 33] == 15
 
 
 def test_the_shown_tier_writes_the_money_a_box_shows():

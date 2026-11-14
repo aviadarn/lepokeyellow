@@ -388,6 +388,18 @@ tries k from 1 to `TEXT_SLACK` (12) at the resync leads, 12 plays each:
 5 to 8 anywhere from 118,866 to 118,990 play to 119,363. Shifts are rows of
 `state_writes` with address -1, so they can be counted.
 
+126,547 (35 min 9 s), Route 3: "Go! PIKACHU!" at :L15 38/38, where the
+emulator's NIDORAN♀ (:L14) leads PIKACHU and PIDGEY, both :L12. Between
+Brock and here the video cut grinding (PIDGEY is :L15 too at 129,080) and
+put PIKACHU first; no party menu shows in between. The `shown` tier wrote
+the box's level to PIKACHU where it was, second. A battle sends out the
+first member with HP, so while the emulator's has not sent its first out
+(wFirstMonsNotOutYet) or is not in one, the tier now also swaps the box's
+member there, as the party menu's SWITCH does (`poke.party.switch_writes`:
+species, data, OT names, nicknames); mid-battle a box is a member switched
+in and the order stands. At 126,507: 110 writes (the moves the battle menu
+lists too) play to 126,707.
+
 Verified means the emulator reproduces the screens under the judge, which
 forgives, besides the three below: colours up to 32 apart taken as one.
 

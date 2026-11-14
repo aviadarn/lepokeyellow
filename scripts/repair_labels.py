@@ -149,7 +149,9 @@ class Shown:
     `look(lost)` keeps each box `read(frame)` and each level-up window
     `stats(frame)` reads the same on two frames running, from `BEFORE`
     frames before the loss to `AFTER` after. Called with the emulator's
-    memory, the tier is the writes for the member of the first box's name:
+    memory, the tier is the writes for the member of the first box's name,
+    switched first to the slot a battle sends out first where a cut moved
+    it there (126,547; `poke.party.switch_writes`):
     to that box (`poke.party.level_writes`) where it disagrees with the
     emulator; else, where a later box shows a level more, what that
     level-up needs (`poke.party.levelup_writes`). And the items the fullest
@@ -273,7 +275,7 @@ class Shown:
         return out
 
     def _party(self, memory) -> list:
-        from poke.party import MON_BYTES, level_writes, levelup_writes
+        from poke.party import MON_BYTES, level_writes, levelup_writes, switch_writes
 
         if not self.boxes:
             return []
@@ -282,22 +284,41 @@ class Shown:
         named = self._named(memory, first["name"])
         if len(named) != 1:
             return []
-        at = mon + MON_BYTES * named[0]
+        slot, switched = named[0], []
+        # 126,547: "Go! PIKACHU!" where the emulator's NIDORAN♀ leads -- the
+        # video put PIKACHU first in a cut. A battle sends out the first
+        # member with HP; until it has, the box's member goes there.
+        lead = next((k for k in range(min(int(memory[self.symbols["wPartyCount"][1]]), 6))
+                     if int(memory[mon + MON_BYTES * k + 1]) or int(memory[mon + MON_BYTES * k + 2])),
+                    slot)
+        if lead != slot and (not memory[self.symbols["wIsInBattle"][1]]
+                             or memory[self.symbols["wFirstMonsNotOutYet"][1]]):
+            switched = switch_writes(memory, self.symbols, lead, slot)
+            memory, slot = _After(memory, switched), lead
+        at = mon + MON_BYTES * slot
         level = int(memory[at + 33])
         if (level, int(memory[at + 1]) << 8 | int(memory[at + 2]),
                 int(memory[at + 34]) << 8 | int(memory[at + 35])) != (
                 first["level"], first["hp"], first["max_hp"]):
-            writes = level_writes(memory, self.rom, self.symbols, named[0], first["level"],
+            writes = level_writes(memory, self.rom, self.symbols, slot, first["level"],
                                   first["hp"], first["max_hp"])
         else:
             grown = [b for b in self.boxes[1:] if b["name"] == first["name"]
                      and b["level"] == level + 1]
-            if not grown:
-                return []
-            writes = levelup_writes(memory, self.rom, self.symbols, named[0], level + 1,
+            writes = levelup_writes(memory, self.rom, self.symbols, slot, level + 1,
                                     grown[0]["max_hp"],
-                                    self.windows[0] if self.windows else None)
-        return list(writes)
+                                    self.windows[0] if self.windows else None) if grown else []
+        return list(dict(switched + list(writes)).items())
+
+
+class _After:
+    """Memory as it reads once `writes` are made."""
+
+    def __init__(self, memory, writes):
+        self.memory, self.writes = memory, dict(writes)
+
+    def __getitem__(self, address):
+        return self.writes.get(address, self.memory[address])
 
 
 TIERS = {"tile": TILE_ANIMATION, "menu": MENU_CURSOR, "badges": BADGES, "random": RANDOM,

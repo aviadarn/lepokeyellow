@@ -165,6 +165,20 @@ def set_bag(pyboy, rom: bytes, symbols, items: list[tuple[str, int]]) -> None:
         pyboy.memory[address] = value
 
 
+def switch_writes(memory, symbols, a: int, b: int) -> list[tuple[int, int]]:
+    """[(address, value)] that swap party members `a` and `b` as the party
+    menu's SWITCH does: their species, data, OT names and nicknames. Only
+    bytes that change."""
+    out = []
+    for name, size in (("wPartySpecies", 1), ("wPartyMon1", MON_BYTES),
+                       ("wPartyMonOT", NAME_BYTES), ("wPartyMonNicks", NAME_BYTES)):
+        start = symbols[name][1]
+        for i in range(size):
+            x, y = start + a * size + i, start + b * size + i
+            out += [(x, int(memory[y])), (y, int(memory[x]))]
+    return [(address, value) for address, value in out if int(memory[address]) != value]
+
+
 def bag_writes(memory, rom: bytes, symbols, items: list[tuple[str, int]],
                always: bool = False) -> list[tuple[int, int]]:
     """[(address, value)] that put `items` ((name, quantity), as
