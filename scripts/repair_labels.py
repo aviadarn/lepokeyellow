@@ -743,7 +743,8 @@ def resync(search: Search, masks: np.ndarray, lost: int, limit: int, tiers,
         if at in done:
             continue
         done.add(at)
-        snapshot = latest(search.snapshots, at)
+        # Before the edits too: the workers play from here.
+        snapshot = latest(search.snapshots, first_of(at))
         search.rep.load(snapshot[1])
         memory = getattr(search.rep, "pyboy", search.rep).memory
         # Read before anything is replayed: a replay leaves the emulator elsewhere.
@@ -877,12 +878,13 @@ def repair(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.nd
             return None
         return complete
 
-    def written(m, at, nearer, exclude, avoid, which=None):
+    def written(m, at, nearer, exclude, avoid, which=None, large=False):
         # An edit that got nearer the video but no further, then a write of
         # a small tier (of `which`, or of all): at 52,257 an A 7 frames
         # earlier starts the talk to Pikachu, and only then does its
-        # happiness (95, where the video's is over 100) show. NEARER_FIRST
-        # at most, the widening waits.
+        # happiness (95, where the video's is over 100) show. With `large`,
+        # the large tiers too, a register at a time. NEARER_FIRST at most,
+        # the widening waits.
         full = search.deadline
         if full is not None:
             search.deadline = search.clock() + min((full - search.clock()) / 2, NEARER_FIRST)
@@ -897,7 +899,7 @@ def repair(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.nd
                     continue
                 found = resync(search, p.masks, at, limit, (tier,),
                                frozenset(e[len(prefix):] for e in exclude if e.startswith(prefix)),
-                               avoid, workers, sweep, small=True,
+                               avoid, workers, sweep, small=not large, later=[],
                                edited=(int(differ[0]), int(differ[-1])), leads=(lead,))
                 if found is not None:
                     both = Candidate(prefix + found.what, masks=p.masks,
@@ -945,6 +947,15 @@ def repair(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.nd
                 read = tuple(t for t in tiers if hasattr(t, "look"))
                 if read and nearer:
                     found = written(m, at, nearer, exclude, avoid, read)
+                    if found is not None or search.out_of_time():
+                        return found
+                # Then each edit that plays past the loss, with a write of
+                # any tier (117,466: an A when the video's player picks DOUBLE
+                # KICK plays on to where ONIX's move shows, which hRandomAdd
+                # picks then).
+                past = [p for p in nearer if p.reach > at]
+                if past:
+                    found = written(m, at, past, exclude, avoid, large=True)
                     if found is not None or search.out_of_time():
                         return found
                 found = resync(search, m, at, limit, cheap + costly, exclude, avoid, workers,

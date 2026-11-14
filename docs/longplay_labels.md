@@ -351,6 +351,16 @@ resyncs, whose sweeps used the budget. The writes of tiers read from the
 video now go with each edit that got nearer right after the narrow beam,
 before the sweeps.
 
+117,466 (32 min 37 s): BROCK's ONIX. The video's player picks DOUBLE KICK
+24 frames before the emulator's A; an A then plays 26 frames on, to where
+ONIX's move shows: BIND, where the video's is TACKLE, picked by the random
+bytes at the A. The write + edit pass tried small tiers only. Each edit
+that plays past the loss now also gets the large tiers' writes, a register
+at a time, right after the screens' pass; hRandomAdd at 117,426 with the A
+at 117,468 plays to 117,605. A sweep's workers now start before the edit
+as well as before the write: from a snapshot after an edit, it was never
+pressed.
+
 Verified means the emulator reproduces the screens under the judge, which
 forgives, besides the three below: colours up to 32 apart taken as one.
 

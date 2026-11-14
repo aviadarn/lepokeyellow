@@ -1167,6 +1167,118 @@ def test_what_the_screens_show_is_written_after_an_edit_before_the_sweeps(monkey
     assert "add a" in edits[0]["edit"] and "write D31E=7" in edits[0]["edit"]
 
 
+class _EnemyMoveWall(_HiddenWall):
+    """117,466 against BROCK's ONIX: an A from 280 to 290 picks the move, and
+    hRandomAdd (0xFFD3) then picks the enemy's -- TACKLE, as in the video,
+    from 200 up. Out of sync from 300 without the A; with it, from 320, where
+    the enemy's move shows, unless it is TACKLE."""
+
+    def step(self):
+        from scripts.sync_opening import TEXT_LIMIT
+
+        v = self.e
+        for address, value in self.writes.get(v, ()):
+            self.memory[address] = value
+        if "picked" not in self.memory and 280 <= v < 290 and int(self.masks[v]) & A:
+            self.memory["picked"] = self.memory[0xFFD3]
+        self.e += 1
+        picked = self.memory.get("picked")
+        stuck = (v >= 300 and picked is None) or (v >= 320 and (picked or 0) < 200)
+        return v, 1.0, TEXT_LIMIT if stuck else 0
+
+
+def _playing_sweep(charged, cpu_per_sweep=1000):
+    """A sweep that plays each combination on the replayer, as the workers
+    do, and charges `cpu_per_sweep` CPU-s to `charged`."""
+    import itertools
+
+    from scripts.repair_labels import _with
+    from scripts.sync_opening import in_sync
+
+    def sweep(replayer, snapshot, cap, registers, workers, writes, at, judge_from, run,
+              deadline=None):
+        charged[0] += cpu_per_sweep
+        out = []
+        for combo in itertools.product(*[list(values) for _, values in registers]):
+            replayer.load(snapshot)
+            replayer.writes = _with(writes, at, zip([a for a, _ in registers], combo))
+            bad, first, reach = 0, None, cap
+            while True:
+                v, share, text = replayer.step()
+                if v >= cap:
+                    break
+                if not in_sync(share, text) and v >= judge_from:
+                    bad += 1
+                    first = v if bad == 1 else first
+                    if bad >= run:
+                        reach = first
+                        break
+                else:
+                    bad, first = 0, None
+            out.append((reach, combo))
+        return sorted(out, key=lambda r: (-r[0], r[1]))
+    return sweep
+
+
+class _EditThenWriteWall(_HiddenWall):
+    """An A from 225 to 240 is needed, and hRandomAdd at 300 over 200: out
+    of sync from 300 without the A, from 320 unless the byte was over 200."""
+
+    def step(self):
+        from scripts.sync_opening import TEXT_LIMIT
+
+        v = self.e
+        for address, value in self.writes.get(v, ()):
+            self.memory[address] = value
+        if 225 <= v < 240 and int(self.masks[v]) & A:
+            self.memory["picked"] = 1
+        if v == 300:
+            self.memory["high"] = int(self.memory[0xFFD3] >= 200)
+        self.e += 1
+        stuck = ((v >= 300 and not self.memory.get("picked"))
+                 or (v >= 320 and not self.memory.get("high")))
+        return v, 1.0, TEXT_LIMIT if stuck else 0
+
+
+def test_a_large_tiers_sweep_plays_an_edit_made_before_the_write():
+    # The workers start from a snapshot before the first edited frame, not
+    # only before the write: from one after it, the edit is not pressed.
+    import scripts.repair_labels as rl
+
+    n = 1000
+    start = (0, {0xFFD8: 0, 0xD084: 0, 0xFFD3: 0, 0xFFD4: 0})
+    search = rl.Search(_EditThenWriteWall(), start, n)
+    lost = search.base(np.zeros(n, np.int64), 0)
+    assert lost == 300
+    edited = np.zeros(n, np.int64)
+    edited[230:235] = A
+    found = rl.resync(search, edited, lost, n, (rl.RANDOM,), sweep=_playing_sweep([0.0]),
+                      edited=(230, 234), leads=(40,), later=[])
+    assert found is not None and found.what.startswith("write FFD3=") and found.what.endswith("@260")
+
+
+def test_an_edit_past_the_loss_is_given_a_large_tiers_write_before_the_sweeps(monkeypatch):
+    # 117,466: an A when the video's player picks DOUBLE KICK plays 26
+    # frames on, to where ONIX's move shows -- BIND, the video's TACKLE,
+    # which hRandomAdd picks then. The write + edit tried small tiers only,
+    # and came after the resyncs' sweeps.
+    import scripts.repair_labels as rl
+
+    charged = [0.0]
+    monkeypatch.setattr(rl, "children_cpu", lambda: charged[0])
+    n = 1000
+    start = (0, {0xFFD8: 0, 0xD084: 0, 0xFFD3: 0, 0xFFD4: 0})
+    search = rl.Search(_EnemyMoveWall(), start, n, clock=lambda: 0.0)
+    masks = np.zeros(n, np.int64)
+    lost = search.base(masks, 0)
+    assert lost == 300
+    _, lost, edits = rl.repair(search, masks, _held(n), np.zeros((n, 8), np.float32), lost, n,
+                               max_edits=5, max_backtracks=1, max_window=300, stuck_budget=2500,
+                               tiers=(rl.RANDOM,), sweep=_playing_sweep(charged))
+    assert lost == n
+    assert "add a" in edits[0]["edit"] and "write FFD3=" in edits[0]["edit"]
+
+
 def _pikachu(memory=None):
     # 20,281: "PIKACHU grew to level 6!" shows DEFENSE 9; DVs 0x4E 0x5C give 10.
     return (0, {0xFFD8: 0, 0xD084: 0, 0xFFD3: 117, 0xFFD4: 111,
