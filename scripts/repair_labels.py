@@ -805,6 +805,13 @@ def resync(search: Search, masks: np.ndarray, lost: int, limit: int, tiers,
     # The end of each run of frames the game worked damage out on.
     worked = sorted((d + 1 for d in search.worked if d + 1 not in search.worked and d + 1 < lost),
                     reverse=True)[:WORKED]
+    # ... and the draws its turn made by the start of each: the enemy's move
+    # is picked as the turn starts, its damage worked out after the "used"
+    # text (129,568: CATERPIE's TACKLE, drawn 313 frames before it shows).
+    for start in sorted((d for d in search.worked if d - 1 not in search.worked and d < lost),
+                        reverse=True)[:WORKED]:
+        near += sorted((d for d in search.draws if start - DRAW_SPAN <= d <= start),
+                       reverse=True)[:DRAWS]
     # (lead, the registers alone written there; all where empty)
     plan = [(lead, ()) for lead in leads]
     if leads == RESYNC_LEADS:

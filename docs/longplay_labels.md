@@ -434,6 +434,16 @@ The 90 writes at 128,744 play to 128,805, where the decoded YES, 30 frames
 before the video's, has the emulator's menu up in time for an A the
 video's ignores; that A dropped plays to 128,967.
 
+129,568 (36:00): the search took the tier's writes and that A (as a DOWN)
+and went on to the same battle's CATERPIE, which uses TACKLE in the video
+and STRING SHOT in PyBoy. The enemy's move is drawn as the turn starts,
+here at 129,255, just after the A that picks GUST -- 313 frames before the
+move shows, past the draws near the loss, the screens equal in between
+(onset none). 42 of the 256 values of hRandomAdd written there play on.
+The random bytes are now also written on the draws a turn made by the
+start of each of the `WORKED` nearest runs of damage worked out (here
+129,275), where the turn's decisions -- move, critical hit -- are drawn.
+
 Verified means the emulator reproduces the screens under the judge, which
 forgives, besides the three below: colours up to 32 apart taken as one.
 

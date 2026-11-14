@@ -1904,6 +1904,47 @@ def test_the_damage_is_written_right_after_the_game_works_it_out():
     assert lost == n and edits[0]["edit"] == "write D0D7=8 @101"
 
 
+class _MovePickWall(_HiddenWall):
+    """129,568: the BUG CATCHER's CATERPIE picks its move on a draw at 50, as
+    the turn starts; the turn's damage is worked out from 70; the move it
+    picked shows only from 380 (TACKLE, the emulator's STRING SHOT) -- past
+    the draws near the loss, and on frames as near the video as any."""
+
+    def step(self):
+        from scripts.sync_opening import TEXT_LIMIT
+
+        v = self.e
+        if v < 50:
+            self.memory[0xFFD3] = 0
+        for address, value in self.writes.get(v, ()):
+            self.memory[address] = value
+        if v == 50:
+            self.drawn.append(v)
+            self.memory["tackle"] = int(self.memory[0xFFD3] >= 128)
+        if v == 70:
+            self.memory[0xD0D7] = 18
+        self.e += 1
+        stuck = v >= 380 and not self.memory.get("tackle")
+        return v, 1.0, TEXT_LIMIT if stuck else 0
+
+
+def test_the_random_bytes_are_written_where_a_turn_drew_before_its_damage():
+    from scripts.repair_labels import DRAW_SPAN, RESYNC_LEADS, Search, repair
+
+    n = 1000
+    wall = _MovePickWall()
+    wall.drawn = []
+    search = Search(wall, (0, {0xFFD8: 0, 0xD084: 0, 0xFFD3: 0, 0xD0D7: 0}), n)
+    masks = np.zeros(n, np.int64)
+    lost = search.base(masks, 0)
+    assert lost == 380 and 50 in search.draws and 70 in search.worked
+    assert lost - 50 > DRAW_SPAN and 50 not in [max(lost - lead, 0) for lead in RESYNC_LEADS]
+    _, lost, edits = repair(search, masks, _held(n), np.zeros((n, 8), np.float32), lost, n,
+                            max_edits=5, max_backtracks=1, max_window=300,
+                            tiers=(((0xFFD3, range(0, 256, 64)),),))
+    assert lost == n and edits[0]["edit"] == "write FFD3=128 @50"
+
+
 class _LateWall(_HiddenWall):
     """119,023: from 250 this emulator shows each video frame 5 frames early
     (the video's game took longer over a battle's text), which the judge
