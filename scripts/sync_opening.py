@@ -69,6 +69,17 @@ TEXT_SLACK = 12       # frames: text printed a few frames early or late is timin
 # as many video frames on there, the frames between writing and pressing
 # nothing. The offset tracker moves 2 at a time, on frames that match.
 SHIFT = -1
+# A battle's HP bars, the enemy's and the player's: (the ink border's row
+# above the fill, the fill's first and last column). The fill is coloured,
+# so text passes it over, and a few pixels are under 1 % of the screen:
+# at 127,826 WEEDLE's stopped at 8 pixels in the video and 13 in PyBoy (24
+# damage against 21), and 600 frames on the video's fainted at a hit
+# PyBoy's lived through. A bar filled otherwise, with no video frame within
+# TEXT_SLACK filled the same, counts as text from HP_BARS_FROM on: before
+# it the replay holds bars a pixel or a few off for hundreds of frames
+# (59,680, 82,051, ONIX from 117,768), verified under the share alone.
+HP_BARS = ((18, 32, 79), (74, 96, 143))
+HP_BARS_FROM = 120_000
 
 
 def boot() -> PyBoy:
@@ -228,6 +239,45 @@ def text_mismatch_near(frame: np.ndarray, video, v: int, classes: np.ndarray,
     return int(judged.max()) if judged.size else 0
 
 
+def hp_bars(frame: np.ndarray, classes: np.ndarray) -> tuple:
+    """The fill of each of `HP_BARS` the frame shows, in pixels (0 to 48),
+    None where it shows none: ink border rows above and below the fill's
+    row, ink end caps either side."""
+    out = []
+    for top, first, last in HP_BARS:
+        c = classes[frame[top:top + 4, first - 1:last + 2]]
+        shown = ((c[0, 1:-1] == 1).all() and (c[3, 1:-1] == 1).all()
+                 and (c[1:3, 0] == 1).all() and (c[1:3, -1] == 1).all())
+        out.append(int((c[1, 1:-1] != 0).sum()) if shown else None)
+    return tuple(out)
+
+
+def hp_bar_mismatch(frame: np.ndarray, video, v: int, classes: np.ndarray,
+                    slack: int = TEXT_SLACK) -> bool:
+    """True when a bar both `frame` and video frame v show is filled
+    otherwise, outside the fills the video shows it with within `slack`:
+    HP the game holds otherwise, not a drain's timing (the two emulators
+    skip different fills as a bar drains)."""
+    mine, theirs = hp_bars(frame, classes), hp_bars(video[v], classes)
+    differ = [k for k, (a, b) in enumerate(zip(mine, theirs))
+              if a is not None and b is not None and a != b]
+    if not differ:
+        return False
+    unjudged = getattr(video, "unjudged", lambda u: False)
+    shown: list[tuple] = [theirs]
+    for u in range(max(v - slack, 0), min(v + slack + 1, len(video))):
+        try:
+            if u != v and not unjudged(u):
+                shown.append(hp_bars(video[u], classes))
+        except IndexError:                # before the window the run judges
+            continue
+    for k in differ:
+        fills = [bars[k] for bars in shown if bars[k] is not None]
+        if not min(fills) <= mine[k] <= max(fills):
+            return True
+    return False
+
+
 def in_sync(share: float, text: int | None) -> bool:
     """`text` is None when the share already failed and text was not judged."""
     return share >= SYNC_SHARE and text is not None and text < TEXT_LIMIT
@@ -365,6 +415,7 @@ class Replayer:
         self.pad = Pad(pyboy)
         self.slack, self.patience = slack, patience
         self.e, self.offset, self.streak, self.pending = 0, offset, 0, 0
+        self.bars_from = HP_BARS_FROM
         # Hidden state the video's emulator had and PyBoy did not (tile
         # animation counters, random bytes), written just before the tick
         # that draws that video frame: {video frame: ((address, value), ...)}.
@@ -444,8 +495,12 @@ class Replayer:
         share = match(self.same[frame], self._classes(v))
         if share < SYNC_SHARE:
             return v, share, None
-        return v, share, text_mismatch_near(frame, self.video, v, self.classes,
-                                            tiled=tile_aligned(self.pyboy))
+        text = text_mismatch_near(frame, self.video, v, self.classes,
+                                  tiled=tile_aligned(self.pyboy))
+        if (text < TEXT_LIMIT and v >= self.bars_from
+                and hp_bar_mismatch(frame, self.video, v, self.classes)):
+            text = TEXT_LIMIT
+        return v, share, text
 
     def _classes(self, v: int) -> np.ndarray:
         frame = self._seen.get(v)

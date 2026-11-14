@@ -220,3 +220,61 @@ def test_tiles_count_only_when_the_scroll_is_on_the_grid():
 
     assert tile_aligned(Fake(0, 0)) and tile_aligned(Fake(16, 8))
     assert not tile_aligned(Fake(3, 0)) and not tile_aligned(Fake(0, 6))
+
+
+def battle(enemy=None, player=None):
+    """A battle screen's HP bars, filled `enemy` and `player` pixels of 48:
+    ink borders above and below, ink end caps, coloured fill."""
+    frame = screen()
+    for fill, (top, first, last) in ((enemy, (18, 32, 79)), (player, (74, 96, 143))):
+        if fill is None:
+            continue
+        frame[top, first:last + 1] = frame[top + 3, first:last + 1] = INK
+        frame[top + 1:top + 3, first - 1] = frame[top + 1:top + 3, last + 1] = INK
+        frame[top + 1:top + 3, first:first + fill] = ART
+    return frame
+
+
+def test_an_hp_bar_filled_otherwise_is_a_mismatch_text_and_share_miss():
+    # 127,826: WEEDLE's bar stops at 8 pixels in the video, 13 in the
+    # emulator (24 damage against 21); 600 frames on, the video's faints at a
+    # QUICK ATTACK the emulator's lives through.
+    from scripts.sync_opening import hp_bar_mismatch, hp_bars
+
+    classes = text_classes(COLOURS)
+    video = np.stack([battle(8, 44)] * 30)
+    emulator = battle(13, 44)
+    assert hp_bars(emulator, classes) == (13, 44) and hp_bars(screen(), classes) == (None, None)
+    assert match(emulator, video[15]) >= SYNC_SHARE
+    assert text_mismatch_near(emulator, video, 15, classes) < TEXT_LIMIT
+    assert hp_bar_mismatch(emulator, video, 15, classes)
+    assert not hp_bar_mismatch(battle(8, 44), video, 15, classes)
+
+
+def test_an_hp_bar_the_video_drains_a_few_frames_off_is_timing():
+    from scripts.sync_opening import hp_bar_mismatch
+
+    classes = text_classes(COLOURS)
+    video = np.stack([battle(13, 44)] * 10 + [battle(8, 44)] * 20)
+    assert not hp_bar_mismatch(battle(13, 44), video, 15, classes)     # 13 at 9, within 12
+    assert hp_bar_mismatch(battle(13, 44), video, 25, classes)
+
+
+def test_an_hp_bar_one_side_does_not_show_is_not_judged():
+    from scripts.sync_opening import hp_bar_mismatch
+
+    classes = text_classes(COLOURS)
+    video = np.stack([battle(None, 44)] * 30)          # the enemy's box slid away
+    assert not hp_bar_mismatch(battle(13, 44), video, 15, classes)
+
+
+def test_a_fill_inside_the_videos_drain_is_timing():
+    # 126,874: the two emulators drain a bar 3 pixels in 2 steps of 3
+    # frames, each skipping a fill the other shows (the video 45, PyBoy 44).
+    from scripts.sync_opening import hp_bar_mismatch
+
+    classes = text_classes(COLOURS)
+    fills = [47] * 10 + [46, 46, 46, 44, 44, 44, 43, 43, 43, 41, 41, 41] + [41] * 20
+    video = np.stack([battle(f, 44) for f in fills])
+    assert not hp_bar_mismatch(battle(45, 44), video, 14, classes)
+    assert hp_bar_mismatch(battle(45, 44), video, 40, classes)          # the drain is over

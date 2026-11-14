@@ -400,6 +400,25 @@ species, data, OT names, nicknames); mid-battle a box is a member switched
 in and the order stands. At 126,507: 110 writes (the moves the battle menu
 lists too) play to 126,707.
 
+128,423 (35:42): the video's QUICK ATTACK, a critical hit, faints WEEDLE;
+PyBoy's leaves it a sliver. The difference began 600 frames before:
+WEEDLE's first hit (worked out at 127,613) took it from 29 HP to 5 in the
+video and to 8 in PyBoy (24 damage against 21), its bar stopping at 8
+pixels against 13 -- coloured, so not text, and 5 pixels under the share.
+The run went on and made it up with presses fitted to the shorter drain
+and a damage of 1 written at 128,333. Damage 24 at 127,614, those presses
+as decoded and that write dropped, plays to the hit, which the drain's 8
+frames more then make no critical hit. The judge now reads both HP bars
+(`hp_bars`: ink borders and end caps, the fill's pixels) and counts a bar
+filled otherwise -- outside the fills the video shows it with within
+`TEXT_SLACK`, the two emulators skipping different fills as a bar drains
+-- as text. Only from `HP_BARS_FROM` (120,000): before it bars stay a pixel
+or a few off for hundreds of frames, verified under the share alone --
+18,863, 24,689, 47,419, 59,680, 82,051, 115,693, and ONIX's from 117,768
+(a rough count, without the slack). From 120,000 the labels lose sync
+under it at 127,838 only, where the damage written right after the
+nearest frames the game worked it out on can reach.
+
 Verified means the emulator reproduces the screens under the judge, which
 forgives, besides the three below: colours up to 32 apart taken as one.
 

@@ -283,3 +283,26 @@ def test_the_wild_encounter_check_is_a_draw():
     from scripts.sync_opening import ENCOUNTER_READ
 
     assert ENCOUNTER_READ == (0x04, 0x788F)
+
+
+def test_the_replayer_counts_an_hp_bar_filled_otherwise_as_text():
+    from scripts.sync_opening import TEXT_LIMIT
+
+    def bar(frame, fill):
+        frame[18, 32:80] = frame[21, 32:80] = 0
+        frame[19:21, 31] = frame[19:21, 80] = 0
+        frame[19:21, 32:32 + fill] = 2
+        return frame
+
+    pyboy = _FakePyBoy()
+    rgba = np.full((144, 160, 4), 255, np.uint8)
+    rgba[..., :3] = COLOURS[bar(np.full((144, 160), 3, np.uint8), 13)]
+    pyboy.screen = type("Battle", (), {"ndarray": rgba})()
+    video = np.stack([bar(np.full((144, 160), 3, np.uint8), 8)] * 40)
+    replayer = Replayer(pyboy, Snapper(COLOURS), video, np.zeros(40, np.int64), 0)
+    out = [replayer.step() for _ in range(20)]
+    assert out[15][1] >= 0.98 and out[15][2] < TEXT_LIMIT       # before HP_BARS_FROM
+    replayer = Replayer(pyboy, Snapper(COLOURS), video, np.zeros(40, np.int64), 0)
+    replayer.bars_from = 0
+    out = [replayer.step() for _ in range(20)]
+    assert out[15][1] >= 0.98 and out[15][2] >= TEXT_LIMIT
