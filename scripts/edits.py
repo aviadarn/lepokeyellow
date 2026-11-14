@@ -121,49 +121,57 @@ def _op_prior(masks: np.ndarray, held_p: np.ndarray, ops: tuple) -> float:
 
 
 def candidates(masks: np.ndarray, held_p: np.ndarray, onset_p: np.ndarray, lost: int,
-               window: int) -> list[Candidate]:
-    """Every edit touching frames [lost - window, lost + 5)."""
+               window: int, also: tuple[int, int] | None = None) -> list[Candidate]:
+    """Every edit touching frames [lost - window, lost + 5), and, given
+    `also` (lo, hi), every edit touching [lo, hi) too."""
     n = len(masks)
-    lo, hi = max(lost - window, 0), min(lost + 5, n)
+    spans = [(max(lost - window, 0), min(lost + 5, n))]
+    if also is not None:
+        spans.append((max(also[0], 0), min(also[1], n)))
     out: list[Candidate] = []
+    seen: set[str] = set()
 
     def add(what: str, first: int, ops: tuple) -> None:
+        if what in seen:
+            return
+        seen.add(what)
         out.append(Candidate(what, first=max(first, 0), prior=_op_prior(masks, held_p, ops),
                              base=masks, ops=ops))
 
-    for k, name in enumerate(BUTTONS):
-        starts = set(range(lo + (-lo) % GRID, hi, GRID)) | set(_peaks(onset_p[:, k], lo, hi, 0.0, PEAKS))
-        for t in sorted(starts):
-            if masks[t] >> k & 1:
-                continue
-            for length in LENGTHS:
-                what = f"add {name} {t}" + ("" if length == TAP_FRAMES else f"x{length}")
-                add(what, t, ((k, t, t + length, True),))
-        for s, e in runs(masks, k):
-            if e <= lo or s >= hi:
-                continue
-            add(f"drop {name} {s}-{e}", s, ((k, s, e, False),))
-            for d in OFFSETS:
-                for s2 in (s - d, s + d):
-                    if 0 <= s2 < e and s2 != s:
-                        ops = ((k, s2, s, True),) if s2 < s else ((k, s, s2, False),)
-                        add(f"start {name} {s}->{s2}", min(s, s2), ops)
-                for e2 in (e - d, e + d):
-                    if s < e2 <= n and e2 != e:
+    for lo, hi in spans:
+        for k, name in enumerate(BUTTONS):
+            starts = set(range(lo + (-lo) % GRID, hi, GRID)) | set(_peaks(onset_p[:, k], lo, hi, 0.0, PEAKS))
+            for t in sorted(starts):
+                if masks[t] >> k & 1:
+                    continue
+                for length in LENGTHS:
+                    what = f"add {name} {t}" + ("" if length == TAP_FRAMES else f"x{length}")
+                    add(what, t, ((k, t, t + length, True),))
+            for s, e in runs(masks, k):
+                if e <= lo or s >= hi:
+                    continue
+                add(f"drop {name} {s}-{e}", s, ((k, s, e, False),))
+                for d in OFFSETS:
+                    for s2 in (s - d, s + d):
+                        if 0 <= s2 < e and s2 != s:
+                            ops = ((k, s2, s, True),) if s2 < s else ((k, s, s2, False),)
+                            add(f"start {name} {s}->{s2}", min(s, s2), ops)
+                    for e2 in (e - d, e + d):
+                        if s < e2 <= n and e2 != e:
+                            ops = ((k, e2, e, False),) if e2 < e else ((k, e, e2, True),)
+                            add(f"end {name} {e}->{e2}", min(e, e2), ops)
+                for length in LENGTHS:
+                    e2 = min(s + length, n)
+                    if e2 != e:
                         ops = ((k, e2, e, False),) if e2 < e else ((k, e, e2, True),)
-                        add(f"end {name} {e}->{e2}", min(e, e2), ops)
-            for length in LENGTHS:
-                e2 = min(s + length, n)
-                if e2 != e:
-                    ops = ((k, e2, e, False),) if e2 < e else ((k, e, e2, True),)
-                    add(f"length {name} {s}-{e}->{length}", min(e, e2), ops)
-            if e - s >= 6:
-                cuts = set(_peaks(onset_p[:, k], s + 3, e - 2, 0.0, SPLITS)) | {(s + e) // 2}
-                for t in sorted(cuts):
-                    add(f"split {name} {s}-{e}@{t}", t - 2, ((k, t - 2, t, False),))
-            for j, other in enumerate(BUTTONS):
-                if j != k:
-                    add(f"swap {name}->{other} {s}-{e}", s, ((k, s, e, False), (j, s, e, True)))
+                        add(f"length {name} {s}-{e}->{length}", min(e, e2), ops)
+                if e - s >= 6:
+                    cuts = set(_peaks(onset_p[:, k], s + 3, e - 2, 0.0, SPLITS)) | {(s + e) // 2}
+                    for t in sorted(cuts):
+                        add(f"split {name} {s}-{e}@{t}", t - 2, ((k, t - 2, t, False),))
+                for j, other in enumerate(BUTTONS):
+                    if j != k:
+                        add(f"swap {name}->{other} {s}-{e}", s, ((k, s, e, False), (j, s, e, True)))
     return out
 
 

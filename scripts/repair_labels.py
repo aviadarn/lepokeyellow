@@ -313,7 +313,7 @@ RANDOM_BYTES, DRAW_SPAN, DRAWS = (0xFFD3, 0xFFD4), 160, 4
 # ... and on those nearest where the difference that ran into the loss began
 # (`onset`): NPCs that walked off on the draws just after the player came in
 # stood in the way 900 frames later (70,174), the judge forgiving them till
-# then.
+# then. The beam edits the presses there too.
 ONSET_BEFORE, ONSET_AFTER = 30, 90
 # On a draw where no value of the random bytes plays further, one of each
 # kind of what the values do to the sprites OUTCOME frames on (where each
@@ -509,6 +509,12 @@ def beam(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.ndar
     sets already tried, `avoid` a reach to skip (an undone set's: in effect
     the same set)."""
     stop = min(limit, lost + HORIZON)
+    # Also the edits where the difference that ran into the loss began
+    # (`onset`), however far back: at 111,516 an A picked DOUBLE KICK 13
+    # frames before the video's player did, 314 frames before the enemy
+    # fainted ahead of the video's, the frames between forgiven.
+    began = onset(search, lost)
+    also = None if began is None else (began - ONSET_BEFORE, began + ONSET_AFTER)
     root = Candidate("", masks=masks, first=lost, prior=0.0, reach=lost)
     root.cost = sum(c for u, c in search.base_cost.items() if u >= lost - COST_SPAN)
     frontier = [root]
@@ -519,7 +525,7 @@ def beam(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.ndar
         children = []
         for member in frontier:
             base = member.masks
-            for c in screen(candidates(base, held_p, onset_p, member.reach, window), cap,
+            for c in screen(candidates(base, held_p, onset_p, member.reach, window, also), cap,
                             lost=member.reach):
                 if search.out_of_time():
                     break

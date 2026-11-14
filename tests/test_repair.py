@@ -1692,6 +1692,49 @@ def test_the_random_bytes_are_written_where_a_forgiven_difference_began():
     assert lost == n and edits[0]["edit"] == "write FFD3=12 @120"
 
 
+class _EarlyChoiceWall(_HiddenWall):
+    """111,516 in a battle: the first A from 100 picks the move, and the
+    video's player picks it at 330. Picked earlier, the emulator plays the
+    battle ahead of the video: off for 10 frames, then off only on each
+    hit's flash (10 frames in 60), which the judge forgives -- till the
+    enemy faints, ahead, at 650."""
+
+    def step(self):
+        from scripts.sync_opening import TEXT_LIMIT
+
+        v = self.e
+        self.e += 1
+        if "chosen" not in self.memory and v >= 100 and self.masks[v] & A:
+            self.memory["chosen"] = v
+        chosen = self.memory.get("chosen")
+        if chosen == 330 or (chosen is None and v < 340):
+            return v, 1.0, 0
+        if chosen is None or v >= 650:
+            return v, 1.0, TEXT_LIMIT
+        if v < chosen:
+            return v, 1.0, 0
+        return v, 0.99 if v - chosen < 10 or (v - chosen) % 60 < 10 else 1.0, 0
+
+
+def test_the_beam_edits_where_a_forgiven_difference_began():
+    # 111,516: an A at 111,202 picks DOUBLE KICK 13 frames before the video's
+    # player does, and the battle plays ahead, forgiven, till the enemy
+    # faints 314 frames on -- the A was 9 frames outside the narrow beam's
+    # 300, and the budget ran out before it widened.
+    from scripts.repair_labels import Search, onset, repair
+
+    n = 1000
+    masks = np.zeros(n, np.int64)
+    masks[300:305] = A          # picks the move early
+    masks[330:335] = A          # where the video's player picks it
+    search = Search(_EarlyChoiceWall(), (0, {0xFFD8: 0, 0xD084: 0}), n)
+    lost = search.base(masks, 0)
+    assert lost == 650 and onset(search, lost) == 300
+    _, lost, edits = repair(search, masks, _held(n), np.zeros((n, 8), np.float32), lost, n,
+                            max_edits=5, max_backtracks=1, max_window=300)
+    assert lost == n and edits[0]["edit"] == "drop a 300-305"
+
+
 class _TurnWall(_HiddenWall):
     """73,829 in Viridian Forest: on the draw at 250 a trainer turns, by
     hRandomAdd (facing in 0xC1A9); turned left it sees the player, and from

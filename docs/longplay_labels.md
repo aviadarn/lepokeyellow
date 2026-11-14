@@ -334,6 +334,15 @@ slots. The `shown` tier also reads a battle's move menu
 in that order, each with its PP (`poke.party.moves_writes`); 26 frames on,
 the cursor's presses are an edit's.
 
+111,516 (31 min 0 s): the enemy SANDSHREW faints 13 frames before the
+video's. An A at 111,202 picked DOUBLE KICK 13 frames before the video's
+player did, and the battle played ahead from there; the frames between
+differ only on each hit's flash, which the judge forgives, till the faint
+314 frames on. The A was 9 frames outside the narrow beam's 300, and the
+budget ran out before the beam widened. The beam also edits the presses
+where the difference that ran into the loss began (`onset`, 30 frames
+before to 90 after), however far back; dropping that A plays to 111,732.
+
 Verified means the emulator reproduces the screens under the judge, which
 forgives, besides the three below: colours up to 32 apart taken as one.
 
