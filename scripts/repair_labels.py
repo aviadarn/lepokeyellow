@@ -47,9 +47,9 @@ import numpy as np
 from poke.synth import BUTTONS
 from poke.video import Snapper
 from scripts.edits import Candidate, _group, _peaks, _set, candidates, runs, screen  # noqa: F401
-from scripts.sync_opening import (ROM, Replayer, VideoWindow, align, anchored, boot, find_anchor,
-                                  in_sync, release_carried, rows_from_writes, video_frames,
-                                  writes_from_rows)
+from scripts.sync_opening import (ROM, SHIFT, TEXT_SLACK, Replayer, VideoWindow, align, anchored,
+                                  boot, find_anchor, in_sync, release_carried, rows_from_writes,
+                                  video_frames, writes_from_rows)
 
 RUN = 20
 HORIZON = 600
@@ -65,6 +65,10 @@ TILE_ANIMATION = ((0xFFD8, range(21)), (0xD084, range(8)))   # flowers and water
 RANDOM = ((0xFFD3, range(256)), (0xFFD4, range(256)))         # hRandomAdd, hRandomSub
 MENU_CURSOR = ((0xCC2D, range(7)),)   # wBattleAndStartSavedMenuItem: where START opens
 BADGES = ((0xD355, range(256)),)      # wObtainedBadges: a door's state has its own
+# Frames the video's game took longer than PyBoy's (`SHIFT`), as many as text
+# may run early: from the A on DOUBLE KICK to ONIX's SCREECH 7 (119,023), the
+# screen's shake no time for the tracker to catch up in.
+TIMING = ((SHIFT, range(1, TEXT_SLACK + 1)),)
 PARTY_COUNT, PARTY_DVS_AT, MON_BYTES = 0xD162, 0xD185, 44   # wPartyCount, wPartyMon1DVs
 
 
@@ -297,6 +301,7 @@ class Shown:
 
 
 TIERS = {"tile": TILE_ANIMATION, "menu": MENU_CURSOR, "badges": BADGES, "random": RANDOM,
+         "shift": TIMING,
          "dvs": PARTY_DVS, "enemy": ENEMY_STATS, "pikachu": PIKACHU, "npc": NPC_DELAYS,
          # Made in main, from the video and the ROM's font.
          "shown": Shown}
@@ -598,8 +603,8 @@ def beam(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.ndar
 
 
 def parse_tiers(text: str) -> tuple:
-    """`--resync`: tier names, comma separated (tile, menu, badges, random, npc, dvs,
-    enemy, pikachu, shown), or none. `shown` comes back as the class, for main to make."""
+    """`--resync`: tier names, comma separated (tile, menu, badges, random, shift, npc,
+    dvs, enemy, pikachu, shown), or none. `shown` comes back as the class, for main to make."""
     if text.strip() in ("", "none"):
         return ()
     names = [t.strip() for t in text.split(",")]
@@ -610,7 +615,10 @@ def parse_tiers(text: str) -> tuple:
 
 
 def _read(memory, address: int) -> int:
-    """A byte of the emulator's memory; 0 where a fake's has none."""
+    """A byte of the emulator's memory; 0 where a fake's has none, and for
+    SHIFT, which is none."""
+    if address == SHIFT:
+        return 0
     try:
         return int(memory[address])
     except KeyError:
@@ -671,6 +679,8 @@ def resync(search: Search, masks: np.ndarray, lost: int, limit: int, tiers,
         return out
 
     def write(tier, combo, at):
+        if tier == TIMING:
+            return f"shift {combo[0]} @{at}"
         return "write " + " ".join(f"{a:04X}={v}" for (a, _), v in zip(tier, combo)) + f" @{at}"
 
     def change(combo, now):
@@ -774,7 +784,7 @@ def resync(search: Search, masks: np.ndarray, lost: int, limit: int, tiers,
         resolved = [tier(memory) if callable(tier) else tier for tier in tiers]
         if only:
             resolved = [tuple((a, values) for a, values in tier if a in only) for tier in resolved]
-        resolved = [(tier, [int(memory[a]) for a, _ in tier]) for tier in resolved if tier]
+        resolved = [(tier, [_read(memory, a) for a, _ in tier]) for tier in resolved if tier]
         # Cheapest first, once a tier made from memory has its size.
         resolved.sort(key=lambda t: math.prod(len(values) for _, values in t[0]) > IN_PROCESS)
         for tier, now in resolved:
@@ -1217,9 +1227,10 @@ def main() -> None:
     parser.add_argument("--cap", type=int, default=400, help="edits tried per member per round")
     # The enemy's before the party's DVs: in a battle its values are what the
     # turns show, and with three members the DVs are six registers (82,129).
-    parser.add_argument("--resync", default="tile,random,npc,enemy,dvs,pikachu,shown",
+    parser.add_argument("--resync", default="tile,random,npc,enemy,dvs,pikachu,shown,shift",
                         help="hidden-state tiers to try where no edit helps: tile, menu, badges, "
-                             "random, npc (when each NPC steps next), dvs (the party's), enemy "
+                             "random, shift (frames the video's game took longer), "
+                             "npc (when each NPC steps next), dvs (the party's), enemy "
                              "(its stats, in a battle), pikachu "
                              "(its happiness and mood), shown (the levels, HP, level-ups and bag "
                              "the screens show: a cut in the video), or none")

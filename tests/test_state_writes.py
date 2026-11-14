@@ -79,6 +79,20 @@ def test_a_write_before_the_snapshot_is_not_replayed():
     assert pyboy.memory.log == []
 
 
+def test_a_shift_skips_the_video_frames_the_capture_took_longer_over():
+    # 119,023: the video's game took 7 frames longer than PyBoy's from the A
+    # on DOUBLE KICK to ONIX's SCREECH, which shakes the screen. A SHIFT on a
+    # frame moves the replay that many video frames on; the frames it skips
+    # write nothing, and SHIFT itself is no address.
+    from scripts.sync_opening import SHIFT
+
+    replayer, pyboy = _replayer({3: ((SHIFT, 4),), 5: ((0xFFD8, 1),), 8: ((0xFFD8, 2),)})
+    seen = [replayer.step() for _ in range(5)]
+    assert [None if s is None else s[0] for s in seen] == [None, None, 2, 7, 8]
+    assert replayer.offset == 4
+    assert pyboy.memory.log == [(4, 0xFFD8, 2)]
+
+
 class _MidRandom(_FakePyBoy):
     """61,663: in a battle, 195 of 400 frames end with Random_ (bank 3D)
     between loading hRandomAdd and storing it back, at `pc`. A tick stores

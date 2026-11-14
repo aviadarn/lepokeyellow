@@ -64,6 +64,11 @@ SAME_COLOUR = 32
 TEXT_PATCH = 8
 TEXT_LIMIT = 6        # pixels of one patch that differ: a different letter or cursor
 TEXT_SLACK = 12       # frames: text printed a few frames early or late is timing
+# A state write to SHIFT is no address: the video's game took that many
+# frames longer than PyBoy's before the frame it is on, and the replay moves
+# as many video frames on there, the frames between writing and pressing
+# nothing. The offset tracker moves 2 at a time, on frames that match.
+SHIFT = -1
 
 
 def boot() -> PyBoy:
@@ -409,8 +414,12 @@ class Replayer:
         None when the video frame is not judged), or None when that frame
         has no video neighbours to compare with."""
         v = self.e + self.offset
+        shift = sum(value for address, value in self.writes.get(v, ()) if address == SHIFT)
+        if shift > 0:
+            self.offset += shift
+            v += shift
         self.pad.set(int(self.masks[v]) if 0 <= v < len(self.masks) else 0)
-        writes = self.writes.get(v, ())
+        writes = tuple(w for w in self.writes.get(v, ()) if w[0] != SHIFT)
         for address, value in writes:
             self.pyboy.memory[address] = value
         self._again = tuple((a, value) for a, value in writes if self._lost(a))

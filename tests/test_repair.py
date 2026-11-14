@@ -1826,6 +1826,46 @@ def test_the_damage_is_written_right_after_the_game_works_it_out():
     assert lost == n and edits[0]["edit"] == "write D0D7=8 @101"
 
 
+class _LateWall(_HiddenWall):
+    """119,023: from 250 this emulator shows each video frame 5 frames early
+    (the video's game took longer over a battle's text), which the judge
+    forgives till 300, where the screen shakes."""
+
+    def save(self):
+        return self.e, self.offset, dict(self.memory)
+
+    def load(self, snapshot):
+        self.e, self.offset, memory = snapshot
+        self.memory = dict(memory)
+
+    def step(self):
+        from scripts.sync_opening import SHIFT, TEXT_LIMIT
+
+        v = self.e + self.offset
+        k = sum(value for address, value in self.writes.get(v, ()) if address == SHIFT)
+        if k > 0:
+            self.offset += k
+            v += k
+        shows = self.e + 5 if self.e >= 250 else self.e
+        self.e += 1
+        return v, 1.0, TEXT_LIMIT if v >= 300 and shows != v else 0
+
+
+def test_a_shift_moves_the_replay_down_the_video_where_the_game_took_longer():
+    from scripts.repair_labels import TIMING, Search, parse_tiers, repair
+
+    assert parse_tiers("shift") == (TIMING,)
+    n = 1000
+    wall = _LateWall()
+    search = Search(wall, (0, 0, {0xFFD8: 0, 0xD084: 0}), n)
+    masks = np.zeros(n, np.int64)
+    lost = search.base(masks, 0)
+    assert lost == 300
+    _, lost, edits = repair(search, masks, _held(n), np.zeros((n, 8), np.float32), lost, n,
+                            max_edits=5, max_backtracks=1, max_window=300, tiers=(TIMING,))
+    assert lost == n and edits[0]["edit"] == "shift 5 @260"
+
+
 def test_the_shown_tier_writes_the_bag_a_list_shows():
     # 65,192: the video's bag lists POTION x5, TOWN MAP, POKé BALL x10 --
     # bought in the grinding the video cut out.

@@ -374,6 +374,20 @@ The DEFENSE write stays a patch: the A that passed 117,466 is 4 to 6
 frames after the video's player's, which the replayer's offset absorbed,
 and DEFENSE 44 kept the text in step behind it.
 
+119,023 (33 min 4 s): ONIX's SCREECH shakes the screen 7 frames before the
+video's does. Through this battle PyBoy runs up to 13 frames ahead of the
+video between the player's A's -- text, which the judge lets run 12 frames
+early or late, and the hit's HP bar, whose fewer pixels the sound effect's
+wait evens out -- and falls back in step at each A the game waits for.
+From the A on DOUBLE KICK at 118,865 to the shake nothing waits: an A 6
+frames later puts the text behind, and the tracker, which moves 2 frames
+at a time on frames that match better, finds none in the shake. A write of
+`SHIFT` (no address) now moves the replay k video frames on where it is
+written, the frames between pressing and writing nothing; the `shift` tier
+tries k from 1 to `TEXT_SLACK` (12) at the resync leads, 12 plays each:
+5 to 8 anywhere from 118,866 to 118,990 play to 119,363. Shifts are rows of
+`state_writes` with address -1, so they can be counted.
+
 Verified means the emulator reproduces the screens under the judge, which
 forgives, besides the three below: colours up to 32 apart taken as one.
 
