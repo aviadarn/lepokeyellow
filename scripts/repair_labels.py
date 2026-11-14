@@ -877,17 +877,18 @@ def repair(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.nd
             return None
         return complete
 
-    def written(m, at, nearer, exclude, avoid):
+    def written(m, at, nearer, exclude, avoid, which=None):
         # An edit that got nearer the video but no further, then a write of
-        # a small tier: at 52,257 an A 7 frames earlier starts the talk to
-        # Pikachu, and only then does its happiness (95, where the video's
-        # is over 100) show. NEARER_FIRST at most, the widening waits.
+        # a small tier (of `which`, or of all): at 52,257 an A 7 frames
+        # earlier starts the talk to Pikachu, and only then does its
+        # happiness (95, where the video's is over 100) show. NEARER_FIRST
+        # at most, the widening waits.
         full = search.deadline
         if full is not None:
             search.deadline = search.clock() + min((full - search.clock()) / 2, NEARER_FIRST)
         try:
             # Nearest lead and cheapest tier first, every edit at each.
-            for lead, tier, p in itertools.product(RESYNC_LEADS, cheap + costly, nearer):
+            for lead, tier, p in itertools.product(RESYNC_LEADS, which or cheap + costly, nearer):
                 if search.out_of_time():
                     return None
                 prefix = p.what + " + "
@@ -938,6 +939,14 @@ def repair(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.nd
                 for tier in tiers:
                     if hasattr(tier, "look"):
                         tier.look(at)
+                # Those after each edit that got nearer, before the sweeps
+                # use the budget: a write a lead (112,740: an A on ITEM opens
+                # the bag, whose POTIONs the video's player has 7 of).
+                read = tuple(t for t in tiers if hasattr(t, "look"))
+                if read and nearer:
+                    found = written(m, at, nearer, exclude, avoid, read)
+                    if found is not None or search.out_of_time():
+                        return found
                 found = resync(search, m, at, limit, cheap + costly, exclude, avoid, workers,
                                sweep, completed(m, at, exclude, avoid), later=whole)
                 if found is not None or search.out_of_time():

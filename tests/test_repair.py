@@ -1114,6 +1114,59 @@ def test_an_edit_that_gets_nearer_is_given_a_write():
     assert "add a" in edits[0]["edit"] and "write D46F=101" in edits[0]["edit"]
 
 
+class _BagWall(_HiddenWall):
+    """112,740 in Pewter: an A from 280 to 290 opens the bag, whose POTIONs
+    (0xD31E) the video's player has 7 of. Out of sync from 300 without the
+    A; with it, from 310, where the count shows, unless the count is 7."""
+
+    def step(self):
+        from scripts.sync_opening import TEXT_LIMIT
+
+        v = self.e
+        for address, value in self.writes.get(v, ()):
+            self.memory[address] = value
+        if 280 <= v < 290 and int(self.masks[v]) & A:
+            self.memory["opened"] = 1
+        self.e += 1
+        opened = self.memory.get("opened", 0)
+        stuck = (v >= 300 and not opened) or (v >= 310 and self.memory[0xD31E] != 7)
+        return v, 1.0, TEXT_LIMIT if stuck else 0
+
+
+def test_what_the_screens_show_is_written_after_an_edit_before_the_sweeps(monkeypatch):
+    # 112,740: an A on ITEM opens the bag, whose POTIONs the video's player
+    # has 7 of and the emulator's 6 -- the A and the bag's write together.
+    # The write + edit came after the resyncs, whose sweeps used the budget.
+    import scripts.repair_labels as rl
+
+    class Bag:
+        def look(self, lost):
+            pass
+
+        def __call__(self, memory):
+            return ((0xD31E, (7,)),)
+
+    charged = [0.0]
+    monkeypatch.setattr(rl, "children_cpu", lambda: charged[0])
+
+    def sweep(replayer, snapshot, cap, registers, workers, writes, at, judge_from, run,
+              deadline=None):
+        charged[0] += 1000          # each sweep's workers use 1,000 CPU-s
+        return []
+
+    n = 1000
+    start = (0, {0xFFD8: 0, 0xD084: 0, 0xFFD3: 0, 0xFFD4: 0, 0xD31E: 6})
+    search = rl.Search(_BagWall(), start, n, clock=lambda: 0.0)
+    masks = np.zeros(n, np.int64)
+    lost = search.base(masks, 0)
+    assert lost == 300
+    _, lost, edits = rl.repair(search, masks, _held(n), np.zeros((n, 8), np.float32), lost, n,
+                               max_edits=5, max_backtracks=1, max_window=300, stuck_budget=2500,
+                               tiers=(rl.RANDOM, Bag()), sweep=sweep)
+    assert lost == n
+    assert "add a" in edits[0]["edit"] and "write D31E=7" in edits[0]["edit"]
+
+
 def _pikachu(memory=None):
     # 20,281: "PIKACHU grew to level 6!" shows DEFENSE 9; DVs 0x4E 0x5C give 10.
     return (0, {0xFFD8: 0, 0xD084: 0, 0xFFD3: 117, 0xFFD4: 111,

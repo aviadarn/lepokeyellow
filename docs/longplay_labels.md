@@ -343,6 +343,14 @@ budget ran out before the beam widened. The beam also edits the presses
 where the difference that ran into the loss began (`onset`, 30 frames
 before to 90 after), however far back; dropping that A plays to 111,732.
 
+112,740 (31 min 19 s): the START menu. The video's player presses A on
+ITEM, and the bag lists 7 POTIONs; the emulator's has 6. An A alone plays
+a frame further, the bag's write alone none; together they play to
+112,786. The `shown` tier had both, but the write + edit came after the
+resyncs, whose sweeps used the budget. The writes of tiers read from the
+video now go with each edit that got nearer right after the narrow beam,
+before the sweeps.
+
 Verified means the emulator reproduces the screens under the judge, which
 forgives, besides the three below: colours up to 32 apart taken as one.
 
