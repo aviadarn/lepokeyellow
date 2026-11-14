@@ -20,6 +20,16 @@ def test_a_drawn_party_menu_parses():
                      {"name": "PIDGEY", "level": 16, "hp": 41, "max_hp": 41, "status": "PAR"}]
 
 
+def test_a_battles_party_menu_parses_under_its_two_row_prompt():
+    # 128,784: a battle asks "Bring out which" and, a row apart, "POKéMON?".
+    from poke.screens import party_screen
+
+    font = _font()
+    frame = _screen(font, {(0, 3): "PIKACHU", (0, 14): "15", (1, 13): "35/ 38",
+                           (14, 1): "Bring out which", (16, 1): "POK"})
+    assert [p["name"] for p in party_screen(frame, CLASSES, font)] == ["PIKACHU"]
+
+
 def test_no_party_menu_without_its_prompt():
     from poke.screens import party_screen
 
@@ -205,6 +215,7 @@ def test_the_videos_party_and_bag_screens_parse():
         classes = text_classes(h5["colours"][:])
         celadon = video_frames(h5, 659900, 1)[0]
         mtmoon = video_frames(h5, 153300, 1)[0]
+        bring_out = video_frames(h5, 128820, 1)[0]
         viridian = video_frames(h5, 1315620, 1)[0]
         bag_over_start = video_frames(h5, 1315600, 1)[0]
         submenu = video_frames(h5, 659922, 1)[0]
@@ -216,6 +227,8 @@ def test_the_videos_party_and_bag_screens_parse():
     assert party[2]["name"] == "CHARMELEON"            # ten letters: columns 3-12
     assert [p["name"] for p in party_screen(mtmoon, classes, glyphs)] == [
         "PIKACHU", "PIDGEY", "NIDORAN♀", "MAGIKARP"]
+    assert [(p["name"], p["level"], p["max_hp"]) for p in party_screen(bring_out, classes, glyphs)] == [
+        ("PIKACHU", 15, 38), ("PIDGEY", 15, 39), ("NIDORAN♀", 15, 46)]
     assert ("BICYCLE", 1) in bag_screen(viridian, classes, glyphs)
     assert bag_screen(bag_over_start, classes, glyphs) == [
         ("BICYCLE", 1), ("SUPER POTION", 1), ("GREAT BALL", 6), ("REVIVE", 11)]

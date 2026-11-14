@@ -15,7 +15,8 @@ import numpy as np
 
 from poke.screen_text import read_row
 
-PROMPTS = ("Choose a POK", "Move POK", "Use item on", "which POK")
+# A battle's "Bring out which" puts "POKéMON?" two rows below (128,784).
+PROMPTS = ("Choose a POK", "Move POK", "Use item on", "which POK", "Bring out which")
 STATUSES = ("PAR", "SLP", "PSN", "BRN", "FRZ")
 START_MENU = ("POKéDEX", "POKéMON", "ITEM", "SAVE", "OPTION", "EXIT")  # a list with these is the START menu
 NAME = re.compile(r"^[A-Z][A-Z♀♂.'\- ]*$")

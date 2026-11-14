@@ -2145,3 +2145,110 @@ def test_the_shown_tier_writes_the_members_a_party_menu_lists():
     pidgey = mon + 2 * size
     assert writes[pidgey + 33] == 6 and writes[pidgey + 35] == 21
     assert mon + 33 not in writes and mon + size + 33 not in writes   # the others agree
+
+
+def _party_memory(rom, symbols, members, in_battle=2, first_out=0, out=0):
+    # A party of (name, level, hp, max_hp), in that order; `out` the member a
+    # battle has out.
+    from poke.party import MON_BYTES, NAME_BYTES, _encode, species_by_name
+
+    ids = species_by_name(rom, symbols)
+    species, mon = symbols["wPartySpecies"][1], symbols["wPartyMon1"][1]
+    nicks = symbols["wPartyMonNicks"][1]
+    memory = np.zeros(0x10000, np.uint8)
+    memory[symbols["wPartyCount"][1]] = len(members)
+    memory[species:species + len(members) + 1] = [ids[m[0]] for m in members] + [0xFF]
+    for k, (name, level, hp, max_hp) in enumerate(members):
+        at = mon + MON_BYTES * k
+        memory[at] = ids[name]
+        memory[at + 1:at + 3] = (0, hp)
+        memory[at + 3] = memory[at + 33] = level
+        memory[at + 34:at + 36] = (0, max_hp)
+        memory[nicks + NAME_BYTES * k:nicks + NAME_BYTES * (k + 1)] = list(_encode(name))
+    memory[symbols["wIsInBattle"][1]] = in_battle
+    memory[symbols["wFirstMonsNotOutYet"][1]] = first_out
+    memory[symbols["wPlayerMonNumber"][1]] = out
+    return memory, ids
+
+
+def _menu_lists(rom, symbols, listed, hud=None):
+    from scripts.repair_labels import Shown
+
+    menu = [{"name": n, "level": lv, "hp": hp, "max_hp": mx, "status": None} for n, lv, hp, mx in listed]
+    shown = Shown([None] * 50 + ["menu"] * 50, lambda f: hud if f else None, rom, symbols,
+                  party=lambda f: menu if f == "menu" else None)
+    shown.look(60)
+    return shown
+
+
+def test_the_shown_tier_puts_the_members_in_the_order_a_party_menu_lists():
+    # 128,784, the BUG CATCHER's second POKéMON: "Bring out which POKéMON?"
+    # lists PIKACHU :L15, PIDGEY :L15 39/39, NIDORAN♀ :L15 46/46 -- the video
+    # cut grinding and switched them. The emulator's has NIDORAN♀ :L14 43/43
+    # second, PIDGEY :L12 33/33 third: the tier switches them to the menu's
+    # order, as the menu's SWITCH does, and brings each to its level.
+    from pathlib import Path
+
+    from poke.party import MON_BYTES
+    from poke.symbols import load
+
+    rom_path = Path("pokeyellow.gbc")
+    if not rom_path.exists():
+        pytest.skip("needs the ROM")
+    rom, symbols = rom_path.read_bytes(), load()
+    memory, ids = _party_memory(rom, symbols, [("PIKACHU", 15, 35, 38), ("NIDORAN♀", 14, 43, 43),
+                                               ("PIDGEY", 12, 33, 33)])
+    shown = _menu_lists(rom, symbols, [("PIKACHU", 15, 35, 38), ("PIDGEY", 15, 39, 39),
+                                       ("NIDORAN♀", 15, 46, 46)])
+    for a, (v,) in shown(memory):
+        memory[a] = v
+    species, mon = symbols["wPartySpecies"][1], symbols["wPartyMon1"][1]
+    assert memory[species:species + 3].tolist() == [ids["PIKACHU"], ids["PIDGEY"], ids["NIDORAN♀"]]
+    assert [int(memory[mon + MON_BYTES * k + 33]) for k in range(3)] == [15, 15, 15]
+    assert int(memory[mon + MON_BYTES + 35]) == 39 and int(memory[mon + 2 * MON_BYTES + 35]) == 46
+    assert memory[symbols["wPartyMonNicks"][1] + 11] == 0x8F            # P of PIDGEY
+    assert shown(memory) == ()                                          # the emulator agrees now
+
+
+def test_the_shown_tier_moves_no_member_a_battle_has_out():
+    # The member out in a battle stays where the battle has it: a menu
+    # listing it elsewhere is not the order the tier writes.
+    from pathlib import Path
+
+    from poke.symbols import load
+
+    rom_path = Path("pokeyellow.gbc")
+    if not rom_path.exists():
+        pytest.skip("needs the ROM")
+    rom, symbols = rom_path.read_bytes(), load()
+    memory, ids = _party_memory(rom, symbols, [("NIDORAN♀", 14, 43, 43), ("PIKACHU", 15, 35, 38)])
+    writes = dict((a, v) for a, (v,) in _menu_lists(
+        rom, symbols, [("PIKACHU", 15, 35, 38), ("NIDORAN♀", 14, 43, 43)])(memory))
+    assert symbols["wPartySpecies"][1] not in writes and symbols["wPartyMon1"][1] not in writes
+
+
+def test_the_shown_tier_orders_the_menus_members_after_switching_the_boxs_first():
+    # Out of a battle, a box's member switched first and a menu's order
+    # after it: the order the menu lists, each member whole.
+    from pathlib import Path
+
+    from poke.party import MON_BYTES, NAME_BYTES
+    from poke.symbols import load
+
+    rom_path = Path("pokeyellow.gbc")
+    if not rom_path.exists():
+        pytest.skip("needs the ROM")
+    rom, symbols = rom_path.read_bytes(), load()
+    party = [("NIDORAN♀", 14, 43, 43), ("PIKACHU", 15, 38, 38), ("PIDGEY", 12, 33, 33)]
+    memory, ids = _party_memory(rom, symbols, party, in_battle=0)
+    before = memory.copy()
+    shown = _menu_lists(rom, symbols, [party[1], party[2], party[0]],
+                        hud={"name": "PIKACHU", "level": 15, "hp": 38, "max_hp": 38})
+    for a, (v,) in shown(memory):
+        memory[a] = v
+    species = symbols["wPartySpecies"][1]
+    assert memory[species:species + 3].tolist() == [ids["PIKACHU"], ids["PIDGEY"], ids["NIDORAN♀"]]
+    for name, size in (("wPartyMon1", MON_BYTES), ("wPartyMonNicks", NAME_BYTES)):
+        start = symbols[name][1]
+        block = lambda m, k: m[start + size * k:start + size * (k + 1)].tolist()   # noqa: E731
+        assert [block(memory, k) for k in range(3)] == [block(before, j) for j in (1, 2, 0)]

@@ -157,7 +157,9 @@ class Shown:
     level-up needs (`poke.party.levelup_writes`). And the items the fullest
     bag list `bag(frame)` reads, first in the bag, where it does not start
     with them (65,192: POKé BALLs bought in a cut; `poke.party.bag_writes`). And each member the fullest party menu
-    `party(frame)` lists, where the emulator's of that slot disagrees. And
+    `party(frame)` lists, where the emulator's of that slot disagrees, the
+    members first switched to the menu's order where a cut changed it
+    (128,784) but for the one a battle has out. And
     the member a level-up window's text `grew(frame)` names, at that level
     already, the DVs that give the window's stats where its are not them
     (`poke.party.window_writes`). And the money the first box `money(frame)`
@@ -235,31 +237,47 @@ class Shown:
         # Each member the fullest party menu lists where the emulator's of
         # that slot and name disagrees (81,221: a PIDGEY caught at :L6, the
         # emulator's at :L8).
-        from poke.party import MON_BYTES, NAME_BYTES, _decode, level_writes
+        from poke.party import MON_BYTES, level_writes, switch_writes
 
         if not self.menus:
             return []
-        nicks, mon = self.symbols["wPartyMonNicks"][1], self.symbols["wPartyMon1"][1]
+        mon = self.symbols["wPartyMon1"][1]
         count = min(int(memory[self.symbols["wPartyCount"][1]]), 6)
+        listed = max(self.menus, key=len)[:count]
+        # 128,784: PIDGEY second, NIDORAN♀ third where the emulator's has
+        # them the other way round -- the video switched them in a cut. The
+        # members the menu lists, all of them, go in its order -- but for the
+        # one a battle has out, which stays where the battle has it.
+        wanted, switched, nicks = [shown["name"] for shown in listed], [], self._nicks(memory)
+        sent = int(memory[self.symbols["wPlayerMonNumber"][1]])
+        fixed = (memory[self.symbols["wIsInBattle"][1]]
+                 and not memory[self.symbols["wFirstMonsNotOutYet"][1]] and sent < count)
+        if (len(wanted) == count and sorted(wanted) == sorted(nicks)
+                and not (fixed and wanted[sent] != nicks[sent])):
+            for k, name in enumerate(wanted):
+                j = self._nicks(memory).index(name, k)
+                if j != k:
+                    writes = switch_writes(memory, self.symbols, k, j)
+                    switched, memory = switched + writes, _After(memory, writes)
         out = []
-        for k, shown in enumerate(max(self.menus, key=len)[:count]):
-            name = _decode(bytes(int(b) for b in memory[nicks + NAME_BYTES * k:
-                                                        nicks + NAME_BYTES * (k + 1)]))
+        for k, (shown, name) in enumerate(zip(listed, self._nicks(memory))):
             at = mon + MON_BYTES * k
             held = (int(memory[at + 33]), int(memory[at + 1]) << 8 | int(memory[at + 2]),
                     int(memory[at + 34]) << 8 | int(memory[at + 35]))
             if name == shown["name"] and held != (shown["level"], shown["hp"], shown["max_hp"]):
                 out += level_writes(memory, self.rom, self.symbols, k, shown["level"],
                                     shown["hp"], shown["max_hp"])
-        return out
+        return list(dict(switched + out).items())
 
-    def _named(self, memory, name: str) -> list[int]:
+    def _nicks(self, memory) -> list[str]:
         from poke.party import NAME_BYTES, _decode
 
         nicks = self.symbols["wPartyMonNicks"][1]
-        return [k for k in range(min(int(memory[self.symbols["wPartyCount"][1]]), 6))
-                if _decode(bytes(int(b) for b in memory[nicks + NAME_BYTES * k:
-                                                         nicks + NAME_BYTES * (k + 1)])) == name]
+        return [_decode(bytes(int(memory[nicks + NAME_BYTES * k + i]) for i in range(NAME_BYTES)))
+                for k in range(min(int(memory[self.symbols["wPartyCount"][1]]), 6))]
+
+    def _named(self, memory, name: str) -> list[int]:
+        return [k for k, nick in enumerate(self._nicks(memory)) if nick == name]
 
     def _grown(self, memory) -> list:
         # The member a level-up window names, not always the one out

@@ -419,6 +419,21 @@ or a few off for hundreds of frames, verified under the share alone --
 under it at 127,838 only, where the damage written right after the
 nearest frames the game worked it out on can reach.
 
+128,784 (35:48): it did not need to -- an A added at 127,602 plays past
+127,838 with the bars judged -- and the run went on to the BUG CATCHER's "Will RED change
+POKéMON?". Its party menu, the first since the cut before Route 3, lists
+PIKACHU, PIDGEY :L15 39/39, NIDORAN♀ :L15 46/46; the emulator's has
+NIDORAN♀ :L14 second and PIDGEY :L12 third. Two gaps kept the `shown` tier
+empty. The menu reader wanted "which POK" on one row, and a battle's "Bring
+out which" puts "POKéMON?" two rows below (`poke.screens.PROMPTS`). And the
+tier wrote a member's level only where the emulator's of that slot has its
+name. It now first switches the members to the order the menu lists, when
+it lists the whole party, by the menu's own swaps -- but not the member a
+battle has out, which the battle keeps where it is (`wPlayerMonNumber`).
+The 90 writes at 128,744 play to 128,805, where the decoded YES, 30 frames
+before the video's, has the emulator's menu up in time for an A the
+video's ignores; that A dropped plays to 128,967.
+
 Verified means the emulator reproduces the screens under the judge, which
 forgives, besides the three below: colours up to 32 apart taken as one.
 
