@@ -461,6 +461,81 @@ def test_beam_keeps_the_set_nearest_the_video_beside_sets_a_few_frames_further()
     assert "down" in found.what and "add a" not in found.what, found.what
 
 
+class _TurnThenTalk:
+    """182,025 in Mt. Moon as an 'emulator': the video's player turns LEFT
+    to the Super Nerd (on 300-339) and talks to him with A (370-394); out
+    of sync from 400 unless both. The turn is a sprite's worth nearer the
+    video from where it is made (0.996 against 0.99), but an A on 100-199,
+    in the battle's text 250 frames back, where the IDM saw A, brings all of
+    300-399 nearer still (0.997), and a turn after it no nearer: its many
+    ways took every place in the beam, and the turn was never expanded."""
+
+    def __init__(self):
+        self.e, self.offset, self.masks = 0, 0, None
+
+    def save(self):
+        return self.e
+
+    def load(self, snapshot):
+        self.e = snapshot
+
+    def step(self):
+        v = self.e
+        self.e += 1
+        m = self.masks
+        turned = np.flatnonzero(m[300:340] & (1 << BUTTONS.index("left")))
+        talked = turned.size and (m[370:395] & A).any()
+        if v < 300 or talked:
+            return v, 1.0, 0
+        if v >= 400:
+            return v, 0.5, None
+        if (m[100:200] & A).any():
+            return v, 0.997, 0
+        return v, 0.996 if turned.size and v >= 300 + turned[0] else 0.99, 0
+
+
+def test_beam_expands_the_best_of_each_button_among_sets_no_further():
+    from scripts.repair_labels import MARGIN, Search, beam
+
+    n = 1000
+    decoded = np.zeros(n, np.int64)
+    held = _held(n)
+    held[100:200, BUTTONS.index("a")] = 0.9
+    search = Search(_TurnThenTalk(), 0, n)
+    lost = search.base(decoded, 0)
+    assert lost == 400
+    found = beam(search, decoded, held, np.zeros((n, 8), np.float32), lost, n)
+    assert found is not None and found.reach >= lost + MARGIN
+    assert "left" in found.what and "add a" in found.what, found.what
+
+
+def test_beam_takes_the_rounds_best_when_its_time_runs_out():
+    # 182,025: the round that found the fix was the one the budget ran out
+    # in, and its sets were dropped unranked.
+    from scripts.repair_labels import MARGIN, Search, beam
+
+    now = [0.0]
+
+    class Late(_EnablingEdit):
+        def step(self):
+            v, share, text = super().step()
+            if v >= 9143 and share == 1.0:
+                now[0] = 100.0            # the budget ends with the replay that talks
+            return (v, 0.5, None) if v >= 9300 else (v, share, text)
+
+    n = 10_000
+    decoded = np.zeros(n, np.int64)
+    decoded[9120:9277] = 1 << BUTTONS.index("right")
+    onset = np.zeros((n, 8), np.float32)
+    onset[9140, BUTTONS.index("a")] = 0.3
+    search = Search(Late(), 0, n, clock=lambda: now[0])
+    lost = search.base(decoded, 0)
+    search.deadline = 10.0
+    found = beam(search, decoded, _held(n), onset, lost, n)
+    assert found is not None and found.reach >= lost + MARGIN
+    assert "add a" in found.what
+
+
 def test_verified_reach_comes_from_a_fresh_replay():
     # The search's snapshot chain is bookkeeping: what is written as
     # verified is where a new emulator, replaying the final labels from the

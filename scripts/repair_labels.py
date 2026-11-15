@@ -654,14 +654,33 @@ class Search:
                          writes=writes)
 
 
+def diverse(children: list, width: int) -> list:
+    """The `width` of ranked `children` to expand: of those tied furthest,
+    first the best of each button whose edit got further or nearer the video
+    than the set it was added to, then the rest in rank. At 182,025 four
+    ways of one A in a battle's text, 250 frames back, took every place, and
+    the LEFT that turns the player to the Super Nerd -- nearer by a sprite,
+    the A that talks to him possible only after it -- was never expanded."""
+    top, buttons, first = children[0].reach, set(), []
+    for c in children:
+        if c.reach < top:
+            break
+        if getattr(c, "gained", False) and c.button not in buttons:
+            buttons.add(c.button)
+            first.append(c)
+    picked = {id(c) for c in first}
+    return (first + [c for c in children if id(c) not in picked])[:width]
+
+
 def beam(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.ndarray,
          lost: int, limit: int, width: int = 4, depth: int = 12, window: int = 300,
          cap: int = 400, exclude: frozenset = frozenset(), avoid: int | None = None):
     """The set of edits that plays furthest past `lost`, or None.
 
     Each round expands every member at its own loss of sync with the best
-    `cap` edits (`screen`), and keeps the `width` that reach furthest (then
-    the likelier, then the shorter). A set reaching HORIZON frames past
+    `cap` edits (`screen`), and keeps `width` of those that reach furthest
+    (then nearest the video, the likelier, the shorter), the best of each
+    button first (`diverse`). A set reaching HORIZON frames past
     `lost` is taken at once, and so is a round's best once it beats `lost`
     by MARGIN; rounds go on only while the gain is smaller. Sets that lose
     sync at the same frame are ranked by how near the video their frames
@@ -713,12 +732,15 @@ def beam(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.ndar
                 last = int(differ[-1]) if differ.size else None
                 child.reach = search.reach(edited, first, lost, stop, last, cost_from=cost_from)
                 child.cost, child.before = search.last_cost, search.last_before
+                child.button = _group(c)[1]
+                child.gained = (child.reach > member.reach
+                                or child.cost < member.cost - COST_EPS)
                 if child.reach == avoid:
                     continue
                 if child.reach >= stop:
                     return child
                 children.append(child)
-        if not children or search.out_of_time():
+        if not children:
             break
         children.sort(key=lambda c: (-c.reach, c.cost, -c.prior, c.what.count(" + ")))
         if frontier == [root]:
@@ -740,8 +762,12 @@ def beam(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.ndar
             neutral += 1
         else:
             break
+        if search.out_of_time():
+            # The round's sets are ranked all the same: at 182,025 the one
+            # the budget ran out in was the one that found the fix.
+            break
         nearest = min(nearest, top.cost)
-        frontier = children[:width]
+        frontier = diverse(children, width)
         # A place, first, for the set nearest the video before the loss when
         # none in the beam is as near: at 137,123 A presses at the loss
         # played 7 frames on and took every place, and the DOWN that puts the
@@ -750,7 +776,7 @@ def beam(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.ndar
         if level:
             close = min(level, key=lambda c: (c.before, -c.reach))
             if close.before < min(c.before for c in frontier) - COST_EPS:
-                frontier = [close] + children[:width - 1]
+                frontier = [close] + [c for c in frontier if c is not close][:width - 1]
         if best.reach >= lost + MARGIN:
             # Enough to take: more rounds only cost time, and the repair
             # goes on from the new loss of sync anyway.

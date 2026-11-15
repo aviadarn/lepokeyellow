@@ -584,6 +584,17 @@ the narrow beam gets. An edit now drops every press that starts in a span
 (8 to 256 frames from a press's start): `quiet all 181904x128` plays to the
 next miss, 182,025, found in 43 CPU-s.
 
+182,025 (50:34, Mt. Moon): with that the run played to 182,025, where the
+video's player talks to the Super Nerd. The span dropped also took the
+LEFT that turns him to the Super Nerd and the A after it, and each added
+back alone plays no further: the turn is only a sprite nearer the video.
+The beam keeps four sets of a round to expand, ranked by reach, then
+nearness, and four ways of one A in the battle's text, 250 frames back,
+were nearer still: the turn was never expanded, in 1,500 CPU-s. The four
+now take the best of each button that got further or nearer first, and a
+round the budget runs out in is ranked, not dropped: `add left 181995 +
+add a 182020x20` plays to 182,434, inside the narrow beam's 600 CPU-s.
+
 Verified means the emulator reproduces the screens under the judge, which
 forgives, besides the three below: colours up to 32 apart taken as one.
 
