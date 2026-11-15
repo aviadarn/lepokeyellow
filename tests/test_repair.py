@@ -2453,3 +2453,36 @@ def test_the_shown_tier_orders_the_menus_members_after_switching_the_boxs_first(
         start = symbols[name][1]
         block = lambda m, k: m[start + size * k:start + size * (k + 1)].tolist()   # noqa: E731
         assert [block(memory, k) for k in range(3)] == [block(before, j) for j in (1, 2, 0)]
+
+
+def test_a_sweep_worker_judges_hp_bars_from_the_same_video_frame(monkeypatch):
+    # 137,691: a worker counts video frames from its window's first, and the
+    # HP bars judged from HP_BARS_FROM -- absolute -- were never judged
+    # there. Random bytes that leave a bar wrong played 600 frames on in
+    # the sweep, none in the search, and the same write won six times.
+    import scripts.rng_sync as rs
+    from scripts.sync_opening import HP_BARS_FROM
+
+    monkeypatch.setattr(rs, "PyBoy", lambda *args, **kw: object())
+    _, replayer = rs._worker(np.zeros((4, 3), np.uint8), np.zeros((10, 144, 160), np.uint8),
+                             np.zeros(10, np.int64), (0, 5, 0, 0, 0), 2, 3, first=137_000)
+    assert replayer.bars_from == HP_BARS_FROM - 137_000
+
+
+def test_a_winner_that_gains_nothing_when_replayed_is_not_taken_again(capsys):
+    # 137,691: the sweep's reach for FFD3=27 FFD4=193 was not the search's,
+    # and the same write was taken six times over, sync 137,691 -> 137,691.
+    from scripts.repair_labels import RANDOM, Search, repair
+
+    n, sizes = 1000, []
+    search = Search(_HiddenWall(), (0, {0xFFD8: 0, 0xD084: 0, 0xFFD3: 0, 0xFFD4: 0}), n)
+    masks = np.zeros(n, np.int64)
+    lost = search.base(masks, 0)
+    sweep = _register_sweep(lambda c: lost + 600 if c == (5, 5) else lost, sizes)
+    _, lost, _ = repair(search, masks, _held(n), np.zeros((n, 8), np.float32), lost, n,
+                        max_edits=5, max_backtracks=1, max_window=300, tiers=(RANDOM,),
+                        sweep=sweep)
+    assert lost == 300
+    taken = [line for line in capsys.readouterr().out.splitlines()
+             if line.startswith("write FFD3=5 FFD4=5") and " sync " in line]
+    assert len(taken) == 1, taken

@@ -1126,6 +1126,7 @@ def repair(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.nd
     backtracks = 0
     budget_from = None       # the loss the running budget started at
     handed = lost            # the reach `progress` was last given
+    failed: set = set()      # winners at this loss whose own replay gained nothing
     while lost < limit and len(stack) < max_edits:
         t, cpu = time.time(), time.process_time()
         # A wall's budget is its own: it starts afresh only once the loss has
@@ -1133,7 +1134,7 @@ def repair(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.nd
         # commits an alternative that reaches the same wall.
         if stuck_budget is not None and (budget_from is None or lost >= budget_from + MARGIN):
             search.deadline, budget_from = search.clock() + stuck_budget, lost
-        winner = find(masks, lost, frozenset())
+        winner = find(masks, lost, frozenset(failed))
         tried: set = set()
         if winner is None:
             # Undo edits until one has an untried alternative that helps.
@@ -1145,7 +1146,7 @@ def repair(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.nd
                 tried.add(undone.what)
                 backtracks += 1
                 search.base(masks, undone_first)
-                winner = find(masks, lost, frozenset(tried), undone.reach)
+                winner = find(masks, lost, frozenset(tried | failed), undone.reach)
                 print(f"  backtrack: undo {undone.what} -> "
                       f"{winner.what if winner else 'no alternative'}", flush=True)
             if winner is None:
@@ -1165,6 +1166,15 @@ def repair(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.nd
         # mostly time the job was not run.
         print(f"{winner.what:32s} sync {lost} -> {new_lost}  ({time.time() - t:.0f}s, "
               f"{time.process_time() - cpu:.0f} cpu-s, {search.played} frames played)", flush=True)
+        if new_lost <= lost:
+            # Replayed, it gains nothing: undone, and not taken again here
+            # (137,691: a sweep's workers judged no HP bars, and one write
+            # was taken six times, sync 137,691 -> 137,691).
+            masks, lost, _, _, search.writes = stack.pop()
+            search.base(masks, first)
+            failed.add(winner.what)
+            continue
+        failed = set()
         lost = new_lost
         if lost > best[1]:
             best = (masks, lost, [{"edit": e.what, "at": e.first, "lost_before": lb,

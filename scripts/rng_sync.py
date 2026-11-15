@@ -25,7 +25,7 @@ from pyboy import PyBoy
 
 from poke.env import SRAM_BYTES
 from poke.video import Snapper
-from scripts.sync_opening import ROM, TEXT_LIMIT, TEXT_SLACK, Replayer, in_sync
+from scripts.sync_opening import HP_BARS_FROM, ROM, TEXT_LIMIT, TEXT_SLACK, Replayer, in_sync
 
 RANDOM_ADD = 0xFFD3
 RANDOM_SUB = 0xFFD4
@@ -43,11 +43,20 @@ def _window(video, first: int, last: int):
     return video.rebased(first, last) if hasattr(video, "rebased") else video[first:last]
 
 
-def _matching(job) -> list[tuple[int, int]]:
-    blob, tracker, video, masks, colours, slack, patience, horizon, share, values = job
-    os.nice(19)
+def _worker(colours, video, masks, tracker, slack: int, patience: int, first: int):
+    """A worker's emulator and replayer, on video frames counted from
+    `first`: what the judge holds from an absolute frame (the HP bars, from
+    HP_BARS_FROM) is counted from it too (137,691)."""
     pyboy = PyBoy(ROM, window="null", ram_file=io.BytesIO(bytes(SRAM_BYTES)))
     replayer = Replayer(pyboy, Snapper(colours), video, masks, tracker[1], slack, patience)
+    replayer.bars_from = HP_BARS_FROM - first
+    return pyboy, replayer
+
+
+def _matching(job) -> list[tuple[int, int]]:
+    blob, tracker, video, masks, colours, slack, patience, horizon, share, values, first = job
+    os.nice(19)
+    pyboy, replayer = _worker(colours, video, masks, tracker, slack, patience, first)
     out = []
     for add, sub in values:
         replayer.load((blob, tracker))
@@ -83,7 +92,7 @@ def find_rng(replayer: Replayer, snapshot: tuple, horizon: int, values=None,
     tracker = (e, offset - first, streak, pending, held)
     chunks = [values[i::workers] for i in range(workers)]
     jobs = [(blob, tracker, video, masks, replayer.snapper.colours, replayer.slack,
-             replayer.patience, horizon, share, chunk) for chunk in chunks if chunk]
+             replayer.patience, horizon, share, chunk, first) for chunk in chunks if chunk]
     with get_context("spawn").Pool(len(jobs)) as pool:
         found = [v for part in pool.map(_matching, jobs) for v in part]
     return sorted(found)
@@ -93,8 +102,7 @@ def _reaches(job) -> list[tuple[int, tuple]]:
     (blob, tracker, video, masks, colours, slack, patience, writes, at, addresses, combos,
      stop, judge_from, run, first) = job
     os.nice(19)
-    pyboy = PyBoy(ROM, window="null", ram_file=io.BytesIO(bytes(SRAM_BYTES)))
-    replayer = Replayer(pyboy, Snapper(colours), video, masks, tracker[1], slack, patience)
+    pyboy, replayer = _worker(colours, video, masks, tracker, slack, patience, first)
     out = []
     for combo in combos:
         replayer.load((blob, tracker))
