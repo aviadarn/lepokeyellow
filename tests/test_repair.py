@@ -528,6 +528,50 @@ class _HiddenWall:
         return v, 1.0, TEXT_LIMIT if stuck else 0
 
 
+class _RunWall(_HiddenWall):
+    """167,794 in Mt. Moon: out of sync on 275 to 292 and from 295 -- the
+    two frames between in sync by chance, under RUN apart -- unless an A
+    from 290 on, which puts 295 on in sync and 293 and 294 out."""
+
+    def step(self):
+        from scripts.sync_opening import TEXT_LIMIT
+
+        v = self.e
+        self.e += 1
+        a = any(int(self.masks[u]) & A for u in range(290, min(v + 1, 295)))
+        out = 275 <= v < 293 or (293 <= v < 295 and a) or (v >= 295 and not a)
+        return v, 1.0, TEXT_LIMIT if out else 0
+
+
+def test_a_replay_from_inside_a_run_out_of_sync_counts_the_run_before_it():
+    # The A at 290 is played from the snapshot at 280: counting from there,
+    # 15 frames out of sync then in sync, it played on to the end; from the
+    # start it loses at 275, and the run's eight times took the budget.
+    from scripts.repair_labels import Search
+
+    n = 1000
+    search = Search(_RunWall(), (0, {0xFFD8: 0, 0xD084: 0}), n)
+    masks = np.zeros(n, np.int64)
+    lost = search.base(masks, 0)
+    assert lost == 295
+    edited = masks.copy()
+    edited[290:292] = A
+    assert search.reach(edited, 290, lost, n) == 275
+
+
+def test_a_sweep_from_inside_a_run_out_of_sync_counts_the_run_before_it():
+    from scripts.repair_labels import Search, resync
+
+    n = 1000
+    search = Search(_RunWall(), (0, {0xFFD8: 0, 0xD084: 0, 0xFFD3: 0, 0xFFD4: 0}), n)
+    masks = np.zeros(n, np.int64)
+    lost = search.base(masks, 0)
+    carried = []
+    resync(search, masks, lost, n, (((0xFFD3, range(256)), (0xFFD4, range(256))),),
+           sweep=lambda *a, **k: carried.append(k.get("carried")) or [], leads=(10,))
+    assert carried and carried[0] == (5, 275)      # the snapshot at 280
+
+
 def _leads(lost=300):
     """How many write frames the resyncs try before a loss at `lost`."""
     from scripts.repair_labels import RESYNC_LEADS
@@ -856,7 +900,7 @@ def _charged_sweeps(monkeypatch, cpu_per_sweep, slept_per_sweep):
     monkeypatch.setattr(rl.time, "time", lambda: wall[0])
 
     def sweep(replayer, snapshot, cap, registers, workers, writes, at, judge_from, run,
-              deadline=None):
+              deadline=None, carried=(0, None)):
         calls.append(deadline)
         cpu[0] += cpu_per_sweep
         awake[0] += cpu_per_sweep / workers
@@ -900,7 +944,7 @@ def test_a_costly_resync_comes_before_widening_the_window(monkeypatch):
         return narrow(search, masks, held_p, onset_p, lost, limit, width, depth, window, *rest, **kw)
 
     def sweep(replayer, snapshot, cap, registers, workers, writes, at, judge_from, run,
-              deadline=None):
+              deadline=None, carried=(0, None)):
         calls.append(("sweep",))
         return [(cap, (7, 0))]
 
@@ -933,7 +977,7 @@ def test_the_window_widens_once_before_a_whole_sweep(monkeypatch):
         return narrow(search, masks, held_p, onset_p, lost, limit, width, depth, window, *rest, **kw)
 
     def sweep(replayer, snapshot, cap, registers, workers, writes, at, judge_from, run,
-              deadline=None):
+              deadline=None, carried=(0, None)):
         calls.append(("whole",) if all(len(v) > 1 for _, v in registers) else ("register",))
         return [(300, tuple(values[0] for _, values in registers))]
 
@@ -955,7 +999,7 @@ def test_a_whole_sweep_still_runs_when_the_window_cannot_widen(monkeypatch):
     calls = []
 
     def sweep(replayer, snapshot, cap, registers, workers, writes, at, judge_from, run,
-              deadline=None):
+              deadline=None, carried=(0, None)):
         calls.append(("whole",) if all(len(v) > 1 for _, v in registers) else ("register",))
         return [(300, tuple(values[0] for _, values in registers))]
 
@@ -1007,7 +1051,7 @@ def test_resync_searches_the_current_labels_within_its_budget():
     seen = []
 
     def sweep(replayer, snapshot, cap, registers, workers, writes, at, judge_from, run,
-              deadline=None):
+              deadline=None, carried=(0, None)):
         seen.append(replayer.masks.copy())
         return []
 
@@ -1033,7 +1077,7 @@ def _register_sweep(reach_of, sizes):
     import itertools
 
     def sweep(replayer, snapshot, cap, registers, workers, writes, at, judge_from, run,
-              deadline=None):
+              deadline=None, carried=(0, None)):
         combos = list(itertools.product(*[list(values) for _, values in registers]))
         sizes.append(len(combos))
         return sorted(((min(reach_of(c), cap), c) for c in combos), key=lambda r: (-r[0], r[1]))
@@ -1302,7 +1346,7 @@ def test_what_the_screens_show_is_written_after_an_edit_before_the_sweeps(monkey
     monkeypatch.setattr(rl, "children_cpu", lambda: charged[0])
 
     def sweep(replayer, snapshot, cap, registers, workers, writes, at, judge_from, run,
-              deadline=None):
+              deadline=None, carried=(0, None)):
         charged[0] += 1000          # each sweep's workers use 1,000 CPU-s
         return []
 
@@ -1348,7 +1392,7 @@ def _playing_sweep(charged, cpu_per_sweep=1000):
     from scripts.sync_opening import in_sync
 
     def sweep(replayer, snapshot, cap, registers, workers, writes, at, judge_from, run,
-              deadline=None):
+              deadline=None, carried=(0, None)):
         charged[0] += cpu_per_sweep
         out = []
         for combo in itertools.product(*[list(values) for _, values in registers]):
@@ -1463,7 +1507,7 @@ def test_every_tiers_registers_are_swept_before_any_tier_whole():
     gain = [True]
 
     def sweep(replayer, snapshot, cap, registers, workers, writes, at, judge_from, run,
-              deadline=None):
+              deadline=None, carried=(0, None)):
         import itertools
 
         addresses = [a for a, _ in registers]

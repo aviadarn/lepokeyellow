@@ -559,6 +559,21 @@ all of them within half of the budget left at the first, the sweeps keeping
 the rest: the kind without the battle takes `swap down->left
 167635-167700 + add down 167641x60` to 167,758, found in 517 CPU-s.
 
+167,794 (46:37, Mt. Moon): with that the run played to 167,794, a floor
+down, where the video's player steps off the ladder 6 frames after
+PyBoy's, and its Pikachu comes out 8 later. The labels' RIGHT moved 8
+frames later plays on, but the beam never tried it: a start moved later
+changes the press's old start frame first, every one alike, and next to
+the loss the screen kept one edit for each first frame, the likeliest
+(moved 1). A moved start or end's place is now its new frame: the beam
+finds it in 17 CPU-s. And the budget went on eight winners that each
+lost at 167,775 replayed. A shift of 1 left 167,775 to 167,792 out of
+sync, two frames in sync by chance, then out; an A, played from the
+snapshot at 167,780, put the frames after in sync, and counting the run
+from the snapshot, 15 frames and not 20, it played to 167,833. A replay
+from a snapshot (in the search or on the sweeps' workers) now counts on
+the run out of sync the recorded path was in there.
+
 Verified means the emulator reproduces the screens under the judge, which
 forgives, besides the three below: colours up to 32 apart taken as one.
 

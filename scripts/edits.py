@@ -198,6 +198,15 @@ BANDS = (30, 100, 300)    # frames before the loss: edits nearer it are likelier
 NEAR_STARTS = BANDS[0] // GRID + 1
 
 
+def _place(c: Candidate) -> int:
+    """Where an edit acts: a moved start or end's new frame, else its first
+    frame. Every later start of a press has the old start as its first
+    frame, and is not one place (167,794: the RIGHT's start moved 8 later,
+    behind the likeliest, moved 1)."""
+    kind, rest = c.what.split(" ", 1)
+    return int(rest.rsplit("->", 1)[1]) if kind in ("start", "end") else c.first
+
+
 def _band(c: Candidate, lost: int | None) -> int:
     if lost is None:
         return 0
@@ -214,8 +223,9 @@ def screen(cands: list[Candidate], cap: int, lost: int | None = None) -> list[Ca
     group's places in the band next to the loss, nearer first: the model
     was sure there, and that is where it went wrong (74,665: DOWN at 0.95
     where the video's player walks on up, its swap to UP the least likely
-    of four) -- and there its likeliest edit at each start frame, for
-    NEAR_STARTS of them: a tap and a hold at one frame are not two places."""
+    of four) -- and there its likeliest edit at each start frame (a moved
+    start or end's: its new frame, `_place`), for NEAR_STARTS of them: a
+    tap and a hold at one frame are not two places."""
     def order(c):
         return (-c.prior, abs(lost - c.first) if lost is not None else 0)
 
@@ -232,9 +242,9 @@ def screen(cands: list[Candidate], cap: int, lost: int | None = None) -> list[Ca
         band = _band(c, lost)
         g = _group(c) + (band,)
         if lost is not None and band == 0:
-            if (g, c.first) in starts or counts.get(g, 0) >= NEAR_STARTS:
+            if (g, _place(c)) in starts or counts.get(g, 0) >= NEAR_STARTS:
                 continue
-            starts.add((g, c.first))
+            starts.add((g, _place(c)))
         elif counts.get(g, 0) >= per_group:
             continue
         counts[g] = counts.get(g, 0) + 1

@@ -168,6 +168,23 @@ def test_screen_keeps_a_tap_at_every_start_across_the_band_next_to_the_loss():
     assert {f"add b {t}" for t in range(lost - 25, lost, 5)} <= kept
 
 
+def test_screen_keeps_each_new_start_of_a_press_next_to_the_loss():
+    # 167,794 in Mt. Moon: the video's player steps off the ladder 6 frames
+    # after PyBoy's; the RIGHT's start moved 8 later plays on, but every
+    # later start of the press changes its first frame, 167,770, and the
+    # band next to the loss kept one edit per first frame: the likeliest,
+    # 1 later.
+    from scripts.edits import Candidate
+
+    lost = 900
+    near = [Candidate(f"start right 876->{876 + d}", first=876, prior=-float(d))
+            for d in (1, 2, 4, 8, 16)]
+    fill = [Candidate(f"add {b} {t}", first=t, prior=10.0)
+            for b in ("a", "up") for t in range(600, lost - 30)]
+    kept = {c.what for c in screen(near + fill, 400, lost=lost)}
+    assert {c.what for c in near} <= kept
+
+
 def test_a_press_shorter_than_a_tap_swaps_into_a_tap_of_the_other_too():
     # 137,123: the IDM's 1-frame UP where the video's cursor goes down, and
     # a 1-frame DOWN the game does not read.

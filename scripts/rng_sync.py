@@ -100,7 +100,7 @@ def find_rng(replayer: Replayer, snapshot: tuple, horizon: int, values=None,
 
 def _reaches(job) -> list[tuple[int, tuple]]:
     (blob, tracker, video, masks, colours, slack, patience, writes, at, addresses, combos,
-     stop, judge_from, run, first) = job
+     stop, judge_from, run, first, carried) = job
     os.nice(19)
     pyboy, replayer = _worker(colours, video, masks, tracker, slack, patience, first)
     out = []
@@ -108,7 +108,7 @@ def _reaches(job) -> list[tuple[int, tuple]]:
         replayer.load((blob, tracker))
         replayer.writes = dict(writes)
         replayer.writes[at] = replayer.writes.get(at, ()) + tuple(zip(addresses, combo))
-        bad, first_bad, reach = 0, None, stop
+        (bad, first_bad), reach = carried, stop
         while True:
             step = replayer.step()
             if step is None:
@@ -135,7 +135,8 @@ def _reaches(job) -> list[tuple[int, tuple]]:
 
 def find_state(replayer: Replayer, snapshot: tuple, cap: int, registers, workers: int = 4,
                writes: dict | None = None, at: int | None = None, judge_from: int = 0,
-               run: int = 20, deadline: float | None = None) -> list[tuple[int, tuple]]:
+               run: int = 20, deadline: float | None = None,
+               carried: tuple[int, int | None] = (0, None)) -> list[tuple[int, tuple]]:
     """Every combination of `registers` ((address, values), ...) written at
     video frame `at` (default: the snapshot's), ranked by how far it plays in
     sync (first of `run` frames out of sync, or `cap`): [(reach, values)],
@@ -143,7 +144,8 @@ def find_state(replayer: Replayer, snapshot: tuple, cap: int, registers, workers
     `workers` processes at nice 19, each with its own emulator, in small
     chunks; past `deadline` (`time.monotonic`, which stops while the Mac
     sleeps) no more chunks are taken, and the values tried so far are
-    ranked."""
+    ranked. `carried` is the run of frames out of sync the snapshot is in
+    (how many, the first), counted on from."""
     blob, (e, offset, streak, pending, held) = snapshot
     at = e + offset if at is None else at
     first = max(e + offset - replayer.slack - TEXT_SLACK, 0)
@@ -157,7 +159,9 @@ def find_state(replayer: Replayer, snapshot: tuple, cap: int, registers, workers
     chunks = [combos[i:i + size] for i in range(0, len(combos), size)]
     jobs = [(blob, tracker, video, masks, replayer.snapper.colours, replayer.slack,
              replayer.patience, shifted, at - first, addresses, chunk, cap - first,
-             judge_from - first, run, first) for chunk in chunks]
+             judge_from - first, run, first,
+             (carried[0], None if carried[1] is None else carried[1] - first))
+            for chunk in chunks]
     ranked: list[tuple[int, tuple]] = []
     if deadline is not None and time.monotonic() > deadline:
         return ranked

@@ -77,6 +77,39 @@ def test_find_state_ranks_values_by_reach():
     assert ranked[-1][0] < best
 
 
+def test_find_state_counts_on_from_the_run_out_of_sync_it_starts_in():
+    # A snapshot taken 16 frames into a run out of sync (167,794): its 4
+    # frames more make RUN, and every value loses where the run began.
+    from poke.env import PokeEnv
+    from poke.video import Snapper
+    from scripts.rng_sync import find_state
+    from scripts.sync_opening import Replayer
+
+    if not SEA.exists():
+        pytest.skip("needs the Route 20 colour state")
+    env = PokeEnv(str(ROM), str(SEA), color=True)
+    env.reset()
+    snapper = Snapper(np.load(COLOURS))
+    start = io.BytesIO()
+    env.pyboy.save_state(start)
+    recorder = Replayer(env.pyboy, snapper, np.zeros((1, 144, 160), np.uint8),
+                        np.zeros(200, np.int64), 0)
+    env.pyboy.memory[0xD084] = 5
+    video = []
+    for _ in range(100):
+        env.pyboy.tick(1, True)
+        video.append(recorder.frame())
+    video = np.stack(video)
+    video[:6] = 0
+    replayer = Replayer(env.pyboy, snapper, video, np.zeros(200, np.int64), 0)
+    snapshot = (start.getvalue(), (0, 0, 0, 0, 0))
+    registers = ((0xD084, (5, 6)),)
+    assert find_state(replayer, snapshot, cap=90, registers=registers, workers=1, at=0)[0][0] == 90
+    ranked = find_state(replayer, snapshot, cap=90, registers=registers, workers=1, at=0,
+                        carried=(16, -16))
+    assert [reach for reach, _ in ranked] == [-16, -16]
+
+
 def test_find_state_takes_no_chunk_past_its_deadline():
     import time
 

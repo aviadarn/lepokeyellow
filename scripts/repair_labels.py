@@ -537,7 +537,7 @@ class Search:
         self.rep.masks = masks
         self.rep.writes = self.writes if writes is None else writes
         keyed = hasattr(self.rep, "state_key")
-        bad, first_bad = 0, None
+        bad, first_bad = self.carried(self._next())
         cost, before, started = 0.0, 0.0, False
         until = math.inf if rejoin_reach is None else rejoin_reach
 
@@ -606,6 +606,23 @@ class Search:
                     return done(first_bad)
             else:
                 bad, first_bad = 0, None
+
+    def carried(self, start: int) -> tuple[int, int | None]:
+        """The frames out of sync in a row on the recorded path just before
+        video frame `start`, and the first of them: a replay from a snapshot
+        there goes on counting them. At 167,794 a shift put 167,775 to
+        167,792 out of sync and two frames in, then the frames after out;
+        an A from the snapshot at 167,780 put the frames after in sync, and
+        counting 15 out of sync, not 20, it played to 167,833 -- each of
+        eight such winners lost at 167,775 when replayed, and took the
+        budget."""
+        bad, first = 0, None
+        for v in range(start - 1, max(start - 4 * self.run, self.judge_from) - 1, -1):
+            if v in self.unsynced:
+                bad, first = bad + 1, v
+            elif v in self.base_cost:
+                break
+        return bad, first
 
     def base(self, masks: np.ndarray, frame: int) -> int:
         """Play the current labels from the last snapshot before `frame`,
@@ -827,7 +844,8 @@ def resync(search: Search, masks: np.ndarray, lost: int, limit: int, tiers,
         if search.deadline is not None:
             until = time.monotonic() + (search.deadline - search.clock()) / workers
         out = sweep(search.rep, snapshot[1], cap, registers, workers, search.writes,
-                    at, search.judge_from, search.run, deadline=until)
+                    at, search.judge_from, search.run, deadline=until,
+                    carried=search.carried(snapshot[0]))
         if search.deadline is not None:
             search.deadline -= children_cpu() - used
         return out
