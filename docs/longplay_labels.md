@@ -502,6 +502,19 @@ than COST_SPAN, and the run stuck again. Four changes found it, offline in
   loss when none of the furthest is as near -- A presses at the loss played
   7 frames on and took every place, each round 300 s.
 
+137,691 (38:14): with those the run played to 137,685, and an A with a
+random write to 137,691, where PIDGEY's GUST leaves KAKUNA's HP bar a pixel
+off. The run then took `write FFD3=27 FFD4=193 @137651` six times over, sync
+137,691 -> 137,691. The sweep's workers count video frames from their
+window's first, and HP_BARS_FROM is absolute: they never judged the bars,
+and with the bars off the labels play to 138,323. Workers now count it from
+their first frame (`rng_sync._worker`), and a winner whose own replay gains
+nothing is undone and not taken again at that loss. The bar is the damage:
+16 where PyBoy worked out 15, written at 137,428. At 137,427 the random
+factor is drawn and scales it -- 15 to 15, so the damage changed only at
+137,426, and a write the frame after was scaled over. A draw the frame
+after the damage changed now counts in its run.
+
 Verified means the emulator reproduces the screens under the judge, which
 forgives, besides the three below: colours up to 32 apart taken as one.
 
