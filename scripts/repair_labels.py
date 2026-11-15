@@ -937,6 +937,11 @@ def repair(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.nd
         # A write that gains less than MARGIN, then the narrow beam from
         # where it loses sync: at 22,760 a random byte 160 frames back keeps
         # the girl beside the player, and an A 32 frames earlier talks to her.
+        # Before the beam, a write of a small tier where the first one took
+        # it past the loss, then at the nearest lead: at 135,890 the byte
+        # that paralyses WEEDLE plays 18 frames on, into a shake the video
+        # shows a frame later (a shift of 1, which 40 frames back would land
+        # in the HP bar's drain).
         def complete(partials):
             for p in partials:
                 if search.out_of_time():
@@ -947,16 +952,21 @@ def repair(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.nd
                 if full is not None:
                     search.deadline = search.clock() + (full - search.clock()) / 2
                 prefix = p.what + " + "
-                found = beam(search, m, held_p, onset_p, start, limit, width, depth, window, cap,
-                             frozenset(e[len(prefix):] for e in exclude if e.startswith(prefix)),
-                             avoid)
+                skip = frozenset(e[len(prefix):] for e in exclude if e.startswith(prefix))
+                found = None
+                if cheap:
+                    found = resync(search, m, start, limit, cheap, skip, avoid, small=True,
+                                   later=[], leads=(start - at, RESYNC_LEADS[0]))
+                if found is None:
+                    found = beam(search, m, held_p, onset_p, start, limit, width, depth, window,
+                                 cap, skip, avoid)
                 search.deadline, search.writes = full, kept
                 search.base(m, p.first)
                 if found is not None and found.reach >= at + MARGIN:
                     both = Candidate(prefix + found.what, masks=found.masks,
                                      first=min(p.first, found.first), prior=found.prior,
                                      reach=found.reach)
-                    both.writes = p.writes
+                    both.writes = found.writes if found.writes is not None else p.writes
                     return both
             return None
         return complete

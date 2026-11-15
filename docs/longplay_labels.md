@@ -468,6 +468,17 @@ background at SCX 2. But the window covers the screen (WX 7, WY 0), and
 the text is on its grid. `tile_aligned` now says so, and the labels play
 on to 135,606 unedited.
 
+135,890 (37:45): THUNDERSHOCK paralyses the video's WEEDLE, PyBoy's uses
+STRING SHOT. The side effect is drawn at 135,886, after the HP bar drains
+(the damage, 24, is the only value that keeps the bar); 26 of the 256
+values of hRandomAdd there -- the 10 % -- paralyse it, and play on to
+135,908, short of MARGIN: the shake that follows shows a frame later in
+the video, and a shift of 1 between 135,890 and 135,908 plays to 136,073.
+A write short of MARGIN went only to the beam, which edits buttons. It now
+first gets a write of each small tier (the shift's among them) where it
+took the replay past the loss, then 40 frames before its own loss -- not
+only 40: a shift at 135,868 lands in the drain.
+
 Verified means the emulator reproduces the screens under the judge, which
 forgives, besides the three below: colours up to 32 apart taken as one.
 

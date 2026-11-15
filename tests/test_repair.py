@@ -2016,6 +2016,52 @@ def test_a_shift_moves_the_replay_down_the_video_where_the_game_took_longer():
     assert lost == n and edits[0]["edit"] == "shift 5 @260"
 
 
+class _ParalysisWall(_LateWall):
+    """135,890: THUNDERSHOCK paralyses the video's WEEDLE -- the draw at 250
+    holding 9 here. With that the emulator plays on to 315, short of MARGIN,
+    into the shake, which it shows a frame before the video does: a shift
+    of 1 takes it on -- after 300, as the HP bar drains frame by frame from
+    280 and a video frame skipped there is out of sync."""
+
+    def step(self):
+        from scripts.sync_opening import SHIFT, TEXT_LIMIT
+
+        v = self.e + self.offset
+        k = sum(value for address, value in self.writes.get(v, ()) if address == SHIFT)
+        if k > 0:
+            self.offset += k
+            v += k
+        for address, value in self.writes.get(v, ()):
+            if address != SHIFT:
+                self.memory[address] = value
+        if self.e == 250:
+            self.drawn.append(v)
+            self.memory["para"] = int(self.memory[0xFFD3] == 9)
+        para = self.memory.get("para")
+        shows = self.e + 1 if para and self.e >= 315 else self.e
+        self.e += 1
+        stuck = ((v >= 300 and not para) or (v >= 315 and shows != v)
+                 or (280 <= self.e - 1 < 300 and v != self.e - 1))
+        return v, 1.0, TEXT_LIMIT if stuck else 0
+
+
+def test_a_write_short_of_the_margin_is_completed_by_another_write():
+    from scripts.repair_labels import TIMING, Search, repair
+
+    n = 1000
+    wall = _ParalysisWall()
+    wall.drawn = []
+    search = Search(wall, (0, 0, {0xFFD8: 0, 0xD084: 0, 0xFFD3: 0}), n)
+    masks = np.zeros(n, np.int64)
+    lost = search.base(masks, 0)
+    assert lost == 300 and 250 in search.draws
+    _, lost, edits = repair(search, masks, _held(n), np.zeros((n, 8), np.float32), lost, n,
+                            max_edits=5, max_backtracks=1, max_window=300,
+                            tiers=(((0xFFD3, range(16)),), TIMING))
+    assert lost == n
+    assert edits[0]["edit"].startswith("write FFD3=9 @250 + shift 1 @300"), edits
+
+
 def test_the_shown_tier_writes_the_bag_a_list_shows():
     # 65,192: the video's bag lists POTION x5, TOWN MAP, POKé BALL x10 --
     # bought in the grinding the video cut out.
