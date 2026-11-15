@@ -574,6 +574,16 @@ from the snapshot, 15 frames and not 20, it played to 167,833. A replay
 from a snapshot (in the search or on the sweeps' workers) now counts on
 the run out of sync the recorded path was in there.
 
+181,914 (50:32, Mt. Moon): with that the run played to 181,914, out of the
+Super Nerd's battle by the fossils, where the video's player stands still
+for 90 frames, then turns to him and talks. The IDM reads A and START at
+about 0.8 all through, and the labels hold 3 UPs and 5 STARTs there: PyBoy's
+player walks up, then opens the menu. Each one dropped alone plays a few
+frames on, so the beam took four rounds and 1,270 CPU-s, more than the 600
+the narrow beam gets. An edit now drops every press that starts in a span
+(8 to 256 frames from a press's start): `quiet all 181904x128` plays to the
+next miss, 182,025, found in 43 CPU-s.
+
 Verified means the emulator reproduces the screens under the judge, which
 forgives, besides the three below: colours up to 32 apart taken as one.
 

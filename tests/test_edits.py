@@ -5,7 +5,7 @@ from scripts.edits import LENGTHS, candidates, prior, screen
 from scripts.label_video import TAP_FRAMES
 
 KINDS = ("add", "drop", "start", "end", "length", "split", "swap")
-RIGHT, DOWN, A = (BUTTONS.index(b) for b in ("right", "down", "a"))
+RIGHT, DOWN, A, UP = (BUTTONS.index(b) for b in ("right", "down", "a", "up"))
 
 
 def _probs(n, value=0.5):
@@ -183,6 +183,42 @@ def test_screen_keeps_each_new_start_of_a_press_next_to_the_loss():
             for b in ("a", "up") for t in range(600, lost - 30)]
     kept = {c.what for c in screen(near + fill, 400, lost=lost)}
     assert {c.what for c in near} <= kept
+
+
+def _burst(n, lost):
+    # 181,914 in Mt. Moon: after the Super Nerd's battle the IDM reads A and
+    # START at 0.8 for 100 frames, and the labels hold 3 UPs and 5 STARTs
+    # the video's player never pressed. Each dropped alone plays a few
+    # frames on, so the beam took four rounds and 1,270 CPU-s.
+    start = BUTTONS.index("start")
+    masks = np.zeros(n, np.int64)
+    for k, s, e in ((A, lost - 25, lost - 21), (UP, lost - 16, lost - 15), (start, lost - 16, lost - 11),
+                    (UP, lost - 10, lost - 1), (start, lost - 1, lost + 4), (UP, lost, lost + 6),
+                    (start, lost + 6, lost + 11), (start, lost + 22, lost + 27), (start, lost + 38, lost + 43)):
+        masks[s:e] |= 1 << k
+    return masks
+
+
+def test_a_burst_of_presses_can_all_go_at_once():
+    n, lost = 1200, 900
+    masks = _burst(n, lost)
+    held_p, onset_p = _probs(n)
+    found = {c.what: c for c in candidates(masks, held_p, onset_p, lost, 300)}
+    quiet = found[f"quiet all {lost - 16}x64"]
+    assert quiet.first == lost - 16
+    assert not quiet.masks[lost - 16:].any()
+    assert (quiet.masks[:lost - 16] == masks[:lost - 16]).all()     # the A before it stays
+    assert f"quiet all {lost - 25}x8" not in found                 # one press: a drop already
+
+
+def test_screen_keeps_a_burst_dropped_whole_next_to_the_loss():
+    from scripts.edits import Candidate, _group
+
+    n, lost = 1200, 900
+    held_p, onset_p = _probs(n, 0.8)
+    kept = {c.what for c in screen(candidates(_burst(n, lost), held_p, onset_p, lost, 300), 400, lost=lost)}
+    assert f"quiet all {lost - 16}x64" in kept
+    assert _group(Candidate("quiet all 181898x64")) == ("quiet x64", "all")
 
 
 def test_a_press_shorter_than_a_tap_swaps_into_a_tap_of_the_other_too():

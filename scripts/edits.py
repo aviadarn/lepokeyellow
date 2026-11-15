@@ -4,7 +4,9 @@ of miss, ranked by how plausible the IDM finds each.
 A label is a run of frames with one button held -- a press. An edit adds a
 press, removes one, moves its start or its end (by up to 256 frames either
 way, so a hold the model read as 157 frames can become the tap it was),
-sets its length, splits it in two, or turns it into another button. Nothing
+sets its length, splits it in two, or turns it into another button; or
+every press that starts in a span goes at once (a burst the model read where
+the player pressed nothing). Nothing
 here knows about walking, menus or text: the emulator judges every edit
 (scripts/repair_labels.py), and the IDM only decides which to try first.
 
@@ -28,6 +30,7 @@ GRID = 5
 PEAKS = 6
 SPLITS = 3
 FLOOR = 0.01
+QUIET = (8, 16, 32, 64, 128, 256)   # spans whose presses all go at once
 
 
 class Candidate:
@@ -181,14 +184,29 @@ def candidates(masks: np.ndarray, held_p: np.ndarray, onset_p: np.ndarray, lost:
                         if e - s < TAP_FRAMES:
                             add(f"swap {name}->{other} {s}-{e}x{TAP_FRAMES}", s,
                                 ((k, s, e, False), (j, s, min(s + TAP_FRAMES, n), True)))
+        # Every press starting in a span, of any button: 181,914 in Mt.
+        # Moon, after the Super Nerd's battle, the IDM read A and START at
+        # 0.8 for 100 frames, and 3 UPs and 5 STARTs the video's player
+        # never pressed each played a few frames on alone.
+        presses = sorted((s, e, k) for k in range(8) for s, e in runs(masks, k))
+        dropped: set[tuple] = set()
+        for t in sorted({s for s, _, _ in presses if lo <= s < hi}):
+            for span in QUIET:
+                ops = tuple((k, s, e, False) for s, e, k in presses if t <= s < t + span)
+                if len(ops) >= 2 and ops not in dropped:
+                    dropped.add(ops)
+                    add(f"quiet all {t}x{span}", t, ops)
     return out
 
 
 def _group(c: Candidate) -> tuple[str, str]:
     """(kind, button) of an edit; a swap's target is part of its kind, so
-    no button a press may turn into crowds out another."""
+    no button a press may turn into crowds out another, and so is a quiet
+    span's length: the presses of a burst are not those of its first."""
     kind, rest = c.what.split(" ", 1)
     word = rest.split(" ")[0]
+    if kind == "quiet":
+        return f"{kind} x{rest.rsplit('x', 1)[1]}", word
     return kind, word if kind == "swap" else word.split("->")[0]
 
 
