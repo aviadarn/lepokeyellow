@@ -2455,6 +2455,56 @@ def test_a_draws_kinds_of_outcome_are_each_given_an_edit():
     assert edits[0]["edit"].startswith("write FFD3=") and " + add a " in edits[0]["edit"]
 
 
+def test_a_draws_kinds_go_to_the_edits_before_the_leads_behind_it_are_swept():
+    # 167,637 in Mt. Moon: on the encounter check's draw PyBoy's player
+    # meets a wild POKéMON the video's never does; out of the battle the
+    # labels turn him down a step early, so no value plays further alone,
+    # and the sweeps at leads 80 to 320 took the budget before the kind
+    # without the battle was given the LEFT held a step longer.
+    from scripts.repair_labels import Search, resync
+
+    n = 1000
+    search = Search(_TurnWall(), (0, {0xFFD8: 0, 0xD084: 0, 0xFFD3: 6, 0xFFD4: 0, 0xC1A9: 0,
+                                      0xB0: 0}), n)
+    masks = np.zeros(n, np.int64)
+    lost = search.base(masks, 0)
+    assert lost == 300
+    swept, handed = [], []
+
+    def complete(partials, until=None):
+        handed.extend(p.what for p in partials)
+        return next((p for p in partials if p.what.startswith("write FFD3=")), None)
+
+    found = resync(search, masks, lost, n,
+                   (((0xFFD3, range(256)), (0xFFD4, range(256))), ((0xB0, range(2000)),)),
+                   sweep=lambda *a, **k: swept.append(a[6]) or [], complete=complete)
+    assert found is not None and found.what.endswith("@250")
+    assert swept and min(swept) >= 250
+
+
+def test_a_draws_kinds_that_play_no_further_leave_the_sweeps_half_the_budget():
+    from scripts.repair_labels import Search, resync
+
+    n = 1000
+    now = [0.0]
+    search = Search(_TurnWall(), (0, {0xFFD8: 0, 0xD084: 0, 0xFFD3: 6, 0xFFD4: 0, 0xC1A9: 0,
+                                      0xB0: 0}), n, clock=lambda: now[0])
+    masks = np.zeros(n, np.int64)
+    lost = search.base(masks, 0)
+    search.deadline = 1000.0
+    swept, untils = [], []
+
+    def complete(partials, until=None):
+        untils.append(until)
+        now[0] = until if until is not None else now[0]    # its beams find nothing
+
+    assert resync(search, masks, lost, n,
+                  (((0xFFD3, range(256)), (0xFFD4, range(256))), ((0xB0, range(2000)),)),
+                  sweep=lambda *a, **k: swept.append(a[6]) or [], complete=complete) is None
+    assert untils[0] == 500.0
+    assert min(swept) < 250                  # the leads behind the draw were still swept
+
+
 def test_the_shown_tier_writes_the_members_a_party_menu_lists():
     # 81,221 in Viridian Forest: the video's party menu lists PIDGEY :L6
     # 21/21, the emulator's :L8 26/26 -- the one caught in the forest.

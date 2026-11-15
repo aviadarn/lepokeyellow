@@ -545,6 +545,20 @@ to 190 s each, and the enemy's DVs only help before the turn's damage is
 worked out (154,825), at lead 320. A resync now tries every lead's
 in-process writes before any lead's sweep: found in 611 CPU-s.
 
+167,637 (46:34, Mt. Moon): with that the run played to 167,637, where
+PyBoy's player meets a wild POKéMON on landing a step left (the encounter
+check reads hRandomAdd at 167,633) and the video's walks one more tile
+left, then down onto the ladder. The labels turn him down a step early,
+so out of the battle no value of the random bytes plays a frame further
+alone; the edit alone cannot stop the battle. The draw's kinds of outcome
+(one per way the sprites end up 12 frames on) are what the beam completes,
+but they waited for every lead's sweeps -- the 13 NPCs' delays and the
+party's stats at leads 80 to 320 -- and the 2,400 CPU-s ran out first.
+Each draw's kinds now go to the beam right after that draw's own entry,
+all of them within half of the budget left at the first, the sweeps keeping
+the rest: the kind without the battle takes `swap down->left
+167635-167700 + add down 167641x60` to 167,758, found in 517 CPU-s.
+
 Verified means the emulator reproduces the screens under the judge, which
 forgives, besides the three below: colours up to 32 apart taken as one.
 

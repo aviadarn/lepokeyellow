@@ -912,7 +912,7 @@ def resync(search: Search, masks: np.ndarray, lost: int, limit: int, tiers,
             out.append(found)
         return out
 
-    partial, whole, handed = [], [], set()
+    partial, whole, handed, outcomes, kinds_until = [], [], set(), set(), None
     near = sorted((d for d in search.draws if lost - DRAW_SPAN <= d < lost), reverse=True)[:DRAWS]
     began = onset(search, lost)
     if began is not None:
@@ -999,7 +999,9 @@ def resync(search: Search, masks: np.ndarray, lost: int, limit: int, tiers,
                     return found
                 partial += short(tier, now, ranked, at)
                 if only and complete is not None:
-                    partial += kinds(tier, now, at)
+                    drew = kinds(tier, now, at)
+                    partial += drew
+                    outcomes.update(p.what for p in drew)
                 if (lead == leads[0] and IN_PROCESS < total <= WHOLE_MAX
                         and len(tier) > 1):
                     whole.append((tier, now, ranked, total, snapshot, at))
@@ -1009,6 +1011,23 @@ def resync(search: Search, masks: np.ndarray, lost: int, limit: int, tiers,
                 found = complete(sorted(past, key=lambda c: (-c.reach, c.cost)))
                 if found is not None:
                     return found
+            # ... and each kind of outcome a draw had, before the leads
+            # behind it are swept, all of them in half of what was left at
+            # the first: at 167,637 PyBoy's player meets a wild POKéMON on
+            # the encounter check's draw, the video's walks a step further
+            # left, and only the kind without the battle, given that LEFT
+            # (115 CPU-s), plays on -- the sweeps at leads 80 to 320 took
+            # the budget first.
+            drawn = [p for p in partial if p.what in outcomes and p.what not in handed]
+            if complete is not None and drawn and not search.out_of_time():
+                if kinds_until is None and search.deadline is not None:
+                    kinds_until = search.clock() + (search.deadline - search.clock()) / 2
+                if kinds_until is None or search.clock() < kinds_until:
+                    handed.update(p.what for p in drawn)
+                    found = complete(sorted(drawn, key=lambda c: (-c.reach, c.cost)),
+                                     until=kinds_until)
+                    if found is not None:
+                        return found
     rest = [p for p in partial if p.what not in handed]
     if complete is not None and rest and not search.out_of_time():
         found = complete(sorted(rest, key=lambda c: (-c.reach, c.cost)))
@@ -1069,15 +1088,18 @@ def repair(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.nd
         # that paralyses WEEDLE plays 18 frames on, into a shake the video
         # shows a frame later (a shift of 1, which 40 frames back would land
         # in the HP bar's drain).
-        def complete(partials):
+        # Given `until`, none goes on past that clock.
+        def complete(partials, until=None):
             for p in partials:
-                if search.out_of_time():
+                if search.out_of_time() or (until is not None and search.clock() >= until):
                     return None
                 kept, full = search.writes, search.deadline
                 search.writes = p.writes
                 start = search.base(m, p.first)
                 if full is not None:
                     search.deadline = search.clock() + (full - search.clock()) / 2
+                if until is not None:
+                    search.deadline = until if full is None else min(search.deadline, until)
                 prefix = p.what + " + "
                 skip = frozenset(e[len(prefix):] for e in exclude if e.startswith(prefix))
                 found = None
