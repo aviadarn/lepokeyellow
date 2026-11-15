@@ -380,14 +380,18 @@ def test_beam_finds_a_fix_that_needs_an_edit_which_alone_gains_nothing():
 
 class _HiddenChoice:
     """137,123: a battle's "Bring out which POKéMON?". The video's player
-    moves the cursor DOWN (by 257) and takes PIDGEY with A (278-283); the
-    labels have no DOWN, and B with the A, which cancels. Without the DOWN
-    the cursor is off on 260-271 -- 12 frames, forgiven, under 1 % of the
-    screen; the choice shows only from 400 ("PIKACHU enough!"). An A alone
-    there picks PIKACHU, off from 285 ("is already out!")."""
+    moves the cursor DOWN (by 257, held 2 frames or more) and takes PIDGEY
+    with A (278-283); the labels have a 1-frame UP at 250, and B with the
+    A, which cancels. Without the DOWN the cursor is off on 260-271 -- 12
+    frames, forgiven, under 1 % of the screen; the choice shows only from
+    400 ("PIKACHU enough!"), two frames off at 385 forgiven before it. An A
+    alone there picks PIKACHU, off from 285 ("is already out!"). With
+    `lure`, an A on 390-399 plays 7 frames further (137,130), and one on
+    290-299 brings 300-339 a little nearer the video, more in share than the
+    DOWN does (136,835: the screens' part 46 frames later)."""
 
-    def __init__(self):
-        self.e, self.offset, self.masks = 0, 0, None
+    def __init__(self, lure=False):
+        self.e, self.offset, self.masks, self.lure = 0, 0, None, lure
 
     def save(self):
         return self.e
@@ -401,30 +405,60 @@ class _HiddenChoice:
         v = self.e
         self.e += 1
         m = self.masks
-        down = bool((m[240:258] & (1 << BUTTONS.index("down"))).any())
+        down = np.count_nonzero(m[240:258] & (1 << BUTTONS.index("down"))) >= 2
         took = bool((m[278:284] & A).any()) and not (m[278:284] & (1 << BUTTONS.index("b"))).any()
-        if 260 <= v < 272 and not down:
+        if (260 <= v < 272 and not down) or 385 <= v < 387:
             return v, 0.998, TEXT_LIMIT
+        if self.lure and 300 <= v < 340 and not (m[290:300] & A).any():
+            return v, 0.995, 0
         if (v >= 285 and took and not down) or (v >= 400 and not (took and down)):
-            return v, 0.9, None
+            if not (self.lure and v < 407 and (m[390:400] & A).any()):
+                return v, 0.9, None
         return v, 1.0, 0
 
 
 def test_beam_counts_a_forgiven_difference_well_before_the_loss_as_nearer():
     # The DOWN alone plays no further, but it ends the cursor's forgiven
     # difference 130 frames before the loss: the beam must keep it and
-    # drop the B in the next round.
+    # drop the B in the next round. The IDM is sure of no DOWN: the UP it
+    # saw is where it comes from.
     from scripts.repair_labels import MARGIN, Search, beam
 
     n = 1000
     decoded = np.zeros(n, np.int64)
+    decoded[250] = 1 << BUTTONS.index("up")
     decoded[278:284] = A | 1 << BUTTONS.index("b")
+    held = _held(n)
+    held[:, BUTTONS.index("down")] = 0.01
+    held[250, BUTTONS.index("up")] = 0.9
     search = Search(_HiddenChoice(), 0, n)
     lost = search.base(decoded, 0)
     assert lost == 400
-    found = beam(search, decoded, _held(n), np.zeros((n, 8), np.float32), lost, n)
+    found = beam(search, decoded, held, np.zeros((n, 8), np.float32), lost, n)
     assert found is not None and found.reach >= lost + MARGIN
     assert "down" in found.what, found.what
+
+
+def test_beam_keeps_the_set_nearest_the_video_beside_sets_a_few_frames_further():
+    # 137,123: A presses at the loss play 7 frames on and took every place
+    # in the beam; the DOWN, nearer the video before the loss, got none.
+    from scripts.repair_labels import MARGIN, Search, beam
+
+    n = 1000
+    decoded = np.zeros(n, np.int64)
+    decoded[250] = 1 << BUTTONS.index("up")
+    decoded[278:284] = A | 1 << BUTTONS.index("b")
+    held = _held(n)
+    held[:, BUTTONS.index("down")] = 0.01
+    held[250, BUTTONS.index("up")] = 0.9
+    search = Search(_HiddenChoice(lure=True), 0, n)
+    lost = search.base(decoded, 0)
+    assert lost == 400
+    found = beam(search, decoded, held, np.zeros((n, 8), np.float32), lost, n)
+    assert found is not None and found.reach >= lost + MARGIN
+    # From the DOWN in the next round, not after a round on the As (each
+    # took 300 s there).
+    assert "down" in found.what and "add a" not in found.what, found.what
 
 
 def test_verified_reach_comes_from_a_fresh_replay():

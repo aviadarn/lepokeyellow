@@ -166,3 +166,18 @@ def test_screen_keeps_a_tap_at_every_start_across_the_band_next_to_the_loss():
             for b in ("a", "up") for t in range(600, lost - 30)]
     kept = {c.what for c in screen(near + fill, 400, lost=lost)}
     assert {f"add b {t}" for t in range(lost - 25, lost, 5)} <= kept
+
+
+def test_a_press_shorter_than_a_tap_swaps_into_a_tap_of_the_other_too():
+    # 137,123: the IDM's 1-frame UP where the video's cursor goes down, and
+    # a 1-frame DOWN the game does not read.
+    up = BUTTONS.index("up")
+    n = 400
+    masks = np.zeros(n, np.int64)
+    masks[200] = 1 << up
+    held_p, onset_p = _probs(n)
+    found = {c.what: c for c in candidates(masks, held_p, onset_p, 260, 100)}
+    assert "swap up->down 200-201" in found
+    tap = found[f"swap up->down 200-201x{TAP_FRAMES}"]
+    assert np.flatnonzero(tap.masks >> DOWN & 1).tolist() == list(range(200, 200 + TAP_FRAMES))
+    assert not (tap.masks >> up & 1).any() and tap.first == 200

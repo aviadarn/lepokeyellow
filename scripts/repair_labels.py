@@ -47,9 +47,9 @@ import numpy as np
 from poke.synth import BUTTONS
 from poke.video import Snapper
 from scripts.edits import Candidate, _group, _peaks, _set, candidates, runs, screen  # noqa: F401
-from scripts.sync_opening import (ROM, SHIFT, TEXT_SLACK, Replayer, VideoWindow, align, anchored,
-                                  boot, find_anchor, in_sync, release_carried, rows_from_writes,
-                                  video_frames, writes_from_rows)
+from scripts.sync_opening import (ROM, SHIFT, SYNC_SHARE, TEXT_LIMIT, TEXT_SLACK, Replayer,
+                                  VideoWindow, align, anchored, boot, find_anchor, in_sync,
+                                  release_carried, rows_from_writes, video_frames, writes_from_rows)
 
 RUN = 20
 HORIZON = 600
@@ -408,17 +408,20 @@ IN_PROCESS = 1000   # tiers this small are searched here, larger ones on workers
 WHOLE_MAX = 65_536  # ... and swept whole only up to this many combinations
 
 
+def frame_cost(share: float, text: int | None) -> float:
+    """How far a frame is from the video: the share of it that differs,
+    and, where its text does (a letter, a cursor), as much again as a frame
+    just out of sync on its share -- at 137,123 the cursor on the wrong
+    POKéMON is 0.2 % of the screen."""
+    return 1.0 - share + (1.0 - SYNC_SHARE if text is not None and text >= TEXT_LIMIT else 0.0)
+
+
 def forgiven(search: "Search", lost: int, back: int) -> int | None:
-    """The first frame of the last run out of sync on the recorded path
-    within `back` frames before `lost` -- a run the judge forgave; None if
-    there is none."""
-    out = search.unsynced
-    last = max((v for v in out if lost - back <= v < lost), default=None)
-    if last is None:
-        return None
-    while last - 1 in out and last - 1 >= lost - back:
-        last -= 1
-    return last
+    """The first frame out of sync on the recorded path within `back`
+    frames before `lost` -- in a run the judge forgave; None if there is
+    none. The first, not the last run's: at 137,123 two frames are off at
+    137,119, the cursor's 11 at 136,972."""
+    return min((v for v in search.unsynced if lost - back <= v < lost), default=None)
 
 
 def children_cpu() -> float:
@@ -452,11 +455,13 @@ class Search:
         # a candidate whose state equals it again will play exactly as it
         # did, so its reach is the path's.
         self.keys: dict[int, bytes] = {}
-        # ... and how far each of its frames was from the video (1 - share).
+        # ... and how far each of its frames was from the video (`frame_cost`).
         self.base_cost: dict[int, float] = {}
         # ... and which were out of sync, the judge forgiving all before the loss.
         self.unsynced: set[int] = set()
         self.last_cost = 0.0
+        # ... and the part of it before the loss a replay was measured against.
+        self.last_before = 0.0
         # Video frames the recorded path drew a random number on.
         self.draws: set[int] = set()
         # ... and worked a move's damage out on (wDamage changed).
@@ -480,19 +485,23 @@ class Search:
         before `rejoin_reach`, a state equal to the recorded path's returns
         `rejoin_reach` at once (checked for REJOIN frames). With `cost_from`,
         `last_cost` is how far the frames from there on were from the video,
-        the recorded path's figures standing in for frames not replayed."""
+        the recorded path's figures standing in for frames not replayed, and
+        `last_before` the part of it on frames before `rejoin_reach` (the
+        loss): the same frames whatever the replay's reach."""
         self.rep.load(snapshot)
         self.rep.masks = masks
         self.rep.writes = self.writes if writes is None else writes
         keyed = hasattr(self.rep, "state_key")
         bad, first_bad = 0, None
-        cost, started = 0.0, False
+        cost, before, started = 0.0, 0.0, False
+        until = math.inf if rejoin_reach is None else rejoin_reach
 
         def done(v_end: int, rejoined_at: int | None = None) -> int:
-            total = cost
+            total, near = cost, before
             if rejoined_at is not None:
                 total += sum(c for u, c in self.base_cost.items() if u > rejoined_at)
-            self.last_cost = total
+                near += sum(c for u, c in self.base_cost.items() if rejoined_at < u < until)
+            self.last_cost, self.last_before = total, near
             return v_end
 
         while True:
@@ -525,10 +534,14 @@ class Search:
             if cost_from is not None and v >= cost_from:
                 if not started and v > cost_from:
                     cost += sum(self.base_cost.get(u, 0.0) for u in range(cost_from, v))
+                    before += sum(self.base_cost.get(u, 0.0)
+                                  for u in range(cost_from, int(min(v, until))))
                 started = True
-                cost += 1.0 - share
+                cost += frame_cost(share, text)
+                if v < until:
+                    before += frame_cost(share, text)
             if record:
-                self.base_cost[v] = 1.0 - share
+                self.base_cost[v] = frame_cost(share, text)
                 if not in_sync(share, text):
                     self.unsynced.add(v)
                 if keyed:
@@ -597,7 +610,7 @@ def beam(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.ndar
     # fainted ahead of the video's, the frames between forgiven.
     began = onset(search, lost)
     also = None if began is None else (began - ONSET_BEFORE, began + ONSET_AFTER)
-    # Nearness counts from COST_SPAN before the loss, or from the last
+    # Nearness counts from COST_SPAN before the loss, or from the first
     # difference the judge forgave in the window: at 137,123 the cursor is
     # off for 11 frames on "Bring out which POKéMON?" (under 1 % of the
     # screen), 140 frames before PIKACHU comes back where PyBoy's B
@@ -606,6 +619,7 @@ def beam(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.ndar
     cost_from = lost - COST_SPAN if since is None else min(lost - COST_SPAN, since)
     root = Candidate("", masks=masks, first=lost, prior=0.0, reach=lost)
     root.cost = sum(c for u, c in search.base_cost.items() if u >= cost_from)
+    root.before = sum(c for u, c in search.base_cost.items() if cost_from <= u < lost)
     frontier = [root]
     best, seen = None, set()
     nearest, neutral = root.cost, 0
@@ -632,7 +646,7 @@ def beam(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.ndar
                 differ = np.flatnonzero(edited != masks)
                 last = int(differ[-1]) if differ.size else None
                 child.reach = search.reach(edited, first, lost, stop, last, cost_from=cost_from)
-                child.cost = search.last_cost
+                child.cost, child.before = search.last_cost, search.last_before
                 if child.reach == avoid:
                     continue
                 if child.reach >= stop:
@@ -662,6 +676,15 @@ def beam(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.ndar
             break
         nearest = min(nearest, top.cost)
         frontier = children[:width]
+        # A place, first, for the set nearest the video before the loss when
+        # none in the beam is as near: at 137,123 A presses at the loss
+        # played 7 frames on and took every place, and the DOWN that puts the
+        # cursor on PIDGEY -- no further -- never got the drop of the B.
+        level = [c for c in children if c.reach >= lost]
+        if level:
+            close = min(level, key=lambda c: (c.before, -c.reach))
+            if close.before < min(c.before for c in frontier) - COST_EPS:
+                frontier = [close] + children[:width - 1]
         if best.reach >= lost + MARGIN:
             # Enough to take: more rounds only cost time, and the repair
             # goes on from the new loss of sync anyway.

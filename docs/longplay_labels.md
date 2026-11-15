@@ -488,8 +488,19 @@ cursor is off on 136,972-136,982 -- forgiven, and under 1 % of the screen
 -- 140 frames before the difference shows; DOWN at 136,960 alone plays no
 further, nor nearer over the COST_SPAN before the loss, and dropping the B
 alone takes PIKACHU ("is already out!"). Together they play to 137,685.
-The beam now counts nearness from the last run out of sync the judge
-forgave in its window, when that is further back than COST_SPAN.
+The first fix (73c4bce) counted nearness from the last run out of sync the
+judge forgave in the window: here two frames at 137,119, so no further back
+than COST_SPAN, and the run stuck again. Four changes found it, offline in
+354 CPU-s before the chain went on:
+- nearness counts from the first frame out of sync in the window (136,882);
+- a swap of a press shorter than a tap also makes the other button a tap
+  (the DOWN's own add had a prior of -22.6, screened out);
+- a frame whose text is off costs as much again as one just out of sync on
+  its share (`frame_cost`), where the share alone made an A at 136,835 that
+  fixes a screen's part nearer than the cursor on PIDGEY;
+- the beam keeps a place, first, for the set nearest the video before the
+  loss when none of the furthest is as near -- A presses at the loss played
+  7 frames on and took every place, each round 300 s.
 
 Verified means the emulator reproduces the screens under the judge, which
 forgives, besides the three below: colours up to 32 apart taken as one.

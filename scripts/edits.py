@@ -175,6 +175,12 @@ def candidates(masks: np.ndarray, held_p: np.ndarray, onset_p: np.ndarray, lost:
                 for j, other in enumerate(BUTTONS):
                     if j != k:
                         add(f"swap {name}->{other} {s}-{e}", s, ((k, s, e, False), (j, s, e, True)))
+                        # A press shorter than a tap the game may not read:
+                        # also the other button's tap (137,123: the IDM's
+                        # 1-frame UP where the cursor goes down).
+                        if e - s < TAP_FRAMES:
+                            add(f"swap {name}->{other} {s}-{e}x{TAP_FRAMES}", s,
+                                ((k, s, e, False), (j, s, min(s + TAP_FRAMES, n), True)))
     return out
 
 
