@@ -173,6 +173,49 @@ def test_a_level_up_the_video_shows_gets_the_exp_and_stat_exp_it_needs():
 
 
 @pytest.mark.skipif(not ROM.exists(), reason="needs the ROM")
+def test_a_level_up_no_stat_exp_shows_with_its_dvs_gets_the_dvs_that_do():
+    # 141,844: the video's PIDGEY grows to level 16 with 38/41, ATTACK 24,
+    # DEFENSE 21, SPEED 26, SPECIAL 19. The chain's (DVs 19 55, a switch's
+    # write) has an HP DV of 15: 44 at :L16 with the stat exp it has, and
+    # stat exp only grows. One DV changed, the least that lets every stat
+    # shown be met, and the stat exp each then needs.
+    from poke.party import _exp, _base, _stat, levelup_writes, species_by_name
+    from poke.symbols import load
+
+    rom, symbols = ROM.read_bytes(), load()
+    slot, mon = 1, symbols["wPartyMon1"][1] + 44
+    memory = np.zeros(0x10000, np.uint8)
+    memory[mon] = species_by_name(rom, symbols)["PIDGEY"]
+    memory[mon + 1:mon + 3] = (0, 36)
+    memory[mon + 3] = memory[mon + 33] = 15
+    memory[mon + 14:mon + 17] = (0, 9, 0xDB)                    # 2523 EXP
+    memory[mon + 17:mon + 27] = (0, 185, 0, 105, 0, 175, 0, 155, 0, 90)
+    memory[mon + 27:mon + 29] = (0x19, 0x55)
+    memory[mon + 34:mon + 36] = (0, 39)
+    memory[symbols["wIsInBattle"][1]], memory[symbols["wPlayerMonNumber"][1]] = 1, slot
+    base = _base(rom, symbols, int(memory[mon]))
+    assert _stat(base[1], 15, 185, 16, hp=True) == 44
+
+    shown = {"attack": 24, "defense": 21, "speed": 26, "special": 19}
+    writes = dict(levelup_writes(memory, rom, symbols, slot, level=16, max_hp=41, stats=shown))
+    after = memory.copy()
+    for at, value in writes.items():
+        after[at] = value
+    word = lambda at: int(after[at]) << 8 | int(after[at + 1])  # noqa: E731
+    dvs = tuple(int(d) for d in (after[mon + 27] >> 4, after[mon + 27] & 15,
+                                 after[mon + 28] >> 4, after[mon + 28] & 15))
+    assert sum(a != b for a, b in zip(dvs, (1, 9, 5, 5))) == 1
+    hp_dv = (dvs[0] & 1) << 3 | (dvs[1] & 1) << 2 | (dvs[2] & 1) << 1 | dvs[3] & 1
+    assert _stat(base[1], hp_dv, word(mon + 17), 16, hp=True) == 41
+    for k, name in enumerate(("attack", "defense", "speed", "special")):
+        assert _stat(base[2 + k], int(dvs[k]), word(mon + 19 + 2 * k), 16) == shown[name], name
+    assert all(word(mon + 17 + 2 * k) >= old for k, old in enumerate((185, 105, 175, 155, 90)))
+    assert int(after[mon + 14]) << 16 | word(mon + 15) == _exp(base[19], 16)
+    assert (writes[symbols["wBattleMonDVs"][1]], writes[symbols["wBattleMonDVs"][1] + 1]) == (
+        after[mon + 27], after[mon + 28])
+
+
+@pytest.mark.skipif(not ROM.exists(), reason="needs the ROM")
 def test_a_level_up_window_gets_the_dvs_that_show_its_stats():
     # 85,864: "NIDORAN♀ grew to level 3!" lists ATTACK 8, DEFENSE 8, SPEED 8,
     # SPECIAL 8; the chain's (DVs E0 D9, caught in it) has SPECIAL 7. Its

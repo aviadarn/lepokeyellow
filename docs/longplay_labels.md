@@ -515,6 +515,16 @@ factor is drawn and scales it -- 15 to 15, so the damage changed only at
 137,426, and a write the frame after was scaled over. A draw the frame
 after the damage changed now counts in its run.
 
+141,844 (39:24): with those the run played to 141,844, where the video's
+PIDGEY grows to level 16 after "PIDGEY gained 138 EXP. Points!" and the
+emulator's, 12 EXP short, does not. The shown tier wrote the EXP, but the
+level-up made 41/44 where the video's shows 38/41: the chain's PIDGEY has
+DVs 19 55 from a switch's write, an HP DV of 15, and that gives 44 at :L16
+with no stat exp at all. Stat exp only grows, so where none gives every
+stat the box and the "grew to level 16!" window show, the level-up write
+now changes the fewest DVs that let it (the ATTACK DV, to an even one),
+then adds the least stat exp; it plays to 142,178.
+
 Verified means the emulator reproduces the screens under the judge, which
 forgives, besides the three below: colours up to 32 apart taken as one.
 

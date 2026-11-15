@@ -321,26 +321,48 @@ def levelup_writes(memory, rom: bytes, symbols, slot: int, level: int, max_hp: i
     raised to the level's least, if below it; each stat shown (max HP in the
     box after it, the others in the window "grew to level N!" lists) gets
     the least stat experience, no less than the member's, that gives it with
-    its DVs. The game's own level-up then makes the stats, HP and moves."""
+    its DVs -- or, where no stat experience gives every stat shown with
+    them, with the fewest DVs changed that let it, then the least stat
+    experience added, then the nearest (141,844: PIDGEY's HP DV of 15, a
+    switch's write, makes 44 at :L16 where the video's shows 41); in a
+    battle, the battle's copy of the DVs too. The game's own level-up then
+    makes the stats, HP and moves."""
     mon = symbols["wPartyMon1"][1] + slot * MON_BYTES
     base = _base(rom, symbols, int(memory[mon]))
     word = lambda at: int(memory[at]) << 8 | int(memory[at + 1])     # noqa: E731
-    attack, defense = int(memory[mon + 27]) >> 4, int(memory[mon + 27]) & 15
-    speed, special = int(memory[mon + 28]) >> 4, int(memory[mon + 28]) & 15
-    dvs = {"hp": (attack & 1) << 3 | (defense & 1) << 2 | (speed & 1) << 1 | special & 1,
-           "attack": attack, "defense": defense, "speed": speed, "special": special}
+    old = (int(memory[mon + 27]) >> 4, int(memory[mon + 27]) & 15,
+           int(memory[mon + 28]) >> 4, int(memory[mon + 28]) & 15)
     out = []
     exp = int(memory[mon + 14]) << 16 | word(mon + 15)
     least = _exp(base[19], level)
     if exp < least:
         out += [(mon + 14, least >> 16), (mon + 15, least >> 8 & 255), (mon + 16, least & 255)]
     shown = {"hp": max_hp, **(stats or {})}
-    for k, stat in enumerate(("hp", "attack", "defense", "speed", "special")):
-        if stat not in shown:
-            continue
-        at = mon + 17 + 2 * k
-        need = _least_stat_exp(base[1 + k], dvs[stat], word(at), level, shown[stat], stat == "hp")
-        if need is not None and need != word(at):
+    names = ("hp", "attack", "defense", "speed", "special")
+    have = [word(mon + 17 + 2 * k) for k in range(5)]
+    # The stat exp each stat needs with each DV: its own where not shown.
+    needs = [[_least_stat_exp(base[1 + k], d, have[k], level, shown[name], k == 0)
+              if name in shown else have[k] for d in range(16)] for k, name in enumerate(names)]
+
+    def plan(d):
+        hp = (d[0] & 1) << 3 | (d[1] & 1) << 2 | (d[2] & 1) << 1 | d[3] & 1
+        return [needs[0][hp]] + [needs[1 + k][d[k]] for k in range(4)]
+
+    dvs = old
+    if None in plan(old):
+        fits = [d for d in itertools.product(range(16), repeat=4) if None not in plan(d)]
+        if fits:
+            dvs = min(fits, key=lambda d: (sum(a != b for a, b in zip(d, old)),
+                                           sum(n - h for n, h in zip(plan(d), have)),
+                                           sum(abs(a - b) for a, b in zip(d, old))))
+    if dvs != old:
+        pair = (dvs[0] << 4 | dvs[1], dvs[2] << 4 | dvs[3])
+        out += [(mon + 27, pair[0]), (mon + 28, pair[1])]
+        if memory[symbols["wIsInBattle"][1]] and memory[symbols["wPlayerMonNumber"][1]] == slot:
+            out += [(symbols["wBattleMonDVs"][1] + i, pair[i]) for i in range(2)]
+    for k, need in enumerate(plan(dvs)):
+        if need is not None and need != have[k]:
+            at = mon + 17 + 2 * k
             out += [(at, need >> 8), (at + 1, need & 255)]
     return out
 
