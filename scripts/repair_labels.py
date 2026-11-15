@@ -103,6 +103,50 @@ def ENEMY_STATS(memory) -> tuple:
             *((ENEMY_STATS_AT + 2 * k + 1, range(256)) for k in range(4)))
 
 
+ENEMY_HP, ENEMY_DVS_AT, ENEMY_MAX_HP, ENEMY_BASE_STATS = 0xCFE5, 0xCFF0, 0xCFF3, 0xD001
+# wEnemyMonHP, wEnemyMonDVs, wEnemyMonMaxHP, wEnemyMonBaseStats
+ENEMY_UNMODIFIED_MAX_HP, ENEMY_STAT_MODS = 0xCD24, 0xCD2E
+# wEnemyMonUnmodifiedMaxHP (the stats follow), wEnemyMonStatMods
+NO_MOD = 7
+
+
+def ENEMY_DVS(memory) -> tuple:
+    """In a battle while the enemy's HP is full and its stats unmodified,
+    its DVs and what they make -- max HP (and HP), attack, defense, speed
+    and special, and the unmodified copies -- as one register, each value a
+    whole set: one set of DVs for each set of stats they make at its level,
+    fewest changed from the emulator's first, at most IN_PROCESS. The DVs
+    rolled at the encounter decide them together, and a full bar hides the
+    max HP until the first hit: at 154,990 the video's PARAS, under TACKLE,
+    shows 35 pixels no HP of the emulator's max 28 gives, and the max HP
+    and the DEFENSE that takes TACKLE's damage, each written alone, play no
+    further."""
+    from poke.party import _stat
+
+    word = lambda at: int(memory[at]) << 8 | int(memory[at + 1])     # noqa: E731
+    if (not memory[IN_BATTLE] or word(ENEMY_HP) != word(ENEMY_MAX_HP)
+            or any(memory[ENEMY_STAT_MODS + k] != NO_MOD for k in range(4))):
+        return ()
+    base, level = [int(memory[ENEMY_BASE_STATS + k]) for k in range(5)], int(memory[ENEMY_LEVEL])
+    now = (int(memory[ENEMY_DVS_AT]) >> 4, int(memory[ENEMY_DVS_AT]) & 15,
+           int(memory[ENEMY_DVS_AT + 1]) >> 4, int(memory[ENEMY_DVS_AT + 1]) & 15)
+    sets: dict[tuple, tuple] = {}
+    for dvs in sorted(itertools.product(range(16), repeat=4), key=lambda d: (
+            sum(a != b for a, b in zip(d, now)), sum(abs(a - b) for a, b in zip(d, now)))):
+        hp = (dvs[0] & 1) << 3 | (dvs[1] & 1) << 2 | (dvs[2] & 1) << 1 | dvs[3] & 1
+        stats = (_stat(base[0], hp, 0, level, hp=True),
+                 *(_stat(base[1 + k], dvs[k], 0, level) for k in range(4)))
+        sets.setdefault(stats, dvs)
+    addresses = (ENEMY_DVS_AT, ENEMY_DVS_AT + 1, ENEMY_HP, ENEMY_HP + 1,
+                 *range(ENEMY_MAX_HP, ENEMY_MAX_HP + 10),
+                 *range(ENEMY_UNMODIFIED_MAX_HP, ENEMY_UNMODIFIED_MAX_HP + 10))
+    values = []
+    for stats, dvs in list(sets.items())[:IN_PROCESS]:
+        words = [b for s in stats for b in (s >> 8, s & 255)]
+        values.append((dvs[0] << 4 | dvs[1], dvs[2] << 4 | dvs[3], *words[:2], *words, *words))
+    return ((addresses, tuple(values)),)
+
+
 SPRITE_PICTURES, SPRITE_MOVEMENTS, SPRITE_DELAYS = 0xC100, 0xC206, 0xC208
 # x#SPRITESTATEDATA1_PICTUREID, x#SPRITESTATEDATA2_MOVEMENTBYTE1, _MOVEMENTDELAY
 RANDOM_MOVEMENTS, PIKACHU_SPRITE = (0xFE, 0xFF), 15     # WALK, STAY; PIKACHU_SPRITE_INDEX
@@ -341,7 +385,8 @@ class _After:
 
 TIERS = {"tile": TILE_ANIMATION, "menu": MENU_CURSOR, "badges": BADGES, "random": RANDOM,
          "shift": TIMING,
-         "dvs": PARTY_DVS, "enemy": ENEMY_STATS, "pikachu": PIKACHU, "npc": NPC_DELAYS,
+         "dvs": PARTY_DVS, "enemy": ENEMY_STATS, "enemydvs": ENEMY_DVS, "pikachu": PIKACHU,
+         "npc": NPC_DELAYS,
          # Made in main, from the video and the ROM's font.
          "shown": Shown}
 # Frames before the loss a write goes in: just before it, and further back,
@@ -698,7 +743,8 @@ def beam(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.ndar
 
 def parse_tiers(text: str) -> tuple:
     """`--resync`: tier names, comma separated (tile, menu, badges, random, shift, npc,
-    dvs, enemy, pikachu, shown), or none. `shown` comes back as the class, for main to make."""
+    dvs, enemy, enemydvs, pikachu, shown), or none. `shown` comes back as the class,
+    for main to make."""
     if text.strip() in ("", "none"):
         return ()
     names = [t.strip() for t in text.split(",")]
@@ -708,9 +754,11 @@ def parse_tiers(text: str) -> tuple:
     return tuple(TIERS[t] for t in names)
 
 
-def _read(memory, address: int) -> int:
+def _read(memory, address):
     """A byte of the emulator's memory; 0 where a fake's has none, and for
-    SHIFT, which is none."""
+    SHIFT, which is none. A joint register's addresses, a byte each."""
+    if isinstance(address, tuple):
+        return tuple(_read(memory, a) for a in address)
     if address == SHIFT:
         return 0
     try:
@@ -720,9 +768,21 @@ def _read(memory, address: int) -> int:
 
 
 def _with(writes: dict, frame: int, pairs) -> dict:
-    out = dict(writes)
-    out[frame] = out.get(frame, ()) + tuple(pairs)
+    """`writes` and `pairs` at `frame`; a joint register's value, one to
+    each of its addresses."""
+    out, flat = dict(writes), []
+    for address, value in pairs:
+        flat += zip(address, value) if isinstance(address, tuple) else [(address, value)]
+    out[frame] = out.get(frame, ()) + tuple(flat)
     return out
+
+
+def _name(address) -> str:
+    return "+".join(f"{a:04X}" for a in address) if isinstance(address, tuple) else f"{address:04X}"
+
+
+def _value(value) -> str:
+    return "/".join(str(v) for v in value) if isinstance(value, tuple) else str(value)
 
 
 def resync(search: Search, masks: np.ndarray, lost: int, limit: int, tiers,
@@ -775,13 +835,15 @@ def resync(search: Search, masks: np.ndarray, lost: int, limit: int, tiers,
     def write(tier, combo, at):
         if tier == TIMING:
             return f"shift {combo[0]} @{at}"
-        return "write " + " ".join(f"{a:04X}={v}" for (a, _), v in zip(tier, combo)) + f" @{at}"
+        return ("write " + " ".join(f"{_name(a)}={_value(v)}" for (a, _), v in zip(tier, combo))
+                + f" @{at}")
 
     def change(combo, now):
-        return sum(abs(v - c) for v, c in zip(combo, now))
+        return sum(sum(abs(x - y) for x, y in zip(v, c)) if isinstance(v, tuple) else abs(v - c)
+                   for v, c in zip(combo, now))
 
     def pick(tier, now, ranked, total, started, at):
-        print(f"  resync {' '.join(f'{a:04X}' for a, _ in tier)} @{at}: {len(ranked)} of "
+        print(f"  resync {' '.join(_name(a) for a, _ in tier)} @{at}: {len(ranked)} of "
               f"{total} values tried, furthest {max((r for r, _ in ranked), default=None)} "
               f"(lost {lost}), {time.time() - started:.0f}s", flush=True)
         best = None
@@ -857,14 +919,17 @@ def resync(search: Search, masks: np.ndarray, lost: int, limit: int, tiers,
         near += sorted((d for d in search.draws
                         if began - ONSET_BEFORE <= d <= began + ONSET_AFTER and d < lost),
                        key=lambda d: abs(d - began))[:DRAWS]
-    # The end of each run of frames the game worked damage out on.
-    worked = sorted((d + 1 for d in search.worked if d + 1 not in search.worked and d + 1 < lost),
-                    reverse=True)[:WORKED]
+    # The end of each run of frames the game worked damage out on, no
+    # further back than the deepest lead (154,990: the battle before's, 9,168
+    # frames back, took 1,641 of the wall's 2,400 CPU-s).
+    deepest = lost - RESYNC_LEADS[-1]
+    worked = sorted((d + 1 for d in search.worked
+                     if d + 1 not in search.worked and deepest <= d + 1 < lost), reverse=True)[:WORKED]
     # ... and the draws its turn made by the start of each: the enemy's move
     # is picked as the turn starts, its damage worked out after the "used"
     # text (129,568: CATERPIE's TACKLE, drawn 313 frames before it shows).
-    for start in sorted((d for d in search.worked if d - 1 not in search.worked and d < lost),
-                        reverse=True)[:WORKED]:
+    for start in sorted((d for d in search.worked
+                         if d - 1 not in search.worked and deepest <= d < lost), reverse=True)[:WORKED]:
         near += sorted((d for d in search.draws if start - DRAW_SPAN <= d <= start),
                        reverse=True)[:DRAWS]
     # (lead, the registers alone written there; all where empty)
@@ -1351,11 +1416,13 @@ def main() -> None:
     parser.add_argument("--cap", type=int, default=400, help="edits tried per member per round")
     # The enemy's before the party's DVs: in a battle its values are what the
     # turns show, and with three members the DVs are six registers (82,129).
-    parser.add_argument("--resync", default="tile,random,npc,enemy,dvs,pikachu,shown,shift",
+    parser.add_argument("--resync",
+                        default="tile,random,npc,enemy,enemydvs,dvs,pikachu,shown,shift",
                         help="hidden-state tiers to try where no edit helps: tile, menu, badges, "
                              "random, shift (frames the video's game took longer), "
                              "npc (when each NPC steps next), dvs (the party's), enemy "
-                             "(its stats, in a battle), pikachu "
+                             "(its stats, in a battle), enemydvs (its DVs and the stats "
+                             "and max HP they make, while its bar is full), pikachu "
                              "(its happiness and mood), shown (the levels, HP, level-ups and bag "
                              "the screens show: a cut in the video), or none")
     parser.add_argument("--rebuild", action="store_true",

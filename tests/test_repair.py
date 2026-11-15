@@ -1123,6 +1123,75 @@ def test_the_enemy_tier_has_the_damage_in_flight():
     assert ENEMY_STATS({0xD056: 1})[0] == (0xD0D7, range(256))    # swept first
 
 
+def test_the_enemy_dvs_tier_is_each_stat_set_its_dvs_make_while_its_bar_is_full():
+    # 154,990 in Mt. Moon: the video's PARAS (:L11) drops to 35 pixels under
+    # TACKLE, the emulator's to 36: no HP gives 35 of the emulator's max 28
+    # (DVs 88 A1). Its DVs, rolled at the encounter, make the max HP the
+    # full bar hides and the DEFENSE that takes TACKLE's damage together:
+    # each written alone plays no further. One register, each value a whole
+    # set: max HP 31, ATTACK 20, DEFENSE 19 plays 185 frames on.
+    from poke.party import _stat
+    from scripts.repair_labels import ENEMY_DVS, IN_PROCESS, parse_tiers
+
+    memory = np.zeros(0x10000, np.uint8)
+    memory[0xD056] = 1                                      # wIsInBattle
+    memory[0xD001:0xD006] = (35, 70, 55, 25, 55)            # wEnemyMonBaseStats: PARAS
+    memory[0xCFF2] = 11                                     # wEnemyMonLevel
+    memory[0xCFF0:0xCFF2] = (0x88, 0xA1)                    # wEnemyMonDVs
+    memory[0xCFE5:0xCFE7] = memory[0xCFF3:0xCFF5] = (0, 28)  # wEnemyMonHP, wEnemyMonMaxHP
+    memory[0xCD2E:0xCD34] = 7                               # wEnemyMonStatMods: none
+    assert parse_tiers("enemydvs") == (ENEMY_DVS,)
+    (addresses, values), = ENEMY_DVS(memory)
+    # 1,280 sets at :L11, the nearest IN_PROCESS kept.
+    assert len(values) == min(1280, IN_PROCESS) and len(set(values)) == len(values)
+    word = lambda s, at: s[at] << 8 | s[at + 1]             # noqa: E731
+    shown = []
+    for value in values:
+        s = dict(zip(addresses, value))
+        dvs = (s[0xCFF0] >> 4, s[0xCFF0] & 15, s[0xCFF1] >> 4, s[0xCFF1] & 15)
+        hp_dv = (dvs[0] & 1) << 3 | (dvs[1] & 1) << 2 | (dvs[2] & 1) << 1 | dvs[3] & 1
+        stats = (word(s, 0xCFF3), *(word(s, 0xCFF5 + 2 * k) for k in range(4)))
+        assert stats[0] == _stat(35, hp_dv, 0, 11, hp=True) == word(s, 0xCFE5) == word(s, 0xCD24)
+        assert stats[1:] == tuple(_stat(b, d, 0, 11) for b, d in zip((70, 55, 25, 55), dvs))
+        assert stats[1:] == tuple(word(s, 0xCD26 + 2 * k) for k in range(4))   # unmodified
+        shown.append(stats)
+    assert shown[0] == (28, 22, 18, 12, 17) and values[0][:2] == (0x88, 0xA1)   # its own first
+    assert (31, 20, 19, 13, 17) in shown
+    for at, value in ((0xCFE6, 27), (0xCD2F, 6), (0xD056, 0)):  # hit, DEFENSE down, no battle
+        was, memory[at] = memory[at], value
+        assert ENEMY_DVS(memory) == ()
+        memory[at] = was
+
+
+class _JointWall(_HiddenWall):
+    """Out of sync from 300 unless 0xA0 and 0xA1 hold 3 and 4 by then: two
+    bytes the video's game holds together, each written alone no help."""
+
+    def step(self):
+        from scripts.sync_opening import TEXT_LIMIT
+
+        v = self.e
+        for address, value in self.writes.get(v, ()):
+            self.memory[address] = value
+        self.e += 1
+        stuck = v >= 300 and (self.memory[0xA0], self.memory[0xA1]) != (3, 4)
+        return v, 1.0, TEXT_LIMIT if stuck else 0
+
+
+def test_a_joint_registers_value_is_written_to_each_of_its_addresses():
+    from scripts.repair_labels import Search, resync
+
+    n = 1000
+    search = Search(_JointWall(), (0, {0xFFD8: 0, 0xD084: 0, 0xA0: 0, 0xA1: 0}), n)
+    masks = np.zeros(n, np.int64)
+    lost = search.base(masks, 0)
+    assert lost == 300
+    tier = (((0xA0, 0xA1), ((3, 0), (0, 4), (3, 4), (1, 1))),)
+    found = resync(search, masks, lost, n, (tier,))
+    assert found is not None and found.what == "write 00A0+00A1=3/4 @260"
+    assert {(0xA0, 3), (0xA1, 4)} <= set(found.writes[260])
+
+
 def test_the_npc_tier_has_the_movement_delay_of_each_npc_that_moves_at_random():
     # 100,253 in Pewter's museum: the emulator's boy (slot 1, WALK) steps
     # left at 100,212, the video's stays by the player. Which way he steps
@@ -2057,6 +2126,46 @@ def test_the_writes_nearest_the_loss_are_tried_first():
                             tiers=(((0xFFD3, range(0, 256, 64)),), ((0xD0D7, range(4)),)))
     assert lost == n
     assert (50, 0xFFD3) in wall.tried and (21, 0xD0D7) not in wall.tried
+
+
+class _OldDamageWall(_HiddenWall):
+    """154,990: the last damage the game worked out was the battle before's,
+    9,168 frames back (145,822); 256 writes there, each replayed to the
+    loss, took 1,641 of the wall's 2,400 CPU-s, and the beam none. Here
+    damage is worked out at 20 and at `near`, and the loss is at 900
+    whatever is written."""
+
+    def __init__(self, near):
+        super().__init__()
+        self.near, self.tried = near, []
+
+    def step(self):
+        from scripts.sync_opening import TEXT_LIMIT
+
+        v = self.e
+        if v in (20, self.near):
+            self.memory[0xD0D7] = 5 + v % 7
+        for address, _ in self.writes.get(v, ()):
+            if (v, address) not in self.tried:
+                self.tried.append((v, address))
+        self.e += 1
+        return v, 1.0, TEXT_LIMIT if v >= 900 else 0
+
+
+def test_damage_worked_out_further_back_than_the_deepest_lead_is_not_written():
+    from scripts.repair_labels import RESYNC_LEADS, Search, resync
+
+    n = 1200
+    for near in (400, 20):
+        wall = _OldDamageWall(near)
+        search = Search(wall, (0, {0xFFD8: 0, 0xD084: 0, 0xD0D7: 0}), n)
+        masks = np.zeros(n, np.int64)
+        lost = search.base(masks, 0)
+        assert lost == 900 and {20, near} <= search.worked
+        assert lost - 21 > RESYNC_LEADS[-1] >= lost - 401
+        assert resync(search, masks, lost, n, (((0xD0D7, range(4)),),)) is None
+        assert ((401, 0xD0D7) in wall.tried) == (near == 400)
+        assert (21, 0xD0D7) not in wall.tried
 
 
 class _LateWall(_HiddenWall):

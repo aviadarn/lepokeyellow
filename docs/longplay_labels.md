@@ -525,6 +525,21 @@ stat the box and the "grew to level 16!" window show, the level-up write
 now changes the fewest DVs that let it (the ATTACK DV, to an even one),
 then adds the least stat exp; it plays to 142,178.
 
+154,990 (43:03, Mt. Moon): with that the run played to 154,990, where the
+video's wild PARAS (:L11) drops to 35 pixels of HP bar under TACKLE and
+the emulator's to 36. No HP gives 35 of the emulator's max 28: the
+video's PARAS has other DVs, rolled at the encounter, and they make both
+its max HP (30 or 31, which a full bar hides until the first hit) and the
+DEFENSE that takes TACKLE's 8 where the emulator's takes 7. Written
+alone, neither plays a frame further, so no register-by-register sweep
+finds them. A new tier, `enemydvs`, is one joint register: each value a
+whole set of DVs, max HP, HP and stats (the unmodified copies too), one
+for each set of stats the DVs make at its level, while the bar is full;
+it plays to 155,175. The search never got that far: the damage tier
+wrote the last damage worked out, the battle before's at 145,822, 9,168
+frames back, and its 256 values took 1,641 of the wall's 2,400 CPU-s.
+Damage entries now go no further back than the deepest lead.
+
 Verified means the emulator reproduces the screens under the judge, which
 forgives, besides the three below: colours up to 32 apart taken as one.
 
