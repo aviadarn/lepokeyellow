@@ -2168,6 +2168,42 @@ def test_damage_worked_out_further_back_than_the_deepest_lead_is_not_written():
         assert (21, 0xD0D7) not in wall.tried
 
 
+class _DeepWall(_HiddenWall):
+    """Out of sync from 1000 unless 0xB0 holds 5 by 700: a write that only
+    a lead of 320 or more reaches (154,990: the enemy's DVs, before its
+    turn's damage is worked out)."""
+
+    def step(self):
+        from scripts.sync_opening import TEXT_LIMIT
+
+        v = self.e
+        for address, value in self.writes.get(v, ()):
+            self.memory[address] = value
+        if v == 700:
+            self.memory["set"] = self.memory.get(0xB0) == 5
+        self.e += 1
+        return v, 1.0, TEXT_LIMIT if v >= 1000 and not self.memory.get("set") else 0
+
+
+def test_every_leads_small_writes_come_before_any_leads_sweep():
+    # 154,990: the sweeps of the enemy's stats, the party's and the random
+    # bytes took 90 to 190 s on four workers at each of leads 40, 80 and
+    # 160, and the budget ran out before the enemy's DVs at lead 320.
+    from scripts.repair_labels import Search, resync
+
+    n = 2000
+    search = Search(_DeepWall(), (0, {0xFFD8: 0, 0xD084: 0, 0xB0: 0, 0xFFD3: 0, 0xFFD4: 0}), n)
+    masks = np.zeros(n, np.int64)
+    lost = search.base(masks, 0)
+    assert lost == 1000
+    swept = []
+    found = resync(search, masks, lost, n,
+                   (((0xFFD3, range(256)), (0xFFD4, range(256))), ((0xB0, range(8)),)),
+                   sweep=lambda *a, **k: swept.append(a[6]) or [])
+    assert found is not None and found.what == "write 00B0=5 @680"
+    assert swept == []
+
+
 class _LateWall(_HiddenWall):
     """119,023: from 250 this emulator shows each video frame 5 frames early
     (the video's game took longer over a battle's text), which the judge

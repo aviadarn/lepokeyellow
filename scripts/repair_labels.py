@@ -912,7 +912,7 @@ def resync(search: Search, masks: np.ndarray, lost: int, limit: int, tiers,
             out.append(found)
         return out
 
-    partial, whole, done, handed = [], [], set(), set()
+    partial, whole, handed = [], [], set()
     near = sorted((d for d in search.draws if lost - DRAW_SPAN <= d < lost), reverse=True)[:DRAWS]
     began = onset(search, lost)
     if began is not None:
@@ -940,68 +940,75 @@ def resync(search: Search, masks: np.ndarray, lost: int, limit: int, tiers,
         # for the move drawn at 129,255).
         plan[1:1] = sorted([(lost - at, (DAMAGE,)) for at in worked]
                            + [(lost - d, RANDOM_BYTES) for d in near], key=lambda p: p[0])
-    for lead, only in plan:
-        at = max(lost - lead, search.judge_from, 0)
-        if (at, ()) in done or (at, only) in done:
-            continue
-        done.add((at, only))
-        # Before the edits too: the workers play from here.
-        snapshot = latest(search.snapshots, first_of(at))
-        search.rep.load(snapshot[1])
-        memory = getattr(search.rep, "pyboy", search.rep).memory
-        # Read before anything is replayed: a replay leaves the emulator elsewhere.
-        resolved = [tier(memory) if callable(tier) else tier for tier in tiers]
-        if only:
-            resolved = [tuple((a, values) for a, values in tier if a in only) for tier in resolved]
-        resolved = [(tier, [_read(memory, a) for a, _ in tier]) for tier in resolved if tier]
-        # Cheapest first, once a tier made from memory has its size.
-        resolved.sort(key=lambda t: math.prod(len(values) for _, values in t[0]) > IN_PROCESS)
-        for tier, now in resolved:
-            total = math.prod(len(values) for _, values in tier)
-            started = time.time()
-            if total <= IN_PROCESS:
-                ranked = []
-                for combo in itertools.product(*[list(values) for _, values in tier]):
-                    if search.out_of_time():
-                        break
-                    ranked.append((reach_of(at, _with(
-                        search.writes, at, ((a, v) for (a, _), v in zip(tier, combo)))), combo))
-            elif small:
+    # Every entry's in-process writes before any entry's sweep: a sweep on
+    # workers takes minutes at each lead (the enemy's stats, the party's and
+    # the random bytes, 90 to 190 s each at 154,990), and a write further
+    # back -- the enemy's DVs, before its turn's damage, at lead 320 --
+    # never had its turn. With `small`, no sweeps.
+    for sweeping in (False,) if small else (False, True):
+        done = set()
+        for lead, only in plan:
+            at = max(lost - lead, search.judge_from, 0)
+            if (at, ()) in done or (at, only) in done:
                 continue
-            else:
-                if search.out_of_time():
-                    return None
-                if sweep is None:
-                    from scripts.rng_sync import find_state as sweep
-                # The workers read the replayer's labels: the ones being
-                # repaired, not the last candidate played.
-                search.rep.masks = masks
-                # One register at a time, the others at the best values so far
-                # (the random bytes: hRandomAdd decides an encounter, then
-                # hRandomSub its species).
-                ranked, chosen = [], list(now)
-                for k, (_, values) in enumerate(tier):
-                    part = swept(tuple((a, values if j == k else [chosen[j]])
-                                       for j, (a, _) in enumerate(tier)), snapshot, at)
-                    if not part:
-                        break
-                    ranked += part
-                    chosen = list(min(part, key=lambda r: (-r[0], change(r[1], now)))[1])
-            found = pick(tier, now, ranked, total, started, at)
-            if found is not None:
-                return found
-            partial += short(tier, now, ranked, at)
-            if only and complete is not None:
-                partial += kinds(tier, now, at)
-            if (lead == leads[0] and IN_PROCESS < total <= WHOLE_MAX
-                    and len(tier) > 1):
-                whole.append((tier, now, ranked, total, snapshot, at))
-        past = [p for p in partial if p.reach > lost and p.what not in handed]
-        if complete is not None and past and not search.out_of_time():
-            handed.update(p.what for p in past)
-            found = complete(sorted(past, key=lambda c: (-c.reach, c.cost)))
-            if found is not None:
-                return found
+            done.add((at, only))
+            # Before the edits too: the workers play from here.
+            snapshot = latest(search.snapshots, first_of(at))
+            search.rep.load(snapshot[1])
+            memory = getattr(search.rep, "pyboy", search.rep).memory
+            # Read before anything is replayed: a replay leaves the emulator elsewhere.
+            resolved = [tier(memory) if callable(tier) else tier for tier in tiers]
+            if only:
+                resolved = [tuple((a, values) for a, values in tier if a in only) for tier in resolved]
+            resolved = [(tier, [_read(memory, a) for a, _ in tier]) for tier in resolved if tier]
+            # Cheapest first, once a tier made from memory has its size.
+            resolved.sort(key=lambda t: math.prod(len(values) for _, values in t[0]) > IN_PROCESS)
+            for tier, now in resolved:
+                total = math.prod(len(values) for _, values in tier)
+                started = time.time()
+                if (total > IN_PROCESS) != sweeping:
+                    continue
+                if total <= IN_PROCESS:
+                    ranked = []
+                    for combo in itertools.product(*[list(values) for _, values in tier]):
+                        if search.out_of_time():
+                            break
+                        ranked.append((reach_of(at, _with(
+                            search.writes, at, ((a, v) for (a, _), v in zip(tier, combo)))), combo))
+                else:
+                    if search.out_of_time():
+                        return None
+                    if sweep is None:
+                        from scripts.rng_sync import find_state as sweep
+                    # The workers read the replayer's labels: the ones being
+                    # repaired, not the last candidate played.
+                    search.rep.masks = masks
+                    # One register at a time, the others at the best values so far
+                    # (the random bytes: hRandomAdd decides an encounter, then
+                    # hRandomSub its species).
+                    ranked, chosen = [], list(now)
+                    for k, (_, values) in enumerate(tier):
+                        part = swept(tuple((a, values if j == k else [chosen[j]])
+                                           for j, (a, _) in enumerate(tier)), snapshot, at)
+                        if not part:
+                            break
+                        ranked += part
+                        chosen = list(min(part, key=lambda r: (-r[0], change(r[1], now)))[1])
+                found = pick(tier, now, ranked, total, started, at)
+                if found is not None:
+                    return found
+                partial += short(tier, now, ranked, at)
+                if only and complete is not None:
+                    partial += kinds(tier, now, at)
+                if (lead == leads[0] and IN_PROCESS < total <= WHOLE_MAX
+                        and len(tier) > 1):
+                    whole.append((tier, now, ranked, total, snapshot, at))
+            past = [p for p in partial if p.reach > lost and p.what not in handed]
+            if complete is not None and past and not search.out_of_time():
+                handed.update(p.what for p in past)
+                found = complete(sorted(past, key=lambda c: (-c.reach, c.cost)))
+                if found is not None:
+                    return found
     rest = [p for p in partial if p.what not in handed]
     if complete is not None and rest and not search.out_of_time():
         found = complete(sorted(rest, key=lambda c: (-c.reach, c.cost)))

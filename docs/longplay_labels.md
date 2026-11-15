@@ -538,7 +538,12 @@ for each set of stats the DVs make at its level, while the bar is full;
 it plays to 155,175. The search never got that far: the damage tier
 wrote the last damage worked out, the battle before's at 145,822, 9,168
 frames back, and its 256 values took 1,641 of the wall's 2,400 CPU-s.
-Damage entries now go no further back than the deepest lead.
+Damage entries now go no further back than the deepest lead. Then the
+run still ran out at lead 160: at each lead every tier ran, the sweeps
+of the enemy's stats, the party's and the random bytes on workers for 90
+to 190 s each, and the enemy's DVs only help before the turn's damage is
+worked out (154,825), at lead 320. A resync now tries every lead's
+in-process writes before any lead's sweep: found in 611 CPU-s.
 
 Verified means the emulator reproduces the screens under the judge, which
 forgives, besides the three below: colours up to 32 apart taken as one.
