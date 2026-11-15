@@ -109,9 +109,9 @@ def test_beam_finds_two_taps_closer_than_the_margin():
 
     n = 1200
     truth = np.zeros(n, np.int64)
-    truth[300:300 + TAP_FRAMES] = A       # two missed taps 18 frames apart:
-    truth[318:318 + TAP_FRAMES] = A       # neither alone gains MARGIN frames
-    assert 18 < MARGIN
+    truth[300:300 + TAP_FRAMES] = A       # two missed taps 20 frames apart:
+    truth[320:320 + TAP_FRAMES] = A       # neither alone gains MARGIN frames
+    assert 20 < MARGIN
     onset = np.zeros((n, 8), np.float32)
     search = _fake_search(truth, n)
     decoded = np.zeros(n, np.int64)
@@ -203,15 +203,15 @@ def test_children_replay_from_before_the_original_loss():
 
 
 def test_beam_finds_three_taps_closer_than_the_margin():
-    # Typing a name: a missed tap every 12 frames, so even two of them gain
+    # Typing a name: a missed tap every 10 frames, so even two of them gain
     # less than MARGIN (measured on the naming screen: 12, 9, 12 frames each).
     from scripts.repair_labels import MARGIN, repair
 
     n = 1200
     truth = np.zeros(n, np.int64)
-    for t in (300, 312, 324):
+    for t in (300, 310, 320):
         truth[t:t + TAP_FRAMES] = A
-    assert 2 * 12 < MARGIN
+    assert 2 * 10 < MARGIN
     search = _fake_search(truth, n)
     decoded = np.zeros(n, np.int64)
     masks, lost, edits = repair(search, decoded, _held(n), np.zeros((n, 8), np.float32),

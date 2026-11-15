@@ -448,6 +448,17 @@ the damage written at the `WORKED` runs, one of them 1,212 frames back
 (574 s at 128,356). The damage and random-byte writes now go nearest the
 loss first.
 
+132,762 (36:53): with that, `FFD3=196 FFD4=91 @129255` played to 130,336 and
+ten more fixes to 132,762, where the video's player answers the battle's
+"Will RED change POKéMON?" and the labels have no press. A B tap 17 to 22
+frames back plays 190 to 460 frames on -- if it starts on two frames in
+three: one starting on the third plays 20 frames on. Every add was on a
+6-frame grid, all of them on that third, and the two places "add b" had
+next to the loss were a tap and a hold at 132,760, too late to show. The
+grid is now 5 frames (`scripts.edits.GRID`, prime to 2 and 3), and next to
+the loss each kind of edit keeps its likeliest edit at each start frame,
+`NEAR_STARTS` of them across the band.
+
 Verified means the emulator reproduces the screens under the judge, which
 forgives, besides the three below: colours up to 32 apart taken as one.
 

@@ -21,7 +21,10 @@ from scripts.label_video import TAP_FRAMES
 
 OFFSETS = (1, 2, 4, 8, 16, 32, 64, 128, 256)
 LENGTHS = (TAP_FRAMES, 20, 60)
-GRID = 6
+# Prime to 2 and 3: a tap's start can matter by its phase in a 3-frame
+# beat (132,762: a B on two frames in three answers "Will RED change
+# POKéMON?"), and a grid of 6 put every add on the same phase.
+GRID = 5
 PEAKS = 6
 SPLITS = 3
 FLOOR = 0.01
@@ -184,6 +187,9 @@ def _group(c: Candidate) -> tuple[str, str]:
 
 
 BANDS = (30, 100, 300)    # frames before the loss: edits nearer it are likelier causes
+# Start frames a group keeps in the band next to the loss: a grid's worth
+# across it, as a press can take 20 frames to show (132,762).
+NEAR_STARTS = BANDS[0] // GRID + 1
 
 
 def _band(c: Candidate, lost: int | None) -> int:
@@ -202,7 +208,8 @@ def screen(cands: list[Candidate], cap: int, lost: int | None = None) -> list[Ca
     group's places in the band next to the loss, nearer first: the model
     was sure there, and that is where it went wrong (74,665: DOWN at 0.95
     where the video's player walks on up, its swap to UP the least likely
-    of four)."""
+    of four) -- and there its likeliest edit at each start frame, for
+    NEAR_STARTS of them: a tap and a hold at one frame are not two places."""
     def order(c):
         return (-c.prior, abs(lost - c.first) if lost is not None else 0)
 
@@ -214,12 +221,18 @@ def screen(cands: list[Candidate], cap: int, lost: int | None = None) -> list[Ca
     ranked = sorted(cands, key=order)
     per_group = max(1, cap // (48 * (len(BANDS) + 1 if lost is not None else 1)))
     per_group = max(per_group, 2 if lost is None else 1)
-    kept, counts = [], {}
+    kept, counts, starts = [], {}, set()
     for c in sorted(cands, key=places):
-        g = _group(c) + (_band(c, lost),)
-        if counts.get(g, 0) < per_group:
-            counts[g] = counts.get(g, 0) + 1
-            kept.append(c)
+        band = _band(c, lost)
+        g = _group(c) + (band,)
+        if lost is not None and band == 0:
+            if (g, c.first) in starts or counts.get(g, 0) >= NEAR_STARTS:
+                continue
+            starts.add((g, c.first))
+        elif counts.get(g, 0) >= per_group:
+            continue
+        counts[g] = counts.get(g, 0) + 1
+        kept.append(c)
     chosen = {id(c) for c in kept}
     for c in ranked:
         if len(kept) >= cap:

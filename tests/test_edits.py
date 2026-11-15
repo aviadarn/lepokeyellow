@@ -112,8 +112,20 @@ def test_screen_keeps_edits_near_the_loss_when_the_prior_says_nothing():
     held_p, onset_p = _probs(n)
     cands = candidates(masks, held_p, onset_p, 320, 300)
     kept = {c.what for c in screen(cands, 200, lost=320)}
-    assert "add a 300" in kept and "add down 318" in kept
+    assert "add a 300" in kept and "add down 315" in kept
     assert "add a 24" not in kept
+
+
+def test_adds_near_the_loss_start_on_every_phase_of_two_and_three_frames():
+    # 132,762: a battle's "Will RED change POKéMON?" takes a B tap that starts
+    # on two frames in three (132,739-40, 132,742-43, ...); one starting on
+    # the third plays 20 frames on. Every add on a 6-frame grid started there.
+    n, lost = 1200, 900
+    held_p, onset_p = _probs(n)
+    starts = {c.first for c in candidates(np.zeros(n, np.int64), held_p, onset_p, lost, 300)
+              if c.what.startswith("add b ") and lost - 30 <= c.first < lost}
+    for period in (2, 3):
+        assert {t % period for t in starts} == set(range(period)), period
 
 
 def test_a_swaps_target_is_part_of_its_kind():
@@ -139,3 +151,18 @@ def test_screen_keeps_the_edit_next_to_the_loss_the_model_was_sure_against():
     fill += [Candidate(f"add b {t}", first=t, prior=10.0) for t in range(74400, 74660)]
     kept = {c.what for c in screen(near + fill, 400, lost=lost)}
     assert "swap down->up 74660-74665" in kept
+
+
+def test_screen_keeps_a_tap_at_every_start_across_the_band_next_to_the_loss():
+    # 132,762: the B that answers "Will RED change POKéMON?" is 17-22 frames
+    # before the box closes; the two places "add b" had next to the loss
+    # went to 132,760, as a tap and as a 20-frame hold, too late to show.
+    from scripts.edits import Candidate
+
+    lost = 900
+    near = [Candidate(f"add b {t}" + x, first=t, prior=p)
+            for t in range(lost - 25, lost, 5) for x, p in (("", -20.0), ("x20", -40.0))]
+    fill = [Candidate(f"add {b} {t}", first=t, prior=10.0)
+            for b in ("a", "up") for t in range(600, lost - 30)]
+    kept = {c.what for c in screen(near + fill, 400, lost=lost)}
+    assert {f"add b {t}" for t in range(lost - 25, lost, 5)} <= kept
