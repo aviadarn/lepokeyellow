@@ -517,6 +517,10 @@ class Search:
             if drawn:
                 if record:
                     self.draws.update(drawn)
+                    # The draw the frame after the damage changed scales it,
+                    # and may leave it as it was (137,427: GUST's 15).
+                    if now - 1 in self.worked:
+                        self.worked.add(now)
                 drawn.clear()
             if out is None:
                 if self._next() >= stop_at:

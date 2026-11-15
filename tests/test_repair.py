@@ -2486,3 +2486,42 @@ def test_a_winner_that_gains_nothing_when_replayed_is_not_taken_again(capsys):
     taken = [line for line in capsys.readouterr().out.splitlines()
              if line.startswith("write FFD3=5 FFD4=5") and " sync " in line]
     assert len(taken) == 1, taken
+
+
+class _RandomizedDamageWall(_HiddenWall):
+    """137,691: PIDGEY's GUST on KAKUNA. The damage is worked out at 100,
+    then scaled by a draw at 101 that leaves it as it was (15 -> 15), and
+    taken off the HP at 120: a write at 101 is scaled over."""
+
+    def step(self):
+        from scripts.sync_opening import TEXT_LIMIT
+
+        v = self.e
+        for address, value in self.writes.get(v, ()):
+            self.memory[address] = value
+        if v == 100:
+            self.memory[0xD0D7] = self.memory["raw"] = 6
+        if v == 101:
+            self.drawn.append(v)
+            self.memory[0xD0D7] = self.memory["raw"]
+        if v == 120:
+            self.memory["hp"] = 10 - self.memory[0xD0D7]
+        self.e += 1
+        stuck = v >= 300 and self.memory.get("hp") != 2
+        return v, 1.0, TEXT_LIMIT if stuck else 0
+
+
+def test_the_damage_is_written_after_the_draw_that_scales_it():
+    from scripts.repair_labels import Search, repair
+
+    n = 1000
+    wall = _RandomizedDamageWall()
+    wall.drawn = []
+    search = Search(wall, (0, {0xFFD8: 0, 0xD084: 0, 0xD0D7: 0, "raw": 0}), n)
+    masks = np.zeros(n, np.int64)
+    lost = search.base(masks, 0)
+    assert lost == 300 and 101 in search.draws
+    _, lost, edits = repair(search, masks, _held(n), np.zeros((n, 8), np.float32), lost, n,
+                            max_edits=5, max_backtracks=1, max_window=300,
+                            tiers=(((0xD0D7, range(256)),),))
+    assert lost == n and edits[0]["edit"] == "write D0D7=8 @102"
