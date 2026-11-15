@@ -24,7 +24,7 @@ class _FakePyBoy:
     def __init__(self):
         self.ticks = [0]
         self.memory = _Memory(self.ticks)
-        self.memory.update({0xFF43: 0, 0xFF42: 0})
+        self.memory.update({0xFF43: 0, 0xFF42: 0, 0xFF40: 0xE3, 0xFF4A: 144, 0xFF4B: 7})
         self.screen = _Screen()
 
     def tick(self, *args):

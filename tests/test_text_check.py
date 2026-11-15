@@ -215,11 +215,16 @@ def test_tiles_count_only_when_the_scroll_is_on_the_grid():
         pass
 
     class Fake:
-        def __init__(self, scx, scy):
-            self.memory = Memory({0xFF43: scx, 0xFF42: scy})
+        def __init__(self, scx, scy, lcdc=0xE3, wy=144, wx=7):
+            self.memory = Memory({0xFF43: scx, 0xFF42: scy, 0xFF40: lcdc, 0xFF4A: wy, 0xFF4B: wx})
 
     assert tile_aligned(Fake(0, 0)) and tile_aligned(Fake(16, 8))
     assert not tile_aligned(Fake(3, 0)) and not tile_aligned(Fake(0, 6))
+    # 133,346: LEER's shake leaves the background at SCX 2, but the window
+    # (WX 7, WY 0) covers the screen, and the text is on its grid.
+    assert tile_aligned(Fake(2, 0, wy=0))
+    assert not tile_aligned(Fake(2, 0, wy=96))                # the background shows above it
+    assert not tile_aligned(Fake(2, 0, lcdc=0xC3, wy=0))      # window off
 
 
 def battle(enemy=None, player=None):

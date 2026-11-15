@@ -191,8 +191,14 @@ def text_mismatch(a: np.ndarray, b: np.ndarray, classes: np.ndarray) -> int:
 
 def tile_aligned(pyboy) -> bool:
     """The background sits on the screen's 8x8 grid (SCX, SCY multiples of
-    8): text drawn into it is on the tiles `text_mismatch_near` compares."""
-    return pyboy.memory[0xFF43] % TEXT_PATCH == 0 and pyboy.memory[0xFF42] % TEXT_PATCH == 0
+    8), or the window covers the whole screen at its origin (WX 7, WY 0):
+    text drawn into what shows is on the tiles `text_mismatch_near`
+    compares. 133,346: LEER's shake leaves the background at SCX 2 under a
+    window that shows the battle."""
+    m = pyboy.memory
+    if m[0xFF40] & 0x20 and m[0xFF4A] == 0 and m[0xFF4B] == 7:
+        return True
+    return m[0xFF43] % TEXT_PATCH == 0 and m[0xFF42] % TEXT_PATCH == 0
 
 
 def text_mismatch_near(frame: np.ndarray, video, v: int, classes: np.ndarray,

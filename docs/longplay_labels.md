@@ -459,6 +459,15 @@ grid is now 5 frames (`scripts.edits.GRID`, prime to 2 and 3), and next to
 the loss each kind of edit keeps its likeliest edit at each start frame,
 `NEAR_STARTS` of them across the band.
 
+133,346 (37:02): `add b 132740` played to 133,180 and an A to 133,346, where
+"PIKACHU's DEFENSE fell!" prints in batches a frame or two apart in the
+two emulators -- 21 frames out of sync, one over RUN, though every letter
+matches a video frame within TEXT_SLACK. The judge took the screen as off
+the tile grid and compared whole frames: EKANS's LEER leaves the
+background at SCX 2. But the window covers the screen (WX 7, WY 0), and
+the text is on its grid. `tile_aligned` now says so, and the labels play
+on to 135,606 unedited.
+
 Verified means the emulator reproduces the screens under the judge, which
 forgives, besides the three below: colours up to 32 apart taken as one.
 
