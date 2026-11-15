@@ -408,6 +408,19 @@ IN_PROCESS = 1000   # tiers this small are searched here, larger ones on workers
 WHOLE_MAX = 65_536  # ... and swept whole only up to this many combinations
 
 
+def forgiven(search: "Search", lost: int, back: int) -> int | None:
+    """The first frame of the last run out of sync on the recorded path
+    within `back` frames before `lost` -- a run the judge forgave; None if
+    there is none."""
+    out = search.unsynced
+    last = max((v for v in out if lost - back <= v < lost), default=None)
+    if last is None:
+        return None
+    while last - 1 in out and last - 1 >= lost - back:
+        last -= 1
+    return last
+
+
 def children_cpu() -> float:
     """CPU-s used by this process's finished children: a sweep's workers."""
     used = resource.getrusage(resource.RUSAGE_CHILDREN)
@@ -441,6 +454,8 @@ class Search:
         self.keys: dict[int, bytes] = {}
         # ... and how far each of its frames was from the video (1 - share).
         self.base_cost: dict[int, float] = {}
+        # ... and which were out of sync, the judge forgiving all before the loss.
+        self.unsynced: set[int] = set()
         self.last_cost = 0.0
         # Video frames the recorded path drew a random number on.
         self.draws: set[int] = set()
@@ -514,6 +529,8 @@ class Search:
                 cost += 1.0 - share
             if record:
                 self.base_cost[v] = 1.0 - share
+                if not in_sync(share, text):
+                    self.unsynced.add(v)
                 if keyed:
                     self.keys[v] = self.rep.state_key()
             elif (rejoin_after is not None and keyed and rejoin_after < v < rejoin_reach
@@ -537,20 +554,24 @@ class Search:
         self.draws = {v for v in self.draws if v < start}
         self.worked = {v for v in self.worked if v < start}
         self.base_cost = {v: c for v, c in self.base_cost.items() if v < start}
+        self.unsynced = {v for v in self.unsynced if v < start}
         return self.play(self.snapshots[-1][1], masks, self.limit, record=True)
 
     def out_of_time(self) -> bool:
         return self.deadline is not None and self.clock() > self.deadline
 
     def reach(self, masks: np.ndarray, first: int, lost: int, cap: int,
-              last: int | None = None, writes: dict | None = None) -> int:
+              last: int | None = None, writes: dict | None = None,
+              cost_from: int | None = None) -> int:
         """Where `masks` lose sync, played from the last snapshot at or before
         both its first edited frame and `lost`: starting inside the lost
         frames would skip them, and call an edit that cannot touch them (a
         later release) a fix. Given `last`, its last edited frame, an edit
-        the game shrugs off stops where it rejoins the recorded path."""
+        the game shrugs off stops where it rejoins the recorded path.
+        `last_cost` is counted from `cost_from`, or COST_SPAN before `lost`."""
         return self.play(latest(self.snapshots, min(first, lost))[1], masks, cap,
-                         rejoin_after=last, rejoin_reach=lost, cost_from=lost - COST_SPAN,
+                         rejoin_after=last, rejoin_reach=lost,
+                         cost_from=lost - COST_SPAN if cost_from is None else cost_from,
                          writes=writes)
 
 
@@ -576,8 +597,15 @@ def beam(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.ndar
     # fainted ahead of the video's, the frames between forgiven.
     began = onset(search, lost)
     also = None if began is None else (began - ONSET_BEFORE, began + ONSET_AFTER)
+    # Nearness counts from COST_SPAN before the loss, or from the last
+    # difference the judge forgave in the window: at 137,123 the cursor is
+    # off for 11 frames on "Bring out which POKéMON?" (under 1 % of the
+    # screen), 140 frames before PIKACHU comes back where PyBoy's B
+    # cancelled -- the DOWN that puts it on PIDGEY gains nothing alone.
+    since = forgiven(search, lost, window)
+    cost_from = lost - COST_SPAN if since is None else min(lost - COST_SPAN, since)
     root = Candidate("", masks=masks, first=lost, prior=0.0, reach=lost)
-    root.cost = sum(c for u, c in search.base_cost.items() if u >= lost - COST_SPAN)
+    root.cost = sum(c for u, c in search.base_cost.items() if u >= cost_from)
     frontier = [root]
     best, seen = None, set()
     nearest, neutral = root.cost, 0
@@ -603,7 +631,7 @@ def beam(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.ndar
                                   base=base, ops=c.ops)
                 differ = np.flatnonzero(edited != masks)
                 last = int(differ[-1]) if differ.size else None
-                child.reach = search.reach(edited, first, lost, stop, last)
+                child.reach = search.reach(edited, first, lost, stop, last, cost_from=cost_from)
                 child.cost = search.last_cost
                 if child.reach == avoid:
                     continue

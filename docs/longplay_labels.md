@@ -479,6 +479,18 @@ first gets a write of each small tier (the shift's among them) where it
 took the replay past the loss, then 40 frames before its own loss -- not
 only 40: a shift at 135,868 lands in the drain.
 
+137,123 (38:05): `write FFD3=223 FFD4=49 @135850 + shift 2 @135890` played to
+136,080, and three more fixes to 137,123, where the video's PIKACHU comes
+back for PIDGEY: its player said YES to "Will RED change POKéMON?" and took
+PIDGEY on "Bring out which POKéMON?". The labels have a 1-frame UP where
+the cursor goes down, and B with the A that takes it, which cancels. The
+cursor is off on 136,972-136,982 -- forgiven, and under 1 % of the screen
+-- 140 frames before the difference shows; DOWN at 136,960 alone plays no
+further, nor nearer over the COST_SPAN before the loss, and dropping the B
+alone takes PIKACHU ("is already out!"). Together they play to 137,685.
+The beam now counts nearness from the last run out of sync the judge
+forgave in its window, when that is further back than COST_SPAN.
+
 Verified means the emulator reproduces the screens under the judge, which
 forgives, besides the three below: colours up to 32 apart taken as one.
 

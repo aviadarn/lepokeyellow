@@ -322,12 +322,12 @@ def test_beam_takes_a_set_as_soon_as_it_beats_the_loss_by_the_margin():
     n = 2000
     truth = np.zeros(n, np.int64)
     truth[300:300 + TAP_FRAMES] = A
-    truth[804:804 + TAP_FRAMES] = A       # on the 6-frame grid: findable
+    truth[805:805 + TAP_FRAMES] = A       # on the 5-frame grid: findable
     search = _fake_search(truth, n)
     decoded = np.zeros(n, np.int64)
     lost = search.base(decoded, 0)
     found = beam(search, decoded, _held(n), np.zeros((n, 8), np.float32), lost, n)
-    assert found.what == "add a 300" and found.reach == 824
+    assert found.what == "add a 300" and found.reach == 825
 
 
 class _EnablingEdit:
@@ -376,6 +376,55 @@ def test_beam_finds_a_fix_that_needs_an_edit_which_alone_gains_nothing():
     found = beam(search, decoded, _held(n), onset, lost, n)
     assert found is not None and found.reach >= lost + MARGIN
     assert "right" in found.what and "add a" in found.what
+
+
+class _HiddenChoice:
+    """137,123: a battle's "Bring out which POKéMON?". The video's player
+    moves the cursor DOWN (by 257) and takes PIDGEY with A (278-283); the
+    labels have no DOWN, and B with the A, which cancels. Without the DOWN
+    the cursor is off on 260-271 -- 12 frames, forgiven, under 1 % of the
+    screen; the choice shows only from 400 ("PIKACHU enough!"). An A alone
+    there picks PIKACHU, off from 285 ("is already out!")."""
+
+    def __init__(self):
+        self.e, self.offset, self.masks = 0, 0, None
+
+    def save(self):
+        return self.e
+
+    def load(self, snapshot):
+        self.e = snapshot
+
+    def step(self):
+        from scripts.sync_opening import TEXT_LIMIT
+
+        v = self.e
+        self.e += 1
+        m = self.masks
+        down = bool((m[240:258] & (1 << BUTTONS.index("down"))).any())
+        took = bool((m[278:284] & A).any()) and not (m[278:284] & (1 << BUTTONS.index("b"))).any()
+        if 260 <= v < 272 and not down:
+            return v, 0.998, TEXT_LIMIT
+        if (v >= 285 and took and not down) or (v >= 400 and not (took and down)):
+            return v, 0.9, None
+        return v, 1.0, 0
+
+
+def test_beam_counts_a_forgiven_difference_well_before_the_loss_as_nearer():
+    # The DOWN alone plays no further, but it ends the cursor's forgiven
+    # difference 130 frames before the loss: the beam must keep it and
+    # drop the B in the next round.
+    from scripts.repair_labels import MARGIN, Search, beam
+
+    n = 1000
+    decoded = np.zeros(n, np.int64)
+    decoded[278:284] = A | 1 << BUTTONS.index("b")
+    search = Search(_HiddenChoice(), 0, n)
+    lost = search.base(decoded, 0)
+    assert lost == 400
+    found = beam(search, decoded, _held(n), np.zeros((n, 8), np.float32), lost, n)
+    assert found is not None and found.reach >= lost + MARGIN
+    assert "down" in found.what, found.what
 
 
 def test_verified_reach_comes_from_a_fresh_replay():
