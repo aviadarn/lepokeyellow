@@ -60,6 +60,9 @@ REJOIN_EVERY = 4    # ... every this many frames: a state digest costs 0.2 ms
 COST_SPAN = 40      # frames before a loss over which sets that lose there are compared
 COST_EPS = 0.005    # a closer match than this counts as getting nearer the video
 NEUTRAL = 2         # rounds a beam may go on getting nearer without getting further
+LUCKY = 0.1         # a set this much farther from the video before the loss than the
+                    # labels plays on by luck: taken only if no nearer one does ...
+LUCKY_ROUNDS = 2    # ... within this many more rounds
 # Hidden state a button cannot reach, tried in this order where no edit helps:
 TILE_ANIMATION = ((0xFFD8, range(21)), (0xD084, range(8)))   # flowers and water (13,048)
 RANDOM = ((0xFFD3, range(256)), (0xFFD4, range(256)))         # hRandomAdd, hRandomSub
@@ -706,7 +709,10 @@ def beam(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.ndar
     (then nearest the video, the likelier, the shorter), the best of each
     button first (`diverse`). A set reaching HORIZON frames past
     `lost` is taken at once, and so is a round's best once it beats `lost`
-    by MARGIN; rounds go on only while the gain is smaller. Sets that lose
+    by MARGIN; rounds go on only while the gain is smaller. One whose frames
+    before the loss are LUCKY farther from the video than the labels' is
+    taken only if no nearer one beats `lost` by MARGIN within LUCKY_ROUNDS
+    more rounds. Sets that lose
     sync at the same frame are ranked by how near the video their frames
     stay before it, and a round that gets no further but nearer may go on
     (NEUTRAL times): some fixes need an edit that alone gains nothing --
@@ -731,7 +737,7 @@ def beam(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.ndar
     root.cost = sum(c for u, c in search.base_cost.items() if u >= cost_from)
     root.before = sum(c for u, c in search.base_cost.items() if cost_from <= u < lost)
     frontier = [root]
-    best, seen = None, set()
+    best, lucky, waited, seen = None, None, 0, set()
     nearest, neutral = root.cost, 0
     search.nearer = []
     for _ in range(depth):
@@ -762,12 +768,24 @@ def beam(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.ndar
                                 or child.cost < member.cost - COST_EPS)
                 if child.reach == avoid:
                     continue
-                if child.reach >= stop:
+                if child.reach >= stop and child.before <= root.before + LUCKY:
                     return child
                 children.append(child)
         if not children:
             break
         children.sort(key=lambda c: (-c.reach, c.cost, -c.prior, c.what.count(" + ")))
+        # Enough to take: more rounds only cost time, and the repair goes on
+        # from the new loss of sync anyway -- if the frames before the loss
+        # are no farther from the video than the labels'. At 188,982 the
+        # set taken put a battle's pick 7 frames after the video's, the
+        # cursor still on GROWL, and the enemy's BITE came by luck; two
+        # walls on, nothing passed. The cursor put back, a round away,
+        # played further.
+        near = next((c for c in children if c.before <= root.before + LUCKY), None)
+        if near is not None and near.reach >= lost + MARGIN:
+            return near
+        if children[0].reach >= lost + MARGIN and (lucky is None or children[0].reach > lucky.reach):
+            lucky = children[0]
         if frontier == [root]:
             # The best single edit of each button that got nearer the video,
             # or a little further: at 52,257 START menus got nearest, and
@@ -778,7 +796,11 @@ def beam(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.ndar
                     buttons.setdefault(_group(c)[1], c)
             search.nearer = list(buttons.values())
         top = children[0]
-        if best is None or top.reach > best.reach:
+        if lucky is not None:
+            waited += 1
+            if waited > LUCKY_ROUNDS:
+                return lucky
+        elif best is None or top.reach > best.reach:
             best, neutral = top, 0
         elif top.reach == best.reach and top.cost < nearest - COST_EPS and neutral < NEUTRAL:
             # No further, but nearer the video: an edit that only enables the
@@ -796,11 +818,7 @@ def beam(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.ndar
         close = closest(children, frontier, lost, width // 2)
         picked = {id(c) for c in close}
         frontier = close + [c for c in frontier if id(c) not in picked][:width - len(close)]
-        if best.reach >= lost + MARGIN:
-            # Enough to take: more rounds only cost time, and the repair
-            # goes on from the new loss of sync anyway.
-            return best
-    return best if best is not None and best.reach >= lost + MARGIN else None
+    return lucky
 
 
 def parse_tiers(text: str) -> tuple:

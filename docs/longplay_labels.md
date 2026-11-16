@@ -609,6 +609,23 @@ near to within a millionth played the same): `swap down->up 187600-187605
 + add down 187600x20` (the DOWN held on, no new press) plays to 188,029,
 inside the narrow beam's 600 CPU-s.
 
+189,186 (52:33, Mt. Moon): seven sets on, the run stopped at 189,186, in
+the battle with the Rocket's MEOWTH, where "NIDORAN♀ used DOUBLE KICK!" is
+"used GROWL!" in PyBoy. The move menu opens with the cursor on DOUBLE
+KICK, the last move used, and the video's player takes it at about
+188,963; the IDM read UP (0.6) over it, and the cursor went to GROWL. The
+wall the run had met first was at 188,982: the enemy's move, which the
+random bytes at the pick decide, was GROWL, the video's BITE. The set
+taken there, `add a 188945x20`, put PyBoy's pick 7 frames after the
+video's, the cursor still on GROWL, and BITE came by luck: 156 frames on,
+but its frames before the loss were farther from the video than the
+labels' (1.19 against 0.79), and two sets later nothing passed. A set that
+plays on but is more than 0.1 farther from the video before the loss is
+now taken only if no nearer one beats the loss by MARGIN within two more
+rounds. From the labels as they were at 188,982 (the two sets after it
+undone), the beam takes `add a 188915x20 + add down 188955` (the cursor
+back on DOUBLE KICK) to 189,336, in 476 CPU-s.
+
 Verified means the emulator reproduces the screens under the judge, which
 forgives, besides the three below: colours up to 32 apart taken as one.
 

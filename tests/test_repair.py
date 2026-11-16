@@ -579,6 +579,109 @@ def test_beam_keeps_the_nearest_set_of_each_button_beside_sets_a_few_frames_furt
     assert "swap down->up 300-304" in found.what, found.what
 
 
+class _LuckyPick:
+    """188,982 in Mt. Moon as an 'emulator': a battle's move menu, open
+    from 440 with the cursor on row 3 (DOUBLE KICK), where the video's
+    player leaves it, taking it with A at 463. The labels hold UP from 452
+    (GROWL) and A from 461. The enemy's move shows 23 frames after the
+    pick, a frame later after a cursor move, and is the video's only for
+    the random bytes read at the video's pick -- or, after a move, at 469.
+    The move picked shows at 600. `truth` False: no pick without a move
+    gets the enemy's move."""
+
+    def __init__(self, truth=True):
+        self.e, self.offset, self.masks, self.cache, self.truth = 0, 0, None, {}, truth
+
+    def save(self):
+        return self.e
+
+    def load(self, snapshot):
+        self.e = snapshot
+
+    def pick(self):
+        """(cursor row by frame, row picked, moved, frame picked or None)."""
+        key = self.masks[439:480].tobytes()
+        if key not in self.cache:
+            up, down = 1 << BUTTONS.index("up"), 1 << BUTTONS.index("down")
+            m, row, rows, moved, at = self.masks, 3, {}, False, None
+            for u in range(440, 480):
+                rows[u] = row
+                pressed = int(m[u] & ~m[u - 1])
+                if pressed & (up | down):
+                    new = min(max(row + bool(pressed & down) - bool(pressed & up), 0), 3)
+                    moved, row = moved or new != row, new
+                elif pressed & A:
+                    at = u
+                    break
+            self.cache[key] = (rows, row, moved, at)
+        return self.cache[key]
+
+    def step(self):
+        from scripts.sync_opening import TEXT_LIMIT
+
+        v = self.e
+        self.e += 1
+        if v < 440:
+            return v, 1.0, 0
+        rows, row, moved, at = self.pick()
+        if (at is None or v < at) != (v < 463):
+            return v, 0.9, None
+        if v < 463:
+            return v, 1.0, TEXT_LIMIT if rows[v] != 3 else 0
+        shown = at + 23 + moved
+        if (at, moved) not in ((463, False), (469, True))[not self.truth:] and v >= shown:
+            return v, 0.97, TEXT_LIMIT
+        if min(shown, 486) <= v < max(shown, 486):
+            return v, 0.9, None
+        if row != 3 and v >= 600:
+            return v, 0.97, TEXT_LIMIT
+        return v, 1.0, 0
+
+
+def _lucky_pick(truth=True):
+    from scripts.repair_labels import Search
+
+    n = 1000
+    decoded = np.zeros(n, np.int64)
+    decoded[452:470] = 1 << BUTTONS.index("up")
+    decoded[461:478] |= A
+    held = _held(n)
+    held[452:470, BUTTONS.index("up")] = 0.6
+    held[461:478, BUTTONS.index("a")] = 0.9
+    emulator = _LuckyPick(truth)
+    search = Search(emulator, 0, n)
+    return emulator, search, decoded, held
+
+
+def test_beam_passes_over_a_set_that_plays_on_only_farther_from_the_video():
+    # 188,982: of the sets past the loss in the first round, the one taken
+    # put the pick 7 frames after the video's with the cursor still on
+    # GROWL -- the enemy's BITE by luck, the frames before the loss farther
+    # from the video than the labels'. The cursor put back on DOUBLE KICK,
+    # 1 frame from the video's pick, was a round away.
+    from scripts.repair_labels import beam
+
+    emulator, search, decoded, held = _lucky_pick()
+    lost = search.base(decoded, 0)
+    assert lost == 485
+    found = beam(search, decoded, held, np.zeros((len(decoded), 8), np.float32), lost, len(decoded))
+    assert found is not None and found.reach == len(decoded)
+    emulator.masks = found.masks
+    _, row, moved, at = emulator.pick()
+    assert (row, moved, at) == (3, False, 463), found.what
+
+
+def test_beam_takes_a_set_farther_from_the_video_when_no_nearer_one_plays_on():
+    from scripts.repair_labels import MARGIN, beam
+
+    emulator, search, decoded, held = _lucky_pick(truth=False)
+    lost = search.base(decoded, 0)
+    found = beam(search, decoded, held, np.zeros((len(decoded), 8), np.float32), lost, len(decoded))
+    assert found is not None and found.reach >= lost + MARGIN
+    emulator.masks = found.masks
+    assert emulator.pick()[3] == 469, found.what
+
+
 def test_beam_takes_the_rounds_best_when_its_time_runs_out():
     # 182,025: the round that found the fix was the one the budget ran out
     # in, and its sets were dropped unranked.
