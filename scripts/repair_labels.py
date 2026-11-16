@@ -672,6 +672,30 @@ def diverse(children: list, width: int) -> list:
     return (first + [c for c in children if id(c) not in picked])[:width]
 
 
+SAME = 1e-6         # sets this near each other before a loss played the same frames
+
+
+def closest(children: list, frontier: list, lost: int, places: int) -> list:
+    """Up to `places` of `children` that lose no earlier than `lost` and
+    are nearer the video before it than any in `frontier`, nearest first,
+    one for each way of playing those frames (sets as near as each other
+    within SAME played the same). At 137,123 A presses at the loss played
+    7 frames on and took every place, and the DOWN that puts the cursor on
+    PIDGEY -- no further -- never got the drop of the B. At 187,831 the
+    one place went to the DOWNs on "Bring out which POKéMON?" dropped, or
+    held through it (the cursor stays), which no edit the screen kept
+    could finish, and the first swapped to UP, 0.004 behind, the drop of
+    the second all it lacked, had none."""
+    bar = min(c.before for c in frontier) - COST_EPS
+    close = []
+    for c in sorted((c for c in children if c.reach >= lost), key=lambda c: (c.before, -c.reach)):
+        if len(close) >= places or c.before >= bar:
+            break
+        if all(abs(c.before - o.before) > SAME for o in close):
+            close.append(c)
+    return close
+
+
 def beam(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.ndarray,
          lost: int, limit: int, width: int = 4, depth: int = 12, window: int = 300,
          cap: int = 400, exclude: frozenset = frozenset(), avoid: int | None = None):
@@ -685,7 +709,8 @@ def beam(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.ndar
     by MARGIN; rounds go on only while the gain is smaller. Sets that lose
     sync at the same frame are ranked by how near the video their frames
     stay before it, and a round that gets no further but nearer may go on
-    (NEUTRAL times): some fixes need an edit that alone gains nothing. `exclude` names
+    (NEUTRAL times): some fixes need an edit that alone gains nothing --
+    and up to half the places go first to the nearest (`closest`). `exclude` names
     sets already tried, `avoid` a reach to skip (an undone set's: in effect
     the same set)."""
     stop = min(limit, lost + HORIZON)
@@ -768,15 +793,9 @@ def beam(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.ndar
             break
         nearest = min(nearest, top.cost)
         frontier = diverse(children, width)
-        # A place, first, for the set nearest the video before the loss when
-        # none in the beam is as near: at 137,123 A presses at the loss
-        # played 7 frames on and took every place, and the DOWN that puts the
-        # cursor on PIDGEY -- no further -- never got the drop of the B.
-        level = [c for c in children if c.reach >= lost]
-        if level:
-            close = min(level, key=lambda c: (c.before, -c.reach))
-            if close.before < min(c.before for c in frontier) - COST_EPS:
-                frontier = [close] + [c for c in frontier if c is not close][:width - 1]
+        close = closest(children, frontier, lost, width // 2)
+        picked = {id(c) for c in close}
+        frontier = close + [c for c in frontier if id(c) not in picked][:width - len(close)]
         if best.reach >= lost + MARGIN:
             # Enough to take: more rounds only cost time, and the repair
             # goes on from the new loss of sync anyway.

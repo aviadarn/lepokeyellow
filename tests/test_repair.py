@@ -509,6 +509,76 @@ def test_beam_expands_the_best_of_each_button_among_sets_no_further():
     assert "left" in found.what and "add a" in found.what, found.what
 
 
+class _SplitPick:
+    """187,831 in Mt. Moon as an 'emulator': a battle's "Bring out which
+    POKéMON?", the cursor on row 1. The video's player presses UP (row 0
+    from 304) and takes it with A at 314; the labels hold DOWN twice
+    (300-303, 305-311: one press the IDM was sure of, split), and the
+    choice shows only from 530 ("Go!"). The more rows off the cursor, the
+    further off the frame. Both DOWNs dropped are nearest the video before
+    the loss, the first swapped to UP next; only that with the second
+    dropped takes row 0. Where the labels' MAGIKARP is taken, an A, B or
+    START on 480-519 plays 3 frames on ("Go!" cut short)."""
+
+    def __init__(self):
+        self.e, self.offset, self.masks, self.cache = 0, 0, None, {}
+
+    def save(self):
+        return self.e
+
+    def load(self, snapshot):
+        self.e = snapshot
+
+    def rows(self) -> dict:
+        key = self.masks[295:316].tobytes()
+        if key not in self.cache:
+            up, down = 1 << BUTTONS.index("up"), 1 << BUTTONS.index("down")
+            m, row, out = self.masks, 1, {}
+            for u in range(296, 316):
+                out[u] = row
+                row += bool(m[u] & down and not m[u - 1] & down) - bool(m[u] & up and not m[u - 1] & up)
+                row = min(max(row, 0), 3)
+            self.cache[key] = out
+        return self.cache[key]
+
+    def step(self):
+        from scripts.sync_opening import TEXT_LIMIT
+
+        v = self.e
+        self.e += 1
+        rows = self.rows()
+        start = 1 << BUTTONS.index("start")
+        lure = rows[314] == 3 and bool((self.masks[480:520] & (A | B | start)).any())
+        if rows[314] != 0 and v >= (533 if lure else 530):
+            return v, 0.5, None
+        if 300 <= v < 316 and rows[v] != (1 if v < 304 else 0):
+            return v, 1.0 - 0.003 * abs(rows[v] - (1 if v < 304 else 0)), TEXT_LIMIT
+        return v, 1.0, 0
+
+
+def test_beam_keeps_the_nearest_set_of_each_button_beside_sets_a_few_frames_further():
+    # 187,831: the one place for the set nearest the video went to both
+    # DOWNs dropped, which no edit the screen kept could finish, and the
+    # first swapped to UP, the drop of the second all it lacked, had none.
+    from scripts.repair_labels import MARGIN, Search, beam
+
+    n = 1000
+    down = BUTTONS.index("down")
+    decoded = np.zeros(n, np.int64)
+    decoded[300:304] = decoded[305:312] = 1 << down
+    decoded[314:319] = A
+    held = _held(n)
+    held[:, BUTTONS.index("up")] = 0.05
+    held[300:312, down] = 0.8
+    held[314:319, BUTTONS.index("a")] = 0.9
+    search = Search(_SplitPick(), 0, n)
+    lost = search.base(decoded, 0)
+    assert lost == 530
+    found = beam(search, decoded, held, np.zeros((n, 8), np.float32), lost, n)
+    assert found is not None and found.reach >= lost + MARGIN
+    assert "swap down->up 300-304" in found.what, found.what
+
+
 def test_beam_takes_the_rounds_best_when_its_time_runs_out():
     # 182,025: the round that found the fix was the one the budget ran out
     # in, and its sets were dropped unranked.

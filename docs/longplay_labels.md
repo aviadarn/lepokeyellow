@@ -595,6 +595,20 @@ now take the best of each button that got further or nearer first, and a
 round the budget runs out in is ranked, not dropped: `add left 181995 +
 add a 182020x20` plays to 182,434, inside the narrow beam's 600 CPU-s.
 
+187,831 (52:10, Mt. Moon): with that the run played to 187,831, in the
+Rocket's battle, where "Go! NIDORAN♀!" is "Go! MAGIKARP!" in PyBoy. On
+"Bring out which POKéMON?", 230 frames before, the video's player moves
+the cursor UP to NIDORAN♀; the IDM read DOWN (0.7-0.86), in two presses,
+and the cursor went two rows down. Only the first swapped to UP with the
+second dropped picks NIDORAN♀. A and B presses in the text after it play 3
+frames on and took every place in the beam but one, for the set nearest
+the video before the loss: both DOWNs dropped, which no edit the screen
+kept could finish, the swap 0.004 behind it. Up to half the places now go
+to the nearest sets, one for each way of playing those frames (sets as
+near to within a millionth played the same): `swap down->up 187600-187605
++ add down 187600x20` (the DOWN held on, no new press) plays to 188,029,
+inside the narrow beam's 600 CPU-s.
+
 Verified means the emulator reproduces the screens under the judge, which
 forgives, besides the three below: colours up to 32 apart taken as one.
 
