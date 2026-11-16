@@ -656,6 +656,30 @@ hRandomAdd at 211,926 plays further alone (161 tie the labels, 79 lose at
 211,989), but 77 brings the man down, the frames to the loss much nearer
 the video (0.65 against 2.08), and with a RIGHT that turns the player to
 him, anywhere from 212,010 to 212,050, the labels play to 212,391.
+(Run live, the repair found its own: the random bytes on the draw just
+before the player came in, and a RIGHT at 212,026.)
+
+219,161 (1:00:53, a trainer's SHELLDER): THUNDERSHOCK is super effective,
+and in the video SHELLDER's half of the screen shakes 2 pixels each way
+from 219,161 to 219,192 -- it is paralysed. PyBoy rolls no paralysis, and
+TACKLE comes. The roll is a draw at the A on "It's super effective!"
+(FreezeBurnParalyzeEffect; the trainer's AI draws next, the same frame),
+and of the 256 numbers it may read, 26 paralyse -- but each shakes 38
+frames late: the labels put the A at 219,160, where the shake shows, and
+the video's player pressed it at 219,122, when the prompt came up, which the
+screen does not show. Neither alone plays further: the A moved rolls a
+number that does not paralyse, and the number written at a frame is stirred
+by every VBlank and by rDIV at the draw (the values that paralyse at
+219,121, 219,122 and 219,123 are 33-40, 99-106 and 93-100). So a state
+write has a new kind, DRAW: the number the game's next draw from that frame
+on reads, where Random reads hRandomAdd back or the encounter check reads
+it, wherever a press puts the draw. The draws' kinds of outcome now tell
+the battle's statuses apart too (wEnemyMonStatus, wBattleMonStatus and the
+six battle status bytes), and a kind that plays no further is tried with
+the press that made its draw moved by every frame up to 64 each way, the
+number it read kept on it: the furthest, then the nearest the video (a
+press a whole shake off is forgiven before it, and plays on too). The A at
+219,122, its draw reading 10, plays to 219,389.
 
 Verified means the emulator reproduces the screens under the judge, which
 forgives, besides the three below: colours up to 32 apart taken as one.

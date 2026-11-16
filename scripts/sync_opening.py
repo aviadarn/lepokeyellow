@@ -71,6 +71,13 @@ TEXT_SLACK = 12       # frames: text printed a few frames early or late is timin
 # ticks as many more before the frame, the buttons held as they are. The
 # offset tracker moves 2 at a time, on frames that match.
 SHIFT = -1
+# ... nor is a write to DRAW: the number the game's next draw from that frame
+# on reads (Random's, where it reads hRandomAdd back; or the wild encounter
+# check's), however many frames on a press puts it. A write of hRandomAdd is
+# stirred by every frame's VBlank and the rDIV the draw adds (219,161: the
+# paralysis rolled at the A on "It's super effective!", the video's A 38
+# frames before the labels').
+DRAW = -2
 # A battle's HP bars, the enemy's and the player's: (the ink border's row
 # above the fill, the fill's first and last column). The fill is coloured,
 # so text passes it over, and a few pixels are under 1 % of the screen:
@@ -431,6 +438,12 @@ class Replayer:
         self._again: tuple = ()
         # Video frames on which the game drew a random number, as played.
         self.drawn: list[int] = []
+        # The number the game's next draw reads (a write to DRAW), and whether
+        # the Random running now is the game's (not the VBlank handler's).
+        self.drawing: int | None = None
+        self._game_draw = False
+        # ... and what each draw read: (video frame, number).
+        self.reads: list[tuple[int, int]] = []
         if hasattr(pyboy, "hook_register"):
             # The newest replayer of an emulator takes its hooks over.
             for at, callback in ((RANDOM_RESUME, self._write_again), (RANDOM_ENTRY, self._drew),
@@ -443,16 +456,27 @@ class Replayer:
 
     def _encounter(self, _context) -> None:
         self.drawn.append(self.e + self.offset)
+        self._read_drawing()
 
     def _drew(self, _context) -> None:
         sp = self.pyboy.register_file.SP
         if int(self.pyboy.memory[sp]) | int(self.pyboy.memory[sp + 1]) << 8 != VBLANK_RANDOM_RETURN:
             self.drawn.append(self.e + self.offset)
+            self._game_draw = True
 
     def _write_again(self, _context) -> None:
         for address, value in self._again:
             self.pyboy.memory[address] = value
         self._again = ()
+        if self._game_draw:
+            self._game_draw = False
+            self._read_drawing()
+
+    def _read_drawing(self) -> None:
+        if self.drawing is not None:
+            self.pyboy.memory[0xFFD3] = self.drawing
+            self.drawing = None
+        self.reads.append((self.e + self.offset, int(self.pyboy.memory[0xFFD3])))
 
     def _lost(self, address: int) -> bool:
         """Whether a write to `address` now would be stored over (see
@@ -482,7 +506,10 @@ class Replayer:
             self.e += 1
             self.offset -= 1
         self.pad.set(int(self.masks[v]) if 0 <= v < len(self.masks) else 0)
-        writes = tuple(w for w in self.writes.get(v, ()) if w[0] != SHIFT)
+        for address, value in self.writes.get(v, ()):
+            if address == DRAW:
+                self.drawing = value
+        writes = tuple(w for w in self.writes.get(v, ()) if w[0] not in (SHIFT, DRAW))
         for address, value in writes:
             self.pyboy.memory[address] = value
         self._again = tuple((a, value) for a, value in writes if self._lost(a))
@@ -530,7 +557,8 @@ class Replayer:
         not proven, equal states -- a search may prune on it, a verdict may
         not."""
         m = self.pyboy.memory
-        tracker = bytes([self.offset & 0xFF, self.streak & 0xFF, self.pending & 0xFF, self.pad.held])
+        tracker = bytes([self.offset & 0xFF, self.streak & 0xFF, self.pending & 0xFF, self.pad.held,
+                         256 - 1 if self.drawing is None else self.drawing, self.drawing is None])
         return hashlib.blake2b(bytes(m[0x8000:0xA000]) + bytes(m[0xC000:0xE000])
                                + bytes(m[0xFE00:0xFEA0]) + bytes(m[0xFF80:0xFFFF]) + tracker,
                                digest_size=16).digest()
@@ -538,10 +566,12 @@ class Replayer:
     def save(self) -> tuple:
         buffer = io.BytesIO()
         self.pyboy.save_state(buffer)
-        return buffer.getvalue(), (self.e, self.offset, self.streak, self.pending, self.pad.held)
+        return buffer.getvalue(), (self.e, self.offset, self.streak, self.pending, self.pad.held,
+                                   self.drawing)
 
     def load(self, snapshot: tuple) -> None:
-        blob, (self.e, self.offset, self.streak, self.pending, held) = snapshot
+        blob, (self.e, self.offset, self.streak, self.pending, held, *drawing) = snapshot
+        self.drawing, self._game_draw = (drawing or [None])[0], False
         self.pyboy.load_state(io.BytesIO(blob))
         # The save state does not carry PyBoy's input latch: re-press what
         # was held going into this frame before the next tick.

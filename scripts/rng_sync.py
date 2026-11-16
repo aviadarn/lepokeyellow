@@ -84,12 +84,12 @@ def find_rng(replayer: Replayer, snapshot: tuple, horizon: int, values=None,
     processes at nice 19, each with its own emulator."""
     if values is None:
         values = [(a, s) for a in range(256) for s in range(256)]
-    blob, (e, offset, streak, pending, held) = snapshot
+    blob, (e, offset, streak, pending, held, *drawing) = snapshot
     # Only the video and labels the horizon reads, re-indexed from `first`.
     first = max(e + offset - replayer.slack - TEXT_SLACK, 0)
     last = e + offset + horizon + replayer.slack + TEXT_SLACK + 1
     video, masks = _window(replayer.video, first, last), replayer.masks[first:last]
-    tracker = (e, offset - first, streak, pending, held)
+    tracker = (e, offset - first, streak, pending, held, *drawing)
     chunks = [values[i::workers] for i in range(workers)]
     jobs = [(blob, tracker, video, masks, replayer.snapper.colours, replayer.slack,
              replayer.patience, horizon, share, chunk, first) for chunk in chunks if chunk]
@@ -146,12 +146,12 @@ def find_state(replayer: Replayer, snapshot: tuple, cap: int, registers, workers
     sleeps) no more chunks are taken, and the values tried so far are
     ranked. `carried` is the run of frames out of sync the snapshot is in
     (how many, the first), counted on from."""
-    blob, (e, offset, streak, pending, held) = snapshot
+    blob, (e, offset, streak, pending, held, *drawing) = snapshot
     at = e + offset if at is None else at
     first = max(e + offset - replayer.slack - TEXT_SLACK, 0)
     last = cap + replayer.slack + TEXT_SLACK + 1
     video, masks = _window(replayer.video, first, last), replayer.masks[first:last]
-    tracker = (e, offset - first, streak, pending, held)
+    tracker = (e, offset - first, streak, pending, held, *drawing)
     shifted = {f - first: pairs for f, pairs in (writes or {}).items() if first <= f < last}
     addresses = tuple(a for a, _ in registers)
     combos = list(itertools.product(*[list(values) for _, values in registers]))

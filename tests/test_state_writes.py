@@ -264,6 +264,7 @@ class _Draws(_FakePyBoy):
         from types import SimpleNamespace
 
         super().__init__()
+        dict.update(self.memory, {0xFFD3: 0})
         self.register_file = SimpleNamespace(PC=0, SP=0xDFC3)
         self.hooks = {}
 
@@ -325,3 +326,90 @@ def test_the_replayer_counts_an_hp_bar_filled_otherwise_as_text():
     replayer.bars_from = 0
     out = [replayer.step() for _ in range(20)]
     assert out[15][1] >= 0.98 and out[15][2] >= TEXT_LIMIT
+
+
+class _Reads(_FakePyBoy):
+    """Random called from the VBlank handler every frame (stirring
+    hRandomAdd by 7), and by the game on DRAWS -- a battle's effect, whose
+    number is what Random reads back where it resumes; on frame 4 the wild
+    encounter check reads hRandomAdd itself. What each draw read: `read`."""
+
+    DRAWS = (3, 6)
+
+    def __init__(self):
+        from types import SimpleNamespace
+
+        super().__init__()
+        dict.update(self.memory, {0xFFD3: 0, 0xFFB8: 0x01})
+        self.register_file = SimpleNamespace(PC=0, SP=0xDFC3)
+        self.hooks, self.read = {}, []
+
+    def hook_register(self, bank, address, callback, context):
+        self.hooks[(bank, address)] = (callback, context)
+
+    def _random(self, caller):
+        from scripts.sync_opening import RANDOM_ENTRY, RANDOM_RESUME
+
+        dict.update(self.memory, {0xDFC3: caller & 255, 0xDFC4: caller >> 8})
+        self.hooks[RANDOM_ENTRY][0](None)
+        dict.__setitem__(self.memory, 0xFFD3, (self.memory[0xFFD3] + 7) & 255)
+        self.hooks[RANDOM_RESUME][0](None)
+        return self.memory[0xFFD3]
+
+    def tick(self, *args):
+        from scripts.sync_opening import ENCOUNTER_READ, VBLANK_RANDOM_RETURN
+
+        self._random(VBLANK_RANDOM_RETURN)
+        if self.ticks[0] in self.DRAWS:
+            self.read.append((self.ticks[0], self._random(0x72D5)))
+        if self.ticks[0] == 4:
+            self.hooks[ENCOUNTER_READ][0](None)
+            self.read.append((4, self.memory[0xFFD3]))
+        super().tick()
+
+
+def _reads(writes):
+    pyboy = _Reads()
+    replayer = Replayer(pyboy, Snapper(COLOURS), np.full((20, 144, 160), 3, np.uint8),
+                        np.zeros(20, np.int64), 0)
+    replayer.writes = writes
+    return replayer, pyboy
+
+
+def test_a_draw_write_is_the_number_the_next_draw_reads():
+    # 219,161: THUNDERSHOCK's paralysis is rolled at the A on "It's super
+    # effective!", and the video's A came 38 frames before the labels'. A
+    # write of hRandomAdd on a frame is stirred by the VBlank handler and
+    # rDIV before a draw elsewhere reads it; DRAW is what the game's next
+    # draw from that frame on reads, wherever the A puts it.
+    from scripts.sync_opening import DRAW
+
+    replayer, pyboy = _reads({1: ((DRAW, 42),)})
+    for _ in range(8):
+        replayer.step()
+    assert pyboy.read[0] == (3, 42)
+    assert pyboy.read[1] == (4, 49)                  # stirred on from it
+    assert DRAW not in pyboy.memory
+    assert replayer.reads == pyboy.read              # what each draw read, noted
+
+
+def test_a_draw_write_waits_for_the_wild_encounter_check():
+    from scripts.sync_opening import DRAW
+
+    replayer, pyboy = _reads({4: ((DRAW, 9),)})
+    for _ in range(8):
+        replayer.step()
+    assert (4, 9) in pyboy.read
+
+
+def test_a_draw_write_waits_through_a_snapshot():
+    from scripts.sync_opening import DRAW
+
+    replayer, pyboy = _reads({1: ((DRAW, 42),)})
+    replayer.step(), replayer.step()
+    snapshot = replayer.save()
+    replayer.step(), replayer.step()
+    replayer.load(snapshot)
+    pyboy.ticks[0], pyboy.read = 2, []
+    replayer.step(), replayer.step()
+    assert pyboy.read == [(3, 42)]

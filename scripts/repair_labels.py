@@ -47,7 +47,7 @@ import numpy as np
 from poke.synth import BUTTONS
 from poke.video import Snapper
 from scripts.edits import Candidate, _group, _peaks, _set, candidates, runs, screen  # noqa: F401
-from scripts.sync_opening import (ROM, SHIFT, SYNC_SHARE, TEXT_LIMIT, TEXT_SLACK, Replayer,
+from scripts.sync_opening import (DRAW, ROM, SHIFT, SYNC_SHARE, TEXT_LIMIT, TEXT_SLACK, Replayer,
                                   VideoWindow, align, anchored, boot, find_anchor, in_sync,
                                   release_carried, rows_from_writes, video_frames, writes_from_rows)
 
@@ -422,6 +422,17 @@ WORKED = 2
 # narrow beam: at 73,829 a trainer turned to face the player on one draw,
 # and only an A after a value that keeps it facing away reached the sign.
 OUTCOME, KINDS, SPRITES = 12, 6, range(0xC100, 0xC300)
+# ... and, in a battle, what they do to each side's status: wEnemyMonStatus,
+# wBattleMonStatus, w(Player|Enemy)BattleStatus1-3 (219,161: THUNDERSHOCK's
+# paralysis, the sprites the same either way).
+STATUSES = (0xCFE8, 0xD017, 0xD061, 0xD062, 0xD063, 0xD066, 0xD067, 0xD068)
+# A kind that plays no further is also tried with the press that made its
+# draw (one starting on the draw's frame, or the frame before) moved by every
+# frame up to LEAD each way, the number the draw read kept on it (DRAW): the
+# video's player pressed it when the screen does not show (219,161: the A on
+# "It's super effective!" that rolls the paralysis came 38 frames before the
+# labels', which the IDM put where the shake shows).
+LEAD = 64
 NEAR = 0.005        # within a sprite of the video (1 - rng_sync.STRICT_SHARE)
 GAP = 120           # near frames in a row that end a difference: a talk's box hides
                     # sprites (83 frames at 69,954)
@@ -571,6 +582,9 @@ class Search:
                 self.worked.add(now)
             if record and self._byte(CUR_MAP) != place:
                 self.entered.add(now)
+            reads = getattr(self.rep, "reads", None)
+            if reads:
+                reads.clear()
             drawn = getattr(self.rep, "drawn", None)
             if drawn:
                 if record:
@@ -850,7 +864,7 @@ def _read(memory, address):
     SHIFT, which is none. A joint register's addresses, a byte each."""
     if isinstance(address, tuple):
         return tuple(_read(memory, a) for a in address)
-    if address == SHIFT:
+    if address in (SHIFT, DRAW):
         return 0
     try:
         return int(memory[address])
@@ -981,6 +995,7 @@ def resync(search: Search, masks: np.ndarray, lost: int, limit: int, tiers,
             return []
         rep = search.rep
         seen: dict = {}
+        read: dict = {}
         for value in tier[k][1]:
             if search.out_of_time():
                 break
@@ -988,10 +1003,14 @@ def resync(search: Search, masks: np.ndarray, lost: int, limit: int, tiers,
             rep.load(latest(search.snapshots, at)[1])
             rep.masks = masks
             rep.writes = _with(search.writes, at, ((a, v) for (a, _), v in zip(tier, combo)))
+            reads = getattr(rep, "reads", None)
+            if reads is not None:
+                reads.clear()
             while rep.e + rep.offset < at + OUTCOME:
                 rep.step()
             memory = getattr(rep, "pyboy", rep).memory
-            seen.setdefault(tuple(_read(memory, a) for a in SPRITES), []).append(combo)
+            seen.setdefault(tuple(_read(memory, a) for a in (*SPRITES, *STATUSES)), []).append(combo)
+            read[combo] = next((x for f, x in reads or () if f == at), None)
         out = []
         for combos in sorted(seen.values(), key=len, reverse=True):
             if tuple(now) in combos or len(out) >= KINDS:
@@ -1002,7 +1021,44 @@ def resync(search: Search, masks: np.ndarray, lost: int, limit: int, tiers,
                               reach=reach_of(at, writes))
             found.cost, found.writes = search.last_cost, writes
             out.append(found)
+            if found.reach < lost + MARGIN and read[combo] is not None:
+                moved = led(read[combo], at)
+                if moved is not None:
+                    out.append(moved)
+                    if moved.reach >= lost + MARGIN:
+                        break
         return out
+
+    def led(value, at):
+        # The press that made the draw at `at`, moved a frame further each
+        # way at a time, the number the draw read kept on it.
+        presses = [(s, e, k) for k in range(len(BUTTONS)) for s, e in runs(masks, k)
+                   if at - 1 <= s <= at]
+        if not presses:
+            return None
+        s, e, k = max(presses)
+        # Every move: the furthest, then the nearest the video -- a press a
+        # whole shake (4 frames) off, its frames before forgiven, plays on too.
+        best = None
+        for d in range(1, LEAD + 1):
+            for s2 in (s - d, s + d):
+                if search.out_of_time():
+                    return None if best is None else best[1]
+                e2 = e + s2 - s
+                moved = masks.copy()
+                moved[s:e] &= ~(1 << k)
+                if s2 < 0 or e2 > len(moved) or (moved[s2:e2] >> k & 1).any():
+                    continue
+                moved[s2:e2] |= 1 << k
+                draw_at = min(s2, at)
+                writes = _with(search.writes, draw_at, ((DRAW, value),))
+                reach = search.reach(moved, min(s, s2), lost, cap, last=max(e, e2), writes=writes)
+                if reach > lost and (best is None or (reach, -search.last_cost) > best[0]):
+                    found = Candidate(f"lead {BUTTONS[k]} {s}-{e}->{s2} + draw {value} @{draw_at}",
+                                      masks=moved, first=min(s, s2), prior=0.0, reach=reach)
+                    found.cost, found.writes = search.last_cost, writes
+                    best = ((reach, -search.last_cost), found)
+        return None if best is None else best[1]
 
     partial, whole, handed, outcomes, kinds_until = [], [], set(), set(), None
     near = sorted((d for d in search.draws if lost - DRAW_SPAN <= d < lost), reverse=True)[:DRAWS]
@@ -1108,6 +1164,9 @@ def resync(search: Search, masks: np.ndarray, lost: int, limit: int, tiers,
                 partial += short(tier, now, ranked, at)
                 if only and complete is not None:
                     drew = kinds(tier, now, at)
+                    far = [p for p in drew if p.reach >= lost + MARGIN]
+                    if far:
+                        return max(far, key=lambda p: p.reach)
                     partial += drew
                     outcomes.update(p.what for p in drew)
                 if (lead == leads[0] and IN_PROCESS < total <= WHOLE_MAX

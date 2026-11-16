@@ -2860,6 +2860,81 @@ def test_a_draws_kinds_of_outcome_are_each_given_an_edit():
     assert edits[0]["edit"].startswith("write FFD3=") and " + add a " in edits[0]["edit"]
 
 
+class _LeadWall(_HiddenWall):
+    """219,161 in a trainer battle: the A on "It's super effective!" rolls
+    THUNDERSHOCK's paralysis (the number the draw reads, under 26), and
+    SHELLDER shakes from 39 frames on, for 30. The video's player pressed it
+    at 230: the shake 269 to 299, then the text. The labels' A is at 268,
+    where the screen first changes; PyBoy rolls no paralysis there, and
+    TACKLE shows from 269. Paralysed at 268, the shake comes 38 frames late.
+    The game stirs hRandomAdd every frame (to 200), so a write of it before
+    the draw is undone; DRAW is what the next draw reads."""
+
+    def __init__(self):
+        super().__init__()
+        self.drawn, self.reads = [], []
+
+    def load(self, snapshot):
+        super().load(snapshot)
+        self.drawing = self.memory.pop("drawing", None)
+
+    def save(self):
+        e, memory = super().save()
+        return e, {**memory, "drawing": getattr(self, "drawing", None)}
+
+    def step(self):
+        from scripts.sync_opening import DRAW
+
+        v = self.e
+        self.memory[0xFFD3] = 200
+        for address, value in self.writes.get(v, ()):
+            if address == DRAW:
+                self.drawing = value
+            else:
+                self.memory[address] = value
+        if "rolled" not in self.memory and v >= 200 and int(self.masks[v]) & A:
+            read, self.drawing = (self.memory[0xFFD3] if getattr(self, "drawing", None) is None
+                                  else self.drawing), None
+            self.drawn.append(v)
+            self.reads.append((v, read))
+            self.memory["rolled"], self.memory[0xCFE8] = v, 0x40 if read < 26 else 0
+        self.e += 1
+        rolled = self.memory.get("rolled")
+        # The shake: 2 pixels right for 2 frames, then left for 2.
+        video = "calm" if v < 269 else f"shake {(v - 269) // 2 % 2}" if v < 299 else "text"
+        if rolled is None or v <= rolled:
+            shows = "calm"
+        elif self.memory[0xCFE8]:
+            start = rolled + 39
+            shows = ("calm" if v < start else f"shake {(v - start) // 2 % 2}" if v < start + 30
+                     else "text")
+        else:
+            shows = "tackle"
+        return v, 1.0 if shows == video else 0.9, 0
+
+
+def test_a_press_that_made_a_draw_moves_with_what_the_draw_read():
+    # 219,161: no number the A's draw reads plays further, the kind that
+    # paralyses shaking 38 frames late, and no edit alone does: the A moved
+    # to where the video's player pressed it rolls a number it does not
+    # paralyse with. Moved, with the paralysing number kept on its draw, it
+    # plays on.
+    from scripts.repair_labels import Search, repair
+
+    n = 1000
+    wall = _LeadWall()
+    search = Search(wall, (0, {0xFFD8: 0, 0xD084: 0, 0xFFD3: 200, 0xCFE8: 0}), n)
+    masks = np.zeros(n, np.int64)
+    masks[268:273] = A
+    lost = search.base(masks, 0)
+    assert lost == 269 and 268 in search.draws
+    _, lost, edits = repair(search, masks, _held(n), np.zeros((n, 8), np.float32), lost, n,
+                            max_edits=5, max_backtracks=1, max_window=300,
+                            tiers=(((0xFFD3, range(256)),),))
+    assert lost == n
+    assert edits[0]["edit"].startswith("lead a 268-273->230 + draw ")
+
+
 def test_a_draws_kinds_go_to_the_edits_before_the_leads_behind_it_are_swept():
     # 167,637 in Mt. Moon: on the encounter check's draw PyBoy's player
     # meets a wild POKéMON the video's never does; out of the battle the
