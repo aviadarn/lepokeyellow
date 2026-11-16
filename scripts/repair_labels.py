@@ -1109,6 +1109,46 @@ def resync(search: Search, masks: np.ndarray, lost: int, limit: int, tiers,
     # the random bytes, 90 to 190 s each at 154,990), and a write further
     # back -- the enemy's DVs, before its turn's damage, at lead 320 --
     # never had its turn. With `small`, no sweeps.
+    def resolve(at, only):
+        # Before the edits too: the workers play from here.
+        snapshot = latest(search.snapshots, first_of(at))
+        search.rep.load(snapshot[1])
+        memory = getattr(search.rep, "pyboy", search.rep).memory
+        # Read before anything is replayed: a replay leaves the emulator elsewhere.
+        resolved = [tier(memory) if callable(tier) else tier for tier in tiers]
+        if only:
+            resolved = [tuple((a, values) for a, values in tier if a in only) for tier in resolved]
+        resolved = [(tier, [_read(memory, a) for a, _ in tier]) for tier in resolved if tier]
+        # Cheapest first, once a tier made from memory has its size.
+        resolved.sort(key=lambda t: math.prod(len(values) for _, values in t[0]) > IN_PROCESS)
+        return snapshot, resolved
+
+    # First of all, hRandomAdd alone at every draw, the rest at what they
+    # are -- what most draws read, 256 values a draw: at 219,349 the
+    # trainer's move was drawn as the turn began, the draw furthest back,
+    # and the budget ran out on the draw before it, the beams of writes past
+    # the loss and every lead's small tiers having had their turns first.
+    first_swept: dict[int, list] = {}
+    for lead, only in () if small else plan:
+        at = max(lost - lead, search.judge_from, 0)
+        if only != RANDOM_BYTES or at in first_swept:
+            continue
+        snapshot, resolved = resolve(at, only)
+        for tier, now in resolved:
+            total = math.prod(len(values) for _, values in tier)
+            if total <= IN_PROCESS or tier[0][0] != RANDOM_BYTES[0]:
+                continue
+            if search.out_of_time():
+                return None
+            if sweep is None:
+                from scripts.rng_sync import find_state as sweep
+            search.rep.masks = masks
+            started = time.time()
+            first_swept[at] = swept(tuple((a, values if j == 0 else [now[j]])
+                                          for j, (a, values) in enumerate(tier)), snapshot, at)
+            found = pick(tier, now, first_swept[at], total, started, at)
+            if found is not None:
+                return found
     for sweeping in (False,) if small else (False, True):
         done = set()
         for lead, only in plan:
@@ -1116,17 +1156,7 @@ def resync(search: Search, masks: np.ndarray, lost: int, limit: int, tiers,
             if (at, ()) in done or (at, only) in done:
                 continue
             done.add((at, only))
-            # Before the edits too: the workers play from here.
-            snapshot = latest(search.snapshots, first_of(at))
-            search.rep.load(snapshot[1])
-            memory = getattr(search.rep, "pyboy", search.rep).memory
-            # Read before anything is replayed: a replay leaves the emulator elsewhere.
-            resolved = [tier(memory) if callable(tier) else tier for tier in tiers]
-            if only:
-                resolved = [tuple((a, values) for a, values in tier if a in only) for tier in resolved]
-            resolved = [(tier, [_read(memory, a) for a, _ in tier]) for tier in resolved if tier]
-            # Cheapest first, once a tier made from memory has its size.
-            resolved.sort(key=lambda t: math.prod(len(values) for _, values in t[0]) > IN_PROCESS)
+            snapshot, resolved = resolve(at, only)
             for tier, now in resolved:
                 total = math.prod(len(values) for _, values in tier)
                 started = time.time()
@@ -1152,8 +1182,11 @@ def resync(search: Search, masks: np.ndarray, lost: int, limit: int, tiers,
                     # hRandomSub its species).
                     ranked, chosen = [], list(now)
                     for k, (_, values) in enumerate(tier):
-                        part = swept(tuple((a, values if j == k else [chosen[j]])
-                                           for j, (a, _) in enumerate(tier)), snapshot, at)
+                        if k == 0 and tier[0][0] == RANDOM_BYTES[0] and at in first_swept:
+                            part = first_swept[at]
+                        else:
+                            part = swept(tuple((a, values if j == k else [chosen[j]])
+                                               for j, (a, _) in enumerate(tier)), snapshot, at)
                         if not part:
                             break
                         ranked += part

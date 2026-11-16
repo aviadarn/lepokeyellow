@@ -690,7 +690,13 @@ swept it: writes that put the loss 2 to 14 frames on (the tile-animation
 counters, a shift of the text) were each given the narrow beam with half of
 what was left, and the sweeps the far draws wait for found the budget gone.
 The writes that play past the loss now share half of what was left at the
-first of them, as the draws' kinds of outcome do.
+first of them, as the draws' kinds of outcome do. Run again, the budget
+still ran out on the draw before it (218,843): the beams, and every lead's
+small tiers (the tile-animation counters, 168 values at five leads), came
+before any sweep, and the draws were swept nearest the loss first, each
+with both random bytes and its kinds. Now a resync first sweeps hRandomAdd
+alone at every draw it will look at, 256 values each, the other byte as it
+is: what most draws read.
 
 Verified means the emulator reproduces the screens under the judge, which
 forgives, besides the three below: colours up to 32 apart taken as one.

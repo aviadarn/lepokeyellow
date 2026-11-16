@@ -3027,6 +3027,46 @@ def test_writes_that_play_a_little_past_the_loss_leave_the_sweeps_half_the_budge
     assert swept                             # the sweeps had their half
 
 
+class _ThreeDraws(_HiddenWall):
+    """Draws at 150, 280 and 290; out of sync from 300 whatever is played."""
+
+    def __init__(self):
+        super().__init__()
+        self.drawn = []
+
+    def step(self):
+        if self.e in (150, 280, 290):
+            self.drawn.append(self.e)
+        return super().step()
+
+
+def test_hrandomadd_alone_is_swept_at_every_draw_before_the_rest():
+    # 219,349: the trainer's move was drawn as the turn began, the draw
+    # furthest back; each draw nearer the loss had both random bytes swept,
+    # and its kinds, and the budget ran out on the one before it.
+    import itertools
+
+    from scripts.repair_labels import MARGIN, RANDOM_BYTES, Search, resync
+
+    n = 1000
+    now = [0.0]
+    search = Search(_ThreeDraws(), (0, {0xFFD8: 0, 0xD084: 0, 0xFFD3: 0, 0xFFD4: 0}), n,
+                    clock=lambda: now[0])
+    masks = np.zeros(n, np.int64)
+    lost = search.base(masks, 0)
+    assert lost == 300 and {150, 280, 290} <= search.draws
+    search.deadline = 500.0
+
+    def sweep(rep, blob, cap, registers, workers, writes, at, *rest, **kw):
+        now[0] += 100
+        combos = itertools.product(*[list(values) for _, values in registers])
+        return [(lost + MARGIN if at == 150 and c[0] == 7 else lost, c) for c in combos]
+
+    found = resync(search, masks, lost, n, (tuple((a, range(256)) for a in RANDOM_BYTES),),
+                   sweep=sweep)
+    assert found is not None and found.what == "write FFD3=7 FFD4=0 @150"
+
+
 def test_the_shown_tier_writes_the_members_a_party_menu_lists():
     # 81,221 in Viridian Forest: the video's party menu lists PIDGEY :L6
     # 21/21, the emulator's :L8 26/26 -- the one caught in the forest.
