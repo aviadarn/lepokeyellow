@@ -93,6 +93,25 @@ def test_a_shift_skips_the_video_frames_the_capture_took_longer_over():
     assert pyboy.memory.log == [(4, 0xFFD8, 2)]
 
 
+def test_a_negative_shift_plays_the_frames_the_capture_dropped():
+    # 194,838: the video's NIDORINA shows 6 frames before PyBoy's, the
+    # frames between dropped from the capture. A negative SHIFT on a frame
+    # ticks that many frames more before it, the buttons held as they are;
+    # the replay stays on the video frame, and its writes apply once.
+    from scripts.sync_opening import SHIFT
+
+    replayer, pyboy = _replayer({3: ((SHIFT, -4), (0xFFD8, 1)), 5: ((0xFFD8, 2),)})
+    pressed = []
+    pyboy.button_press = lambda name: pressed.append((pyboy.ticks[0], name))
+    replayer.masks[1] = replayer.masks[3] = 1 << 4          # A on 1 (held to 2), and on 3
+    replayer.masks[2] = 1 << 4
+    seen = [replayer.step() for _ in range(6)]
+    assert [None if s is None else s[0] for s in seen] == [None, None, 2, 3, 4, 5]
+    assert replayer.offset == -4
+    assert pyboy.memory.log == [(7, 0xFFD8, 1), (9, 0xFFD8, 2)]
+    assert pressed == [(1, "a")]                             # held through, no new press
+
+
 class _MidRandom(_FakePyBoy):
     """61,663: in a battle, 195 of 400 frames end with Random_ (bank 3D)
     between loading hRandomAdd and storing it back, at `pc`. A tick stores

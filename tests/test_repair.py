@@ -2536,6 +2536,38 @@ def test_a_shift_moves_the_replay_down_the_video_where_the_game_took_longer():
     assert lost == n and edits[0]["edit"] == "shift 5 @260"
 
 
+class _EarlyWall(_LateWall):
+    """194,838: from 250 this emulator shows each video frame 5 frames late
+    (the capture dropped frames over an evolution's text, the tracker held
+    by text that changes every 3 frames), which the judge forgives till 300,
+    where the screen goes from white to the map."""
+
+    def step(self):
+        from scripts.sync_opening import SHIFT, TEXT_LIMIT
+
+        v = self.e + self.offset
+        k = sum(value for address, value in self.writes.get(v, ()) if address == SHIFT)
+        if k < 0:
+            self.e -= k
+            self.offset += k
+        shows = self.e - 5 if self.e >= 250 else self.e
+        self.e += 1
+        return v, 1.0, TEXT_LIMIT if v >= 300 and shows != v else 0
+
+
+def test_a_negative_shift_plays_the_frames_the_capture_dropped():
+    from scripts.repair_labels import TIMING, Search, repair
+
+    n = 1000
+    search = Search(_EarlyWall(), (0, 0, {0xFFD8: 0, 0xD084: 0}), n)
+    masks = np.zeros(n, np.int64)
+    lost = search.base(masks, 0)
+    assert lost == 300
+    _, lost, edits = repair(search, masks, _held(n), np.zeros((n, 8), np.float32), lost, n,
+                            max_edits=5, max_backtracks=1, max_window=300, tiers=(TIMING,))
+    assert lost == n and edits[0]["edit"] == "shift -5 @260"
+
+
 class _ParalysisWall(_LateWall):
     """135,890: THUNDERSHOCK paralyses the video's WEEDLE -- the draw at 250
     holding 9 here. With that the emulator plays on to 315, short of MARGIN,

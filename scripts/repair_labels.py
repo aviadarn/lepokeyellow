@@ -70,8 +70,10 @@ MENU_CURSOR = ((0xCC2D, range(7)),)   # wBattleAndStartSavedMenuItem: where STAR
 BADGES = ((0xD355, range(256)),)      # wObtainedBadges: a door's state has its own
 # Frames the video's game took longer than PyBoy's (`SHIFT`), as many as text
 # may run early: from the A on DOUBLE KICK to ONIX's SCREECH 7 (119,023), the
-# screen's shake no time for the tracker to catch up in.
-TIMING = ((SHIFT, range(1, TEXT_SLACK + 1)),)
+# screen's shake no time for the tracker to catch up in. And as many fewer,
+# the capture dropping them: from 194,502 the video's evolution ran 6 frames
+# ahead, its text changing every 3 frames, which holds the tracker.
+TIMING = ((SHIFT, (*range(-TEXT_SLACK, 0), *range(1, TEXT_SLACK + 1))),)
 PARTY_COUNT, PARTY_DVS_AT, MON_BYTES = 0xD162, 0xD185, 44   # wPartyCount, wPartyMon1DVs
 
 

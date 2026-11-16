@@ -67,7 +67,9 @@ TEXT_SLACK = 12       # frames: text printed a few frames early or late is timin
 # A state write to SHIFT is no address: the video's game took that many
 # frames longer than PyBoy's before the frame it is on, and the replay moves
 # as many video frames on there, the frames between writing and pressing
-# nothing. The offset tracker moves 2 at a time, on frames that match.
+# nothing. A negative one: the capture dropped that many frames, and PyBoy
+# ticks as many more before the frame, the buttons held as they are. The
+# offset tracker moves 2 at a time, on frames that match.
 SHIFT = -1
 # A battle's HP bars, the enemy's and the player's: (the ink border's row
 # above the fill, the fill's first and last column). The fill is coloured,
@@ -475,6 +477,10 @@ class Replayer:
         if shift > 0:
             self.offset += shift
             v += shift
+        for _ in range(-shift):
+            self.pyboy.tick(1, True)
+            self.e += 1
+            self.offset -= 1
         self.pad.set(int(self.masks[v]) if 0 <= v < len(self.masks) else 0)
         writes = tuple(w for w in self.writes.get(v, ()) if w[0] != SHIFT)
         for address, value in writes:

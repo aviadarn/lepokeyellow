@@ -626,6 +626,18 @@ rounds. From the labels as they were at 188,982 (the two sets after it
 undone), the beam takes `add a 188915x20 + add down 188955` (the cursor
 back on DOUBLE KICK) to 189,336, in 476 CPU-s.
 
+194,838 (54:07, Mt. Moon): sixteen sets on, the run stopped at 194,838,
+where the battle with Jessie and James ends and the map comes back. From
+194,502, the last turns of NIDORAN♀'s evolution, the video runs 6 frames
+ahead of PyBoy (10 by the map: its white screen is 5 frames shorter), with
+no button between that could account for it -- frames the capture dropped.
+The offset tracker did not follow: the text that comes next changes every
+3 frames, so every third frame the offsets -2 to 0 tie, the tracker takes
+0, and its streak never reaches 3. The SHIFT tier had only the video's game
+taking longer (1 to 12); it now takes the capture dropping frames too (-1
+to -12), PyBoy ticking that many more frames with the buttons held. Any of
+-6, -10 and -12, written 40 to 320 frames before the loss, plays to 195,221.
+
 Verified means the emulator reproduces the screens under the judge, which
 forgives, besides the three below: colours up to 32 apart taken as one.
 
