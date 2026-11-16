@@ -679,7 +679,18 @@ six battle status bytes), and a kind that plays no further is tried with
 the press that made its draw moved by every frame up to 64 each way, the
 number it read kept on it: the furthest, then the nearest the video (a
 press a whole shake off is forgiven before it, and plays on too). The A at
-219,122, its draw reading 10, plays to 219,389.
+219,122, its draw reading 10, plays to 219,389. (Live: `lead a
+219160-219165->219122 + draw 0`, to 219,349, in 812 CPU-s.)
+
+219,349 (1:00:56): "Enemy SHELLDER used WITHDRAW!", PyBoy's TACKLE. The
+trainer's move was picked on the draw as the turn began
+(SelectEnemyMove.chooseRandomMove, 218,813, 536 frames back), and 67 of the
+256 values of hRandomAdd written there play to 219,834. The repair never
+swept it: writes that put the loss 2 to 14 frames on (the tile-animation
+counters, a shift of the text) were each given the narrow beam with half of
+what was left, and the sweeps the far draws wait for found the budget gone.
+The writes that play past the loss now share half of what was left at the
+first of them, as the draws' kinds of outcome do.
 
 Verified means the emulator reproduces the screens under the judge, which
 forgives, besides the three below: colours up to 32 apart taken as one.

@@ -960,7 +960,7 @@ def test_a_write_past_the_loss_is_completed_before_further_leads_are_swept():
 
     search.reach = logged
 
-    def complete(partials):
+    def complete(partials, until=None):
         handed.append([p.what for p in partials])
         return partials[0]
 
@@ -2983,6 +2983,48 @@ def test_a_draws_kinds_that_play_no_further_leave_the_sweeps_half_the_budget():
                   sweep=lambda *a, **k: swept.append(a[6]) or [], complete=complete) is None
     assert untils[0] == 500.0
     assert min(swept) < 250                  # the leads behind the draw were still swept
+
+
+class _PastWall(_TurnWall):
+    """... and a byte (0xB1) that, written, puts the loss 2 frames on: a
+    write that plays a little past it, and no further with any edit."""
+
+    def step(self):
+        from scripts.sync_opening import TEXT_LIMIT
+
+        v, out = self.e, super().step()
+        if out[2] and v < 302 and any(a == 0xB1 for f, w in self.writes.items() if f <= v
+                                      for a, _ in w):
+            return v, 1.0, 0
+        return out
+
+
+def test_writes_that_play_a_little_past_the_loss_leave_the_sweeps_half_the_budget():
+    # 219,349: THUNDERSHOCK's turn over, "Enemy SHELLDER used WITHDRAW!" --
+    # PyBoy's picked TACKLE on the draw as the turn began, 536 frames back.
+    # Writes that put the loss 2 to 14 frames on were each given the beams,
+    # each half of what was left, and the sweep of that draw never ran.
+    from scripts.repair_labels import Search, resync
+
+    n = 1000
+    now = [0.0]
+    search = Search(_PastWall(), (0, {0xFFD8: 0, 0xD084: 0, 0xFFD3: 6, 0xFFD4: 0, 0xC1A9: 0,
+                                      0xB0: 0, 0xB1: 0}), n, clock=lambda: now[0])
+    masks = np.zeros(n, np.int64)
+    lost = search.base(masks, 0)
+    search.deadline = 1000.0
+    swept, untils = [], []
+
+    def complete(partials, until=None):
+        untils.append(until)
+        now[0] = search.deadline if until is None else until    # its beams find nothing
+
+    resync(search, masks, lost, n,
+           (((0xB1, range(2)),), ((0xFFD3, range(256)), (0xFFD4, range(256))),
+            ((0xB0, range(2000)),)),
+           sweep=lambda *a, **k: swept.append(a[6]) or [], complete=complete)
+    assert untils[0] == 500.0
+    assert swept                             # the sweeps had their half
 
 
 def test_the_shown_tier_writes_the_members_a_party_menu_lists():

@@ -1060,7 +1060,7 @@ def resync(search: Search, masks: np.ndarray, lost: int, limit: int, tiers,
                     best = ((reach, -search.last_cost), found)
         return None if best is None else best[1]
 
-    partial, whole, handed, outcomes, kinds_until = [], [], set(), set(), None
+    partial, whole, handed, outcomes, kinds_until, past_until = [], [], set(), set(), None, None
     near = sorted((d for d in search.draws if lost - DRAW_SPAN <= d < lost), reverse=True)[:DRAWS]
     began = onset(search, lost)
     if began is not None:
@@ -1172,12 +1172,21 @@ def resync(search: Search, masks: np.ndarray, lost: int, limit: int, tiers,
                 if (lead == leads[0] and IN_PROCESS < total <= WHOLE_MAX
                         and len(tier) > 1):
                     whole.append((tier, now, ranked, total, snapshot, at))
+            # Those that play past the loss at all, all of them in half of
+            # what was left at the first: at 219,349 writes that put the loss
+            # 2 to 14 frames on were each given half of what was left, and the
+            # sweep of the draw that picked the enemy's move, 536 frames
+            # back, never ran.
             past = [p for p in partial if p.reach > lost and p.what not in handed]
             if complete is not None and past and not search.out_of_time():
-                handed.update(p.what for p in past)
-                found = complete(sorted(past, key=lambda c: (-c.reach, c.cost)))
-                if found is not None:
-                    return found
+                if past_until is None and search.deadline is not None:
+                    past_until = search.clock() + (search.deadline - search.clock()) / 2
+                if past_until is None or search.clock() < past_until:
+                    handed.update(p.what for p in past)
+                    found = complete(sorted(past, key=lambda c: (-c.reach, c.cost)),
+                                     until=past_until)
+                    if found is not None:
+                        return found
             # ... and each kind of outcome a draw had, before the leads
             # behind it are swept, all of them in half of what was left at
             # the first: at 167,637 PyBoy's player meets a wild POKéMON on
