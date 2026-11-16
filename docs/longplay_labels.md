@@ -638,6 +638,25 @@ taking longer (1 to 12); it now takes the capture dropping frames too (-1
 to -12), PyBoy ticking that many more frames with the buttons held. Any of
 -6, -10 and -12, written 40 to 320 frames before the loss, plays to 195,221.
 
+212,057 (58:54, Cerulean's mart): 57 sets on, the run stopped where the
+video's player talks to the man who says "Use REPEL to keep bugs and weak
+POKéMON away". The man walks at random, and he took his first step on the
+draw at 211,926, 17 frames after the player came in: PyBoy's went up a
+tile, the video's came down beside the player. The A at 212,055 talked to
+no one, PyBoy's player still facing up. The repair writes the random bytes
+where the difference that ran into the loss began, but it looked for that
+over the map change: a frame of a sprite mid-step in Cerulean City
+(211,729), under 120 near frames before the mart, put the start there, and
+no draw near it decides anything in the mart. Coming in loads a map's NPCs
+afresh, so the difference is now also looked for since the player came
+into the map the loss is on (`Search.entered`, where wCurMap changed), and
+the draws nearest that go before every other draw: the kinds of what the
+draw nearest the loss did had taken half of the budget left. No value of
+hRandomAdd at 211,926 plays further alone (161 tie the labels, 79 lose at
+211,989), but 77 brings the man down, the frames to the loss much nearer
+the video (0.65 against 2.08), and with a RIGHT that turns the player to
+him, anywhere from 212,010 to 212,050, the labels play to 212,391.
+
 Verified means the emulator reproduces the screens under the judge, which
 forgives, besides the three below: colours up to 32 apart taken as one.
 

@@ -2685,6 +2685,87 @@ def test_the_random_bytes_are_written_where_a_forgiven_difference_began():
     assert lost == n and edits[0]["edit"] == "write FFD3=12 @120"
 
 
+class _EnteredWall(_HiddenWall):
+    """212,057 in Cerulean's mart: the man who walks at random took his
+    first step on the draw just after the player came in, and stood where
+    the video's did not; the A the video's player talks to him with talked
+    to no one. Here the map changes at 110 and the draw at 135 decides it,
+    165 frames before the loss at 300 -- past the draws looked at before
+    it. In the city at 30, one frame off (a sprite mid-step), under GAP near
+    frames before the difference in the mart begins."""
+
+    def step(self):
+        from scripts.sync_opening import TEXT_LIMIT
+
+        v = self.e
+        if v < 135:
+            self.memory[0xFFD3] = 0
+        self.memory[0xD35D] = 3 if v < 110 else 67
+        for address, value in self.writes.get(v, ()):
+            self.memory[address] = value
+        if v == 135:
+            self.drawn.append(v)
+            self.memory["walked"] = int(self.memory[0xFFD3] >= 12)
+        self.e += 1
+        right = self.memory.get("walked", 0)
+        share = 0.99 if v == 30 or (v >= 135 and not right) else 1.0
+        return v, share, TEXT_LIMIT if v >= 300 and not right else 0
+
+
+def test_the_random_bytes_are_written_where_a_difference_began_on_the_map_the_loss_is_on():
+    from scripts.repair_labels import Search, onset, repair
+
+    n = 1000
+    wall = _EnteredWall()
+    wall.drawn = []
+    search = Search(wall, (0, {0xFFD8: 0, 0xD084: 0, 0xFFD3: 0}), n)
+    masks = np.zeros(n, np.int64)
+    lost = search.base(masks, 0)
+    assert lost == 300 and onset(search, lost) == 30
+    assert onset(search, lost, since=110) == 135
+    _, lost, edits = repair(search, masks, _held(n), np.zeros((n, 8), np.float32), lost, n,
+                            max_edits=5, max_backtracks=1, max_window=300,
+                            tiers=(((0xFFD3, range(16)),),))
+    assert lost == n and edits[0]["edit"] == "write FFD3=12 @135"
+
+
+class _EnteredLuckyWall(_EnteredWall):
+    """... and a draw at 280, near the loss, which by luck also puts it
+    right (hRandomAdd 3), the man still a sprite off before it; the game
+    stirs the random bytes from 136 on."""
+
+    def step(self):
+        v = self.e
+        if 136 <= v < 280:
+            self.memory[0xFFD3] = 0
+        if v == 280:
+            for address, value in self.writes.get(v, ()):
+                self.memory[address] = value
+            self.drawn.append(v)
+            if self.memory[0xFFD3] == 3:
+                self.memory["walked"] = 1
+        return super().step()
+
+
+def test_the_draws_where_a_difference_began_on_the_map_go_before_those_nearest_the_loss():
+    # 212,057: the kinds of what the draw nearest the loss did took half the
+    # budget left, and the mart's man's first step, 131 frames back, never
+    # had its turn.
+    from scripts.repair_labels import Search, repair
+
+    n = 1000
+    wall = _EnteredLuckyWall()
+    wall.drawn = []
+    search = Search(wall, (0, {0xFFD8: 0, 0xD084: 0, 0xFFD3: 0}), n)
+    masks = np.zeros(n, np.int64)
+    lost = search.base(masks, 0)
+    assert lost == 300 and 280 in search.draws
+    _, lost, edits = repair(search, masks, _held(n), np.zeros((n, 8), np.float32), lost, n,
+                            max_edits=5, max_backtracks=1, max_window=300,
+                            tiers=(((0xFFD3, range(16)),),))
+    assert lost == n and edits[0]["edit"] == "write FFD3=12 @135"
+
+
 class _EarlyChoiceWall(_HiddenWall):
     """111,516 in a battle: the first A from 100 picks the move, and the
     video's player picks it at 330. Picked earlier, the emulator plays the

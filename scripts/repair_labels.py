@@ -88,6 +88,7 @@ def PARTY_DVS(memory) -> tuple:
 
 IN_BATTLE, ENEMY_LEVEL, ENEMY_STATS_AT, DAMAGE = 0xD056, 0xCFF2, 0xCFF5, 0xD0D7
 # wIsInBattle, wEnemyMonLevel, wEnemyMonAttack, wDamage's low byte
+CUR_MAP = 0xD35D     # wCurMap
 
 
 def ENEMY_STATS(memory) -> tuple:
@@ -427,13 +428,13 @@ GAP = 120           # near frames in a row that end a difference: a talk's box h
 ONSET_BACK = 3000   # frames before a loss looked through for where it began
 
 
-def onset(search: "Search", lost: int) -> int | None:
+def onset(search: "Search", lost: int, since: int | None = None) -> int | None:
     """Where the difference from the video that ran into the loss at `lost`
     began, on the recorded path: the first frame more than NEAR from the
-    video after the last GAP frames in a row within it; None when the
-    frames before the loss are near."""
+    video after the last GAP frames in a row within it, or after `since`;
+    None when the frames before the loss are near."""
     first, near = None, 0
-    for v in range(lost - 1, max(lost - ONSET_BACK, search.judge_from) - 1, -1):
+    for v in range(lost - 1, max(lost - ONSET_BACK, search.judge_from, since or 0) - 1, -1):
         cost = search.base_cost.get(v)
         if cost is None:
             continue
@@ -516,6 +517,8 @@ class Search:
         self.draws: set[int] = set()
         # ... and worked a move's damage out on (wDamage changed).
         self.worked: set[int] = set()
+        # ... and came into a map on (wCurMap changed).
+        self.entered: set[int] = set()
         # The last beam's sets that got nearer the video, or a little
         # further, without reaching MARGIN past the loss: best first.
         self.nearer: list = []
@@ -524,8 +527,11 @@ class Search:
         return self.rep.e + self.rep.offset
 
     def _damage(self) -> int:
+        return self._byte(DAMAGE)
+
+    def _byte(self, address: int) -> int:
         memory = getattr(getattr(self.rep, "pyboy", self.rep), "memory", None)
-        return 0 if memory is None else _read(memory, DAMAGE)
+        return 0 if memory is None else _read(memory, address)
 
     def play(self, snapshot: tuple, masks: np.ndarray, stop_at: int, record: bool = False,
              rejoin_after: int | None = None, rejoin_reach: int | None = None,
@@ -558,11 +564,13 @@ class Search:
             if record and self._next() % SNAPSHOT_EVERY == 0 and self._next() > self.snapshots[-1][0]:
                 self.snapshots.append((self._next(), self.rep.save()))
             if record:
-                now, damage = self._next(), self._damage()
+                now, damage, place = self._next(), self._damage(), self._byte(CUR_MAP)
             out = self.rep.step()
             self.played += 1
             if record and self._damage() != damage:
                 self.worked.add(now)
+            if record and self._byte(CUR_MAP) != place:
+                self.entered.add(now)
             drawn = getattr(self.rep, "drawn", None)
             if drawn:
                 if record:
@@ -637,6 +645,7 @@ class Search:
         self.keys = {v: k for v, k in self.keys.items() if v < start}
         self.draws = {v for v in self.draws if v < start}
         self.worked = {v for v in self.worked if v < start}
+        self.entered = {v for v in self.entered if v < start}
         self.base_cost = {v: c for v, c in self.base_cost.items() if v < start}
         self.unsynced = {v for v in self.unsynced if v < start}
         return self.play(self.snapshots[-1][1], masks, self.limit, record=True)
@@ -1002,6 +1011,21 @@ def resync(search: Search, masks: np.ndarray, lost: int, limit: int, tiers,
         near += sorted((d for d in search.draws
                         if began - ONSET_BEFORE <= d <= began + ONSET_AFTER and d < lost),
                        key=lambda d: abs(d - began))[:DRAWS]
+    # ... and, before any of them, those nearest where it began on the map
+    # the loss is on: coming in loads a map's NPCs afresh, and a difference
+    # before, on another map, began nothing there. At 212,057 a frame of a
+    # sprite mid-step in Cerulean City, under GAP frames before, hid that
+    # the mart's man took his first step on the draw 17 frames after the
+    # player came in, 131 before the loss -- and the kinds of what the draw
+    # nearest the loss did took the half of the budget the kinds have.
+    came = max((v for v in search.entered if v < lost), default=None)
+    here = None if came is None else onset(search, lost, since=came)
+    entry = []
+    if here is not None and here != began:
+        entry = sorted((d for d in search.draws
+                        if here - ONSET_BEFORE <= d <= here + ONSET_AFTER and d < lost),
+                       key=lambda d: abs(d - here))[:DRAWS]
+        near = [d for d in near if d not in entry]
     # The end of each run of frames the game worked damage out on, no
     # further back than the deepest lead (154,990: the battle before's, 9,168
     # frames back, took 1,641 of the wall's 2,400 CPU-s).
@@ -1018,11 +1042,12 @@ def resync(search: Search, masks: np.ndarray, lost: int, limit: int, tiers,
     # (lead, the registers alone written there; all where empty)
     plan = [(lead, ()) for lead in leads]
     if leads == RESYNC_LEADS:
-        # Nearest the loss first: a write further back replays more frames
-        # for each value (129,568: 574 s on damage at 128,356, none left
-        # for the move drawn at 129,255).
-        plan[1:1] = sorted([(lost - at, (DAMAGE,)) for at in worked]
-                           + [(lost - d, RANDOM_BYTES) for d in near], key=lambda p: p[0])
+        # The draws where it began on this map, then nearest the loss first: a
+        # write further back replays more frames for each value (129,568: 574 s
+        # on damage at 128,356, none left for the move drawn at 129,255).
+        plan[1:1] = [(lost - d, RANDOM_BYTES) for d in entry] + sorted(
+            [(lost - at, (DAMAGE,)) for at in worked]
+            + [(lost - d, RANDOM_BYTES) for d in near], key=lambda p: p[0])
     # Every entry's in-process writes before any entry's sweep: a sweep on
     # workers takes minutes at each lead (the enemy's stats, the party's and
     # the random bytes, 90 to 190 s each at 154,990), and a write further
