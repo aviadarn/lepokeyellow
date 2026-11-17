@@ -287,7 +287,9 @@ class Shown:
         # Each member the fullest party menu lists where the emulator's of
         # that slot and name disagrees (81,221: a PIDGEY caught at :L6, the
         # emulator's at :L8).
-        from poke.party import MON_BYTES, level_writes, switch_writes
+        from collections import Counter
+
+        from poke.party import MON_BYTES, deposit_writes, level_writes, switch_writes
 
         if not self.menus:
             return []
@@ -297,18 +299,24 @@ class Shown:
         # 128,784: PIDGEY second, NIDORAN♀ third where the emulator's has
         # them the other way round -- the video switched them in a cut. The
         # members the menu lists, all of them, go in its order -- but for the
-        # one a battle has out, which stays where the battle has it.
+        # one a battle has out, which stays where the battle has it. 243,507:
+        # a menu of four where the emulator's party has six -- the video put
+        # MAGIKARP and PARAS in the PC in a cut. The ones it leaves out go to
+        # the box after them, as the PC's DEPOSIT does.
         wanted, switched, nicks = [shown["name"] for shown in listed], [], self._nicks(memory)
         sent = int(memory[self.symbols["wPlayerMonNumber"][1]])
         fixed = (memory[self.symbols["wIsInBattle"][1]]
                  and not memory[self.symbols["wFirstMonsNotOutYet"][1]] and sent < count)
-        if (len(wanted) == count and sorted(wanted) == sorted(nicks)
-                and not (fixed and wanted[sent] != nicks[sent])):
+        if (wanted and not Counter(wanted) - Counter(nicks)
+                and not (fixed and (sent >= len(wanted) or wanted[sent] != nicks[sent]))):
             for k, name in enumerate(wanted):
                 j = self._nicks(memory).index(name, k)
                 if j != k:
                     writes = switch_writes(memory, self.symbols, k, j)
                     switched, memory = switched + writes, _After(memory, writes)
+            if len(wanted) < count:
+                writes = deposit_writes(memory, self.symbols, len(wanted))
+                switched, memory = switched + writes, _After(memory, writes)
         out = []
         for k, (shown, name) in enumerate(zip(listed, self._nicks(memory))):
             at = mon + MON_BYTES * k

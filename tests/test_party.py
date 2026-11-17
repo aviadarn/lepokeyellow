@@ -326,6 +326,55 @@ def test_a_switch_swaps_two_members_as_the_party_menu_does():
         | set(range(nicks, nicks + 2 * NAME_BYTES))
 
 
+def test_a_deposit_moves_the_last_members_to_the_box_as_the_pc_does():
+    # 243,507: the video's party menu lists four members where the
+    # emulator's party has six -- the video put two in the PC in a cut. The
+    # PC's DEPOSIT (`_MoveMon`) appends each to the current box: its first 33
+    # bytes, the box level its level, its OT name and nickname.
+    from poke.party import MON_BYTES, NAME_BYTES, deposit_writes
+    from poke.symbols import load
+
+    symbols = load()
+    species, mon = symbols["wPartySpecies"][1], symbols["wPartyMon1"][1]
+    ot, nicks = symbols["wPartyMonOT"][1], symbols["wPartyMonNicks"][1]
+    box_count, box_species = symbols["wBoxCount"][1], symbols["wBoxSpecies"][1]
+    box_mon, box_ot, box_nicks = (symbols[n][1] for n in ("wBoxMon1", "wBoxMonOT", "wBoxMonNicks"))
+    memory = np.zeros(0x10000, np.uint8)
+    memory[symbols["wPartyCount"][1]] = 3
+    memory[species:species + 4] = (84, 36, 129, 0xFF)
+    for k in range(3):
+        memory[mon + MON_BYTES * k:mon + MON_BYTES * (k + 1)] = np.arange(MON_BYTES) + 50 * k
+        memory[ot + NAME_BYTES * k:ot + NAME_BYTES * (k + 1)] = 0x90 + k
+        memory[nicks + NAME_BYTES * k:nicks + NAME_BYTES * (k + 1)] = 0x80 + k
+    memory[box_count], memory[box_species:box_species + 2] = 1, (15, 0xFF)
+    before = memory.copy()
+    writes = deposit_writes(memory, symbols, 1)
+    assert all(int(before[a]) != v for a, v in writes)         # only what changes
+    for a, v in writes:
+        memory[a] = v
+    assert memory[symbols["wPartyCount"][1]] == 1 and memory[species + 1] == 0xFF
+    assert memory[box_count] == 3 and memory[box_species:box_species + 4].tolist() == [15, 36, 129, 0xFF]
+    for k, j in ((1, 1), (2, 2)):                               # box slot k <- party member j
+        struct = before[mon + MON_BYTES * j:mon + MON_BYTES * j + 33].copy()
+        struct[3] = before[mon + MON_BYTES * j + 33]             # the box level is its level
+        assert memory[box_mon + 33 * k:box_mon + 33 * (k + 1)].tolist() == struct.tolist()
+        assert memory[box_ot + NAME_BYTES * k] == 0x90 + j and memory[box_nicks + NAME_BYTES * k] == 0x80 + j
+
+
+def test_a_full_box_takes_no_more_deposits():
+    from poke.party import deposit_writes
+    from poke.symbols import load
+
+    symbols = load()
+    memory = np.zeros(0x10000, np.uint8)
+    memory[symbols["wPartyCount"][1]] = 3
+    memory[symbols["wPartySpecies"][1]:symbols["wPartySpecies"][1] + 4] = (84, 36, 129, 0xFF)
+    memory[symbols["wBoxCount"][1]] = 19
+    for a, v in deposit_writes(memory, symbols, 1):
+        memory[a] = v
+    assert memory[symbols["wBoxCount"][1]] == 20 and memory[symbols["wPartyCount"][1]] == 1
+
+
 def test_money_a_box_shows_is_written_in_bcd():
     from poke.party import money_writes
     from poke.symbols import load

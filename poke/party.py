@@ -19,6 +19,8 @@ from poke.screens import FIELD_MOVES
 from poke.warp import _offset
 
 MON_BYTES = 44
+BOX_MON_BYTES = 33
+MONS_PER_BOX = 20
 NAME_BYTES = 11
 SPECIES_COUNT = 190
 MOVE_COUNT = 165
@@ -177,6 +179,33 @@ def switch_writes(memory, symbols, a: int, b: int) -> list[tuple[int, int]]:
             x, y = start + a * size + i, start + b * size + i
             out += [(x, int(memory[y])), (y, int(memory[x]))]
     return [(address, value) for address, value in out if int(memory[address]) != value]
+
+
+def deposit_writes(memory, symbols, keep: int) -> list[tuple[int, int]]:
+    """[(address, value)] that leave the party its first `keep` members and
+    put the others, in order, at the end of the current box as the PC's
+    DEPOSIT does (`_MoveMon`): their first 33 bytes with the box level their
+    level, their OT names and nicknames. A full box takes no more. Only
+    bytes that change."""
+    count_at, species_at = symbols["wPartyCount"][1], symbols["wPartySpecies"][1]
+    box_at, box_species = symbols["wBoxCount"][1], symbols["wBoxSpecies"][1]
+    count, box = min(int(memory[count_at]), 6), int(memory[box_at])
+    if keep >= count:
+        return []
+    out = []
+    for k in range(keep, count):
+        if box >= MONS_PER_BOX:
+            break
+        mon, to = symbols["wPartyMon1"][1] + MON_BYTES * k, symbols["wBoxMon1"][1] + BOX_MON_BYTES * box
+        out += [(to + i, int(memory[mon + i])) for i in range(BOX_MON_BYTES)]
+        out.append((to + 3, int(memory[mon + 33])))
+        for party, boxed in (("wPartyMonOT", "wBoxMonOT"), ("wPartyMonNicks", "wBoxMonNicks")):
+            out += [(symbols[boxed][1] + NAME_BYTES * box + i,
+                     int(memory[symbols[party][1] + NAME_BYTES * k + i])) for i in range(NAME_BYTES)]
+        out.append((box_species + box, int(memory[species_at + k])))
+        box += 1
+    out += [(box_at, box), (box_species + box, 0xFF), (count_at, keep), (species_at + keep, 0xFF)]
+    return [(address, value) for address, value in dict(out).items() if int(memory[address]) != value]
 
 
 def bag_writes(memory, rom: bytes, symbols, items: list[tuple[str, int]],

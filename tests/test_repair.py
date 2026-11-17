@@ -3212,6 +3212,57 @@ def test_the_shown_tier_orders_the_menus_members_after_switching_the_boxs_first(
         assert [block(memory, k) for k in range(3)] == [block(before, j) for j in (1, 2, 0)]
 
 
+def test_the_shown_tier_deposits_the_members_a_party_menu_leaves_out():
+    # 243,507, the trainer's second POKeMON: "Bring out which POKeMON?" lists
+    # PIKACHU :L20, PIDGEY :L17, NIDORINA :L16 and BULBASAUR :L15 40/40 --
+    # the video put MAGIKARP and PARAS in the PC and grew BULBASAUR in a cut.
+    # The emulator's six: the tier keeps the menu's four in its order, puts
+    # the others in the box, and brings BULBASAUR to its level.
+    from pathlib import Path
+
+    from poke.party import MON_BYTES
+    from poke.symbols import load
+
+    rom_path = Path("pokeyellow.gbc")
+    if not rom_path.exists():
+        pytest.skip("needs the ROM")
+    rom, symbols = rom_path.read_bytes(), load()
+    memory, ids = _party_memory(rom, symbols, [
+        ("PIKACHU", 20, 42, 48), ("PIDGEY", 17, 43, 43), ("NIDORINA", 16, 53, 53),
+        ("MAGIKARP", 5, 17, 17), ("PARAS", 11, 31, 31), ("BULBASAUR", 10, 30, 30)])
+    memory[symbols["wBoxSpecies"][1]] = 0xFF
+    shown = _menu_lists(rom, symbols, [("PIKACHU", 20, 42, 48), ("PIDGEY", 17, 43, 43),
+                                       ("NIDORINA", 16, 53, 53), ("BULBASAUR", 15, 40, 40)])
+    for a, (v,) in shown(memory):
+        memory[a] = v
+    species, mon = symbols["wPartySpecies"][1], symbols["wPartyMon1"][1]
+    assert memory[symbols["wPartyCount"][1]] == 4
+    assert memory[species:species + 5].tolist() == [ids[n] for n in ("PIKACHU", "PIDGEY", "NIDORINA",
+                                                                      "BULBASAUR")] + [0xFF]
+    assert int(memory[mon + 3 * MON_BYTES + 33]) == 15 and int(memory[mon + 3 * MON_BYTES + 35]) == 40
+    box = symbols["wBoxSpecies"][1]
+    assert memory[symbols["wBoxCount"][1]] == 2 and memory[box + 2] == 0xFF
+    assert sorted(memory[box:box + 2].tolist()) == sorted([ids["MAGIKARP"], ids["PARAS"]])
+    assert shown(memory) == ()                                          # the emulator agrees now
+
+
+def test_the_shown_tier_deposits_no_member_a_battle_has_out():
+    # A menu that leaves out the member a battle has out is no deposit.
+    from pathlib import Path
+
+    from poke.symbols import load
+
+    rom_path = Path("pokeyellow.gbc")
+    if not rom_path.exists():
+        pytest.skip("needs the ROM")
+    rom, symbols = rom_path.read_bytes(), load()
+    memory, ids = _party_memory(rom, symbols, [("PIKACHU", 20, 42, 48), ("PIDGEY", 17, 43, 43),
+                                               ("PARAS", 11, 31, 31)], out=2)
+    writes = dict((a, v) for a, (v,) in _menu_lists(
+        rom, symbols, [("PIKACHU", 20, 42, 48), ("PIDGEY", 17, 43, 43)])(memory))
+    assert symbols["wPartyCount"][1] not in writes and symbols["wBoxCount"][1] not in writes
+
+
 def test_a_sweep_worker_judges_hp_bars_from_the_same_video_frame(monkeypatch):
     # 137,691: a worker counts video frames from its window's first, and the
     # HP bars judged from HP_BARS_FROM -- absolute -- were never judged
