@@ -343,12 +343,13 @@ def _least_stat_exp(base: int, dv: int, stat_exp: int, level: int, shown: int,
     return None
 
 
-def levelup_writes(memory, rom: bytes, symbols, slot: int, level: int, max_hp: int,
+def levelup_writes(memory, rom: bytes, symbols, slot: int, level: int, max_hp: int | None,
                    stats: dict | None = None) -> list[tuple[int, int]]:
     """[(address, value)] for a level-up the video shows and the emulator's
     member would not make: what a cut in the video took of grinding. EXP is
     raised to the level's least, if below it; each stat shown (max HP in the
-    box after it, the others in the window "grew to level N!" lists) gets
+    box after it, `None` where none shows it, the others in the window
+    "grew to level N!" lists) gets
     the least stat experience, no less than the member's, that gives it with
     its DVs -- or, where no stat experience gives every stat shown with
     them, with the fewest DVs changed that let it, then the least stat
@@ -366,7 +367,7 @@ def levelup_writes(memory, rom: bytes, symbols, slot: int, level: int, max_hp: i
     least = _exp(base[19], level)
     if exp < least:
         out += [(mon + 14, least >> 16), (mon + 15, least >> 8 & 255), (mon + 16, least & 255)]
-    shown = {"hp": max_hp, **(stats or {})}
+    shown = {**({} if max_hp is None else {"hp": max_hp}), **(stats or {})}
     names = ("hp", "attack", "defense", "speed", "special")
     have = [word(mon + 17 + 2 * k) for k in range(5)]
     # The stat exp each stat needs with each DV: its own where not shown.

@@ -343,15 +343,31 @@ class Shown:
 
     def _grown(self, memory) -> list:
         # The member a level-up window names, not always the one out
-        # (85,864: NIDORAN♀ under PIKACHU's box), where it has grown.
-        from poke.party import MON_BYTES, window_writes
+        # (85,864: NIDORAN♀ under PIKACHU's box), where it has grown; and
+        # where it is a level short with too little EXP to grow, what the
+        # level-up needs (263,993: "BULBASAUR grew to level 16!" under
+        # NIDORINA's box, the emulator's 37 EXP short), its max HP the one a
+        # menu lists, if any -- but for the box's member a later box shows
+        # grown, which `_party` gives.
+        from poke.party import MON_BYTES, _base, _exp, levelup_writes, window_writes
 
         out = []
         for name, level, window in self.grown:
             named = self._named(memory, name)
             at = self.symbols["wPartyMon1"][1] + MON_BYTES * named[0] if len(named) == 1 else None
-            if at is not None and int(memory[at + 33]) == level:
+            if at is None:
+                continue
+            if int(memory[at + 33]) == level:
                 out += window_writes(memory, self.rom, self.symbols, named[0], window)
+            elif int(memory[at + 33]) == level - 1 and not (
+                    self.boxes and self.boxes[0]["name"] == name
+                    and any(b["name"] == name and b["level"] == level for b in self.boxes[1:])):
+                exp = int(memory[at + 14]) << 16 | int(memory[at + 15]) << 8 | int(memory[at + 16])
+                if exp < _exp(_base(self.rom, self.symbols, int(memory[at]))[19], level):
+                    listed = [m["max_hp"] for menu in self.menus for m in menu
+                              if m["name"] == name and m["level"] == level]
+                    out += levelup_writes(memory, self.rom, self.symbols, named[0], level,
+                                          listed[0] if listed else None, window)
         return out
 
     def _party(self, memory) -> list:

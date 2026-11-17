@@ -2179,7 +2179,41 @@ def test_the_shown_tier_gives_the_member_a_level_up_window_names_the_dvs_it_show
     writes = dict((a, v) for a, (v,) in shown(memory))
     assert writes[mon + 28] == 0xDA and writes[mon + 43] == 8
     assert not any(pikachu <= a < pikachu + size for a in writes)      # the box agrees
-    memory[mon + 33] = 2                                                # not grown yet
+    memory[mon + 33] = 2                                                # not grown yet,
+    memory[mon + 14:mon + 17] = (0, 0, 60)                              # its EXP enough
+    assert shown(memory) == ()
+
+
+def test_the_shown_tier_gives_a_member_not_out_the_level_up_a_window_names():
+    # 263,993: under NIDORINA's box, "BULBASAUR grew to level 16!"; the
+    # emulator's BULBASAUR, :L15 with 2,498 EXP after the 84 the video's
+    # gained too, is 37 short of 2,535, and goes on to "NIDORINA gained".
+    from pathlib import Path
+
+    from poke.symbols import load
+    from scripts.repair_labels import Shown
+
+    rom_path = Path("pokeyellow.gbc")
+    if not rom_path.exists():
+        pytest.skip("needs the ROM")
+    rom, symbols = rom_path.read_bytes(), load()
+    hud = {"name": "NIDORINA", "level": 17, "hp": 50, "max_hp": 56}
+    window = {"attack": 22, "defense": 22, "speed": 25, "special": 30}
+    video = ["box"] * 40 + ["grew"] * 40
+    shown = Shown(video, lambda f: hud if f else None, rom, symbols,
+                  stats=lambda f: window if f == "grew" else None,
+                  grew=lambda f: ("BULBASAUR", 16) if f == "grew" else None)
+    memory, _ = _party_memory(rom, symbols, [("NIDORINA", 17, 50, 56), ("BULBASAUR", 15, 40, 40)])
+    mon = symbols["wPartyMon1"][1]
+    bulbasaur = mon + 44
+    memory[bulbasaur + 14:bulbasaur + 17] = (0, 2498 >> 8, 2498 & 255)
+    memory[bulbasaur + 27:bulbasaur + 29] = (0x18, 0x63)
+    shown.look(60)
+    writes = dict((a, v) for a, (v,) in shown(memory))
+    assert (writes[bulbasaur + 15], writes[bulbasaur + 16]) == (2535 >> 8, 2535 & 255)
+    assert bulbasaur + 33 not in writes and bulbasaur + 3 not in writes  # the game levels it
+    assert not any(mon <= a < mon + 44 for a in writes)                 # the box agrees
+    memory[bulbasaur + 14:bulbasaur + 17] = (0, 2535 >> 8, 2535 & 255)   # its EXP enough
     assert shown(memory) == ()
 
 
