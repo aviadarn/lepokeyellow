@@ -199,6 +199,22 @@ def candidates(masks: np.ndarray, held_p: np.ndarray, onset_p: np.ndarray, lost:
     return out
 
 
+def screened(masks: np.ndarray, held_p: np.ndarray, onset_p: np.ndarray, lost: int,
+             window: int, also: tuple[int, int] | None, cap: int) -> list[Candidate]:
+    """The `screen`ed `candidates` of the window and, given `also`, those of
+    the window and `also` together on top: the edits where a difference
+    began come in addition to the window's, never in their place (263,750:
+    the A on DOUBLE KICK's "It's super effective!" 125 frames before the
+    loss, crowded out by 800 likelier edits where the difference began, 850
+    frames back). Likelier first."""
+    kept = screen(candidates(masks, held_p, onset_p, lost, window), cap, lost=lost)
+    if also is not None:
+        names = {c.what for c in kept}
+        kept += [c for c in screen(candidates(masks, held_p, onset_p, lost, window, also), cap,
+                                   lost=lost) if c.what not in names]
+    return sorted(kept, key=lambda c: (-c.prior, abs(lost - c.first)))
+
+
 def _group(c: Candidate) -> tuple[str, str]:
     """(kind, button) of an edit; a swap's target is part of its kind, so
     no button a press may turn into crowds out another, and so is a quiet

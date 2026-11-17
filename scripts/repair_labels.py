@@ -46,7 +46,7 @@ import numpy as np
 
 from poke.synth import BUTTONS
 from poke.video import Snapper
-from scripts.edits import Candidate, _group, _peaks, _set, candidates, runs, screen  # noqa: F401
+from scripts.edits import Candidate, _group, _peaks, _set, candidates, runs, screen, screened  # noqa: F401
 from scripts.sync_opening import (DRAW, ROM, SHIFT, SYNC_SHARE, TEXT_LIMIT, TEXT_SLACK, Replayer,
                                   VideoWindow, align, anchored, boot, find_anchor, in_sync,
                                   release_carried, rows_from_writes, video_frames, writes_from_rows)
@@ -781,8 +781,7 @@ def beam(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.ndar
         children = []
         for member in frontier:
             base = member.masks
-            for c in screen(candidates(base, held_p, onset_p, member.reach, window, also), cap,
-                            lost=member.reach):
+            for c in screened(base, held_p, onset_p, member.reach, window, also, cap):
                 if search.out_of_time():
                     break
                 what = f"{member.what} + {c.what}" if member.what else c.what

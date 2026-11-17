@@ -2843,6 +2843,42 @@ def test_the_beam_edits_where_a_forgiven_difference_began():
     assert lost == n and edits[0]["edit"] == "drop a 300-305"
 
 
+class _LateTextWall(_HiddenWall):
+    """263,750: off on a frame or so in 60 from 240 on, which the judge
+    forgives (the difference began there), and out of sync from 700 unless
+    an A from 570 to 580 -- the video's player's on "It's super
+    effective!", 125 frames before the loss."""
+
+    def step(self):
+        from scripts.sync_opening import TEXT_LIMIT
+
+        v = self.e
+        self.e += 1
+        if "pressed" not in self.memory and 570 <= v < 580 and self.masks[v] & A:
+            self.memory["pressed"] = v
+        if v >= 700 and "pressed" not in self.memory:
+            return v, 1.0, TEXT_LIMIT
+        return v, 0.99 if 200 <= v < 700 and v % 60 < 10 else 1.0, 0
+
+
+def test_the_edits_where_a_difference_began_crowd_out_none_of_the_windows():
+    # 263,750: the IDM likelier everywhere where the difference began, 460
+    # frames back, than on the A the video's player pressed 125 frames
+    # before the loss -- whose edit those took the place of.
+    from scripts.repair_labels import Search, onset, repair
+
+    n = 1000
+    masks = np.zeros(n, np.int64)
+    held_p = np.full((n, 8), 0.1, np.float32)
+    held_p[200:340] = 0.9
+    search = Search(_LateTextWall(), (0, {0xFFD8: 0, 0xD084: 0}), n)
+    lost = search.base(masks, 0)
+    assert lost == 700 and onset(search, lost) == 240
+    _, lost, edits = repair(search, masks, held_p, np.zeros((n, 8), np.float32), lost, n,
+                            max_edits=5, max_backtracks=1, max_window=300)
+    assert lost == n and edits[0]["edit"].startswith("add a ")
+
+
 class _TurnWall(_HiddenWall):
     """73,829 in Viridian Forest: on the draw at 250 a trainer turns, by
     hRandomAdd (facing in 0xC1A9); turned left it sees the player, and from

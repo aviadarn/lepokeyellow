@@ -234,3 +234,22 @@ def test_a_press_shorter_than_a_tap_swaps_into_a_tap_of_the_other_too():
     tap = found[f"swap up->down 200-201x{TAP_FRAMES}"]
     assert np.flatnonzero(tap.masks >> DOWN & 1).tolist() == list(range(200, 200 + TAP_FRAMES))
     assert not (tap.masks >> up & 1).any() and tap.first == 200
+
+
+def test_the_edits_where_a_difference_began_come_on_top_of_the_windows():
+    # 263,750: DOUBLE KICK's second "It's super effective!" -- the video's
+    # player's A came 125 frames before the loss, an edit the window's
+    # screen keeps; with the edits where the difference began, 850 frames
+    # back, 800 likelier ones took its place.
+    from scripts.edits import screened
+
+    n, lost, also = 3000, 2000, (1100, 1220)
+    masks = np.zeros(n, np.int64)
+    held_p, onset_p = _probs(n, 0.1)
+    held_p[also[0]:also[1]] = 0.9      # every add where it began likelier
+    alone = {c.what for c in screen(candidates(masks, held_p, onset_p, lost, 300), 400, lost=lost)}
+    crowded = {c.what for c in screen(candidates(masks, held_p, onset_p, lost, 300, also), 400,
+                                      lost=lost)}
+    assert not alone <= crowded
+    both = {c.what for c in screened(masks, held_p, onset_p, lost, 300, also, 400)}
+    assert alone <= both and crowded <= both
