@@ -2090,6 +2090,40 @@ def test_the_shown_tier_gives_a_level_up_it_shows_what_it_needs():
     assert mon + 33 not in writes                                       # the game levels it
 
 
+def test_the_shown_tier_leaves_to_the_game_a_level_up_a_later_menu_shows():
+    # 255,082: PIKACHU's box :L20 42/48, then "grew to level 21!" and :L21
+    # 44/50; the party menu after the battle lists it :L21 44/50. The
+    # emulator's, short of the EXP, must still make the level-up itself.
+    from pathlib import Path
+
+    from poke.symbols import load
+    from scripts.repair_labels import Shown
+
+    rom_path = Path("pokeyellow.gbc")
+    if not rom_path.exists():
+        pytest.skip("needs the ROM")
+    rom, symbols = rom_path.read_bytes(), load()
+    before = {"name": "PIKACHU", "level": 9, "hp": 23, "max_hp": 26}
+    after = {"name": "PIKACHU", "level": 10, "hp": 25, "max_hp": 28}
+    window = {"attack": 18, "defense": 13, "speed": 25, "special": 17}
+    menu = [{**after, "status": None}]
+    video = ["before"] * 40 + ["after"] * 20 + ["window"] * 20 + ["after"] * 10 + ["menu"] * 10
+    shown = Shown(video, lambda f: {"before": before, "after": after}.get(f), rom, symbols,
+                  stats=lambda f: window if f == "window" else None,
+                  grew=lambda f: ("PIKACHU", 10) if f == "window" else None,
+                  party=lambda f: menu if f == "menu" else None)
+    shown.BEFORE, shown.AFTER = 0, 100
+    memory, _ = _party_memory(rom, symbols, [("PIKACHU", 9, 23, 26)])
+    mon = symbols["wPartyMon1"][1]
+    memory[mon + 14:mon + 17] = (0, 3, 0x58)
+    memory[mon + 27:mon + 29] = (0x4A, 0x5C)
+    shown.look(0)
+    writes = dict((a, v) for a, (v,) in shown(memory))
+    assert (writes[mon + 15], writes[mon + 16]) == (3, 0xE8)            # 1000 EXP
+    assert mon + 33 not in writes and mon + 3 not in writes             # the game levels it
+    assert mon + 2 not in writes and mon + 35 not in writes             # and its HP
+
+
 def test_the_shown_tier_looks_as_far_as_a_trainer_battles_first_box():
     # 107,139 in Pewter's gym: the video's battle opens with the inward
     # spiral, the emulator's with the outward -- its lead NIDORAN♀ is :L3,

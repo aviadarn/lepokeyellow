@@ -322,6 +322,10 @@ class Shown:
             at = mon + MON_BYTES * k
             held = (int(memory[at + 33]), int(memory[at + 1]) << 8 | int(memory[at + 2]),
                     int(memory[at + 34]) << 8 | int(memory[at + 35]))
+            # 255,082: PIKACHU :L21 in the menu after the battle the video
+            # shows it grow to :L21 in. The game makes that level-up.
+            if (name, shown["level"]) in self.texts and held[0] == shown["level"] - 1:
+                continue
             if name == shown["name"] and held != (shown["level"], shown["hp"], shown["max_hp"]):
                 out += level_writes(memory, self.rom, self.symbols, k, shown["level"],
                                     shown["hp"], shown["max_hp"])
