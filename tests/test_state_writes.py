@@ -183,6 +183,22 @@ def test_a_video_window_reads_only_its_frames_by_absolute_index():
         window[59]
 
 
+def test_a_video_window_holds_each_distinct_frame_once():
+    # From power-on to 300,000 the frames are 6.9 GB, the 100,593 distinct
+    # ones 2.3 GB: holding both on the way, the run's 9.3 GB tripped the
+    # watchdog's 8 GB at its start.
+    from scripts.sync_opening import VideoWindow, video_frames
+
+    refs = np.repeat(np.arange(50), 4).astype(np.int32)          # 200 frames, 50 distinct
+    uframes = np.arange(50, dtype=np.uint8)[:, None, None] * np.ones((1, 144, 160), np.uint8)
+    h5 = {"frame_ref": refs, "uframes": uframes}
+    window = VideoWindow(h5, 0, 200)
+    held = sum(a.nbytes for a in vars(window).values() if isinstance(a, np.ndarray))
+    assert held <= uframes.nbytes + 200 * 16
+    full = video_frames(h5, 0, 200)
+    assert np.array_equal(window[0:200], full) and np.array_equal(window[123], full[123])
+
+
 def _noisy_window(first=0, count=20):
     from scripts.sync_opening import SNAP_BAD_MAX, VideoWindow
 

@@ -113,9 +113,14 @@ class VideoWindow:
 
     def __init__(self, h5, first: int, count: int):
         self.first = first
-        self.frames = video_frames(h5, first, count)
-        self.bad = (np.asarray(h5["snap_bad"][first:first + len(self.frames)], np.float32)
-                    if "snap_bad" in h5 else np.zeros(len(self.frames), np.float32))
+        # Each distinct frame once, and which each frame is: from power-on to
+        # 300,000 the frames are 6.9 GB, the 100,593 distinct ones 2.3 GB.
+        refs = np.asarray(h5["frame_ref"][first:first + count])
+        low = int(refs.min())
+        self.unique = h5["uframes"][low:int(refs.max()) + 1]
+        self.refs = (refs - low).astype(np.int32)
+        self.bad = (np.asarray(h5["snap_bad"][first:first + len(self.refs)], np.float32)
+                    if "snap_bad" in h5 else np.zeros(len(self.refs), np.float32))
 
     def unjudged(self, v: int) -> bool:
         """Whether video frame `v` snapped too badly to judge (`SNAP_BAD_MAX`)."""
@@ -125,22 +130,23 @@ class VideoWindow:
         """Frames [first, last) as a window of their own, from frame 0: what a
         sweep's workers are sent."""
         out = VideoWindow.__new__(VideoWindow)
-        out.first, out.frames = 0, self[first:last]
+        out.first, out.unique = 0, self[first:last]
+        out.refs = np.arange(len(out.unique), dtype=np.int32)
         out.bad = self.bad[first - self.first:last - self.first]
         return out
 
     def __len__(self) -> int:
-        return self.first + len(self.frames)
+        return self.first + len(self.refs)
 
     def __getitem__(self, v):
         if isinstance(v, slice):
             start, stop, _ = v.indices(len(self))
             if start < self.first:
                 raise IndexError(f"video frame {start} is before the window ({self.first})")
-            return self.frames[start - self.first:stop - self.first]
+            return self.unique[self.refs[start - self.first:stop - self.first]]
         if not self.first <= v < len(self):
             raise IndexError(f"video frame {v} is outside the window")
-        return self.frames[v - self.first]
+        return self.unique[self.refs[v - self.first]]
 
 
 def match(a: np.ndarray, b: np.ndarray) -> float:
