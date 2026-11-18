@@ -1773,6 +1773,66 @@ def test_an_edit_that_loses_sooner_with_fewer_frames_forgiven_is_given_a_write(m
     assert "add a" in edits[0]["edit"] and "write FFD3=" in edits[0]["edit"]
 
 
+class _LateLevelUpWall(_HiddenWall):
+    """295,489 after a HIKER's ONIX: the labels' A on "IVYSAUR gained 196 EXP.
+    Points!" is late (from 290), its box off from 290 to 299 (forgiven) and
+    by chance in sync at 300; then "IVYSAUR grew to level 17!" shows, which
+    the emulator, its EXP short, never reaches. An A before 288 puts the box
+    in sync; only the EXP the level-up needs (0xD228 at 1) shows the text."""
+
+    def step(self):
+        from scripts.sync_opening import TEXT_LIMIT
+
+        v = self.e
+        for address, value in self.writes.get(v, ()):
+            self.memory[address] = value
+        if "pressed" not in self.memory and 270 <= v < 300 and int(self.masks[v]) & A:
+            self.memory["pressed"] = v
+        self.e += 1
+        early = self.memory.get("pressed", 300) < 288
+        grown = self.memory.get(0xD228) == 1
+        if early:
+            stuck = v >= 300 and not grown
+        elif grown:
+            stuck = v >= 290
+        else:
+            stuck = 290 <= v < 300 or v >= 301
+        return v, 1.0, TEXT_LIMIT if stuck else 0
+
+
+class _Grown:
+    """A tier read from the video (`Shown`): the EXP a level-up needs."""
+
+    def look(self, lost):
+        pass
+
+    def __call__(self, memory):
+        return ((0xD228, (1,)),)
+
+
+def test_a_write_read_from_the_video_is_tried_before_the_sweeps_after_an_edit(monkeypatch):
+    # 295,489: the A on "gained 196 EXP. Points!" 8 frames earlier loses
+    # sooner, where "IVYSAUR grew to level 17!" shows; the shown tier's one
+    # write of the EXP it needs did the rest, but the random bytes' and the
+    # NPCs' sweeps after the edit took the time first.
+    import scripts.repair_labels as rl
+
+    charged = [0.0]
+    monkeypatch.setattr(rl, "children_cpu", lambda: charged[0])
+    n = 1000
+    start = (0, {0xFFD8: 0, 0xD084: 0, 0xFFD3: 0, 0xFFD4: 0})
+    search = rl.Search(_LateLevelUpWall(), start, n, clock=lambda: 0.0)
+    masks = np.zeros(n, np.int64)
+    masks[290:295] = A
+    lost = search.base(masks, 0)
+    assert lost == 301
+    _, lost, edits = rl.repair(search, masks, _held(n), np.zeros((n, 8), np.float32), lost, n,
+                               max_edits=5, max_backtracks=1, max_window=300, stuck_budget=2500,
+                               tiers=(rl.RANDOM, _Grown()), sweep=_playing_sweep(charged))
+    assert lost == n
+    assert " a " in edits[0]["edit"] and "write D228=1" in edits[0]["edit"]
+
+
 def _pikachu(memory=None):
     # 20,281: "PIKACHU grew to level 6!" shows DEFENSE 9; DVs 0x4E 0x5C give 10.
     return (0, {0xFFD8: 0, 0xD084: 0, 0xFFD3: 117, 0xFFD4: 111,

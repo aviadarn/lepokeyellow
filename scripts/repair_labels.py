@@ -1394,8 +1394,14 @@ def repair(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.nd
         if full is not None:
             search.deadline = search.clock() + min((full - search.clock()) / 2, NEARER_FIRST)
         try:
-            # Nearest lead and cheapest tier first, every edit at each.
-            for lead, tier, p in itertools.product(RESYNC_LEADS, which or cheap + costly, nearer):
+            # Nearest lead and cheapest tier first, every edit at each -- a
+            # tier read from the video before any: one write (295,489: the A
+            # on "gained 196 EXP. Points!" 8 frames earlier, then the EXP
+            # "IVYSAUR grew to level 17!" needs; the random bytes' and the
+            # NPCs' sweeps took the time first).
+            read = tuple(t for t in tiers if hasattr(t, "look"))
+            order = which or read + tuple(t for t in cheap + costly if t not in read)
+            for lead, tier, p in itertools.product(RESYNC_LEADS, order, nearer):
                 if search.out_of_time():
                     return None
                 prefix = p.what + " + "
