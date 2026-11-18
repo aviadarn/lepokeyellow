@@ -1773,6 +1773,65 @@ def test_an_edit_that_loses_sooner_with_fewer_frames_forgiven_is_given_a_write(m
     assert "add a" in edits[0]["edit"] and "write FFD3=" in edits[0]["edit"]
 
 
+class _KeptDrawsWall(_HiddenWall):
+    """348,948: SPEAROW picks its move on a draw at 50 -- the video's LEER,
+    hRandomAdd from 192 up there -- and the critical hit and its damage are
+    drawn at 70, worked out there (hRandomAdd 71, as the labels have it;
+    it shows from 100). The game stirs the byte a frame at a time, so a write
+    at 50 draws again at 70. An A from 260 to 275 (the video's on "Critical
+    hit!") is needed: out of sync from 300 without it, and from 320, where
+    the move shows, unless it is LEER."""
+
+    def step(self):
+        from scripts.sync_opening import TEXT_LIMIT
+
+        v = self.e
+        for address, value in self.writes.get(v, ()):
+            self.memory[address] = value
+        self.memory[0xFFD3] = (self.memory[0xFFD3] + 1) % 256
+        if v in (50, 70):
+            self.drawn.append(v)
+        if v == 50:
+            self.memory["leer"] = int(self.memory[0xFFD3] >= 192)
+        if v == 70:
+            self.memory["crit"] = int(self.memory[0xFFD3] == 71)
+            self.memory[0xD0D7] = 34
+        if 260 <= v < 275 and int(self.masks[v]) & A:
+            self.memory["pressed"] = 1
+        self.e += 1
+        stuck = ((v >= 100 and not self.memory.get("crit"))
+                 or (v >= 300 and not self.memory.get("pressed"))
+                 or (v >= 320 and not self.memory.get("leer")))
+        return v, 1.0, TEXT_LIMIT if stuck else 0
+
+
+def test_an_edits_write_at_a_draw_keeps_what_the_draws_after_it_drew(monkeypatch):
+    # 348,948: an A 8 frames earlier on "Critical hit!" plays 21 frames on,
+    # to where SPEAROW's move shows -- PECK, the video's LEER, drawn 322
+    # frames before the loss. hRandomAdd written there drew the critical hit
+    # and its damage afresh 26 frames on; written as the labels went into
+    # that draw too, they stay.
+    import scripts.repair_labels as rl
+
+    charged = [0.0]
+    monkeypatch.setattr(rl, "children_cpu", lambda: charged[0])
+    n = 1000
+    wall = _KeptDrawsWall()
+    wall.drawn = []
+    start = (0, {0xFFD8: 0, 0xD084: 0, 0xFFD3: 0, 0xFFD4: 0, 0xD0D7: 0})
+    search = rl.Search(wall, start, n, clock=lambda: 0.0)
+    masks = np.zeros(n, np.int64)
+    lost = search.base(masks, 0)
+    assert lost == 300 and {50, 70} <= search.draws and 70 in search.worked
+    _, lost, edits = rl.repair(search, masks, _held(n), np.zeros((n, 8), np.float32), lost, n,
+                               max_edits=5, max_backtracks=1, max_window=300, stuck_budget=2500,
+                               tiers=(rl.RANDOM,), sweep=_playing_sweep(charged, 100))
+    assert lost == n
+    what = edits[0]["edit"]
+    assert "add a" in what and "write FFD3=" in what and "@50 keeping the 1 draw after" in what
+    assert (0xFFD3, 70) in search.best_writes[70]
+
+
 class _LateLevelUpWall(_HiddenWall):
     """295,489 after a HIKER's ONIX: the labels' A on "IVYSAUR gained 196 EXP.
     Points!" is late (from 290), its box off from 290 to 299 (forgiven) and

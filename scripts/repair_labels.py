@@ -960,7 +960,7 @@ def _value(value) -> str:
 def resync(search: Search, masks: np.ndarray, lost: int, limit: int, tiers,
            exclude: frozenset = frozenset(), avoid: int | None = None, workers: int = 4,
            sweep=None, complete=None, later: list | None = None, small: bool = False,
-           edited: tuple | None = None, leads: tuple = RESYNC_LEADS):
+           edited: tuple | None = None, leads: tuple = RESYNC_LEADS, kept: bool = False):
     """A write of hidden state that plays MARGIN frames past `lost`, or None.
     It goes in RESYNC_LEADS frames before the loss: just before it, and
     further back, before what the judge forgives (a girl a tile off in Oak's
@@ -978,6 +978,10 @@ def resync(search: Search, masks: np.ndarray, lost: int, limit: int, tiers,
     With `small`, only the tiers searched here. `edited` is (first, last)
     frame where `masks` differ from the labels the snapshots were taken on:
     a write is played from before them, and not cut short before the last.
+    With `kept`, only the random bytes at the draws, nearest the loss first,
+    a register alone as the first sweeps take it -- each draw after, before
+    the loss and the edits, written what the recorded path went into it
+    with: a write changes what its own draw drew and nothing after.
     """
     cap = min(search.limit, lost + HORIZON)
     since, until = edited if edited is not None else (None, None)
@@ -989,7 +993,7 @@ def resync(search: Search, masks: np.ndarray, lost: int, limit: int, tiers,
         return search.reach(masks, first_of(at), lost, cap, last=max(at, until or at),
                             writes=writes)
 
-    def swept(registers, snapshot, at):
+    def swept(registers, snapshot, at, writes=None):
         # The workers' CPU is not this process's: a sweep is told how long
         # the budget left lets its workers run (on the clock that stops
         # while the Mac sleeps), and charged the CPU they used.
@@ -998,7 +1002,8 @@ def resync(search: Search, masks: np.ndarray, lost: int, limit: int, tiers,
         until, used = None, children_cpu()
         if search.deadline is not None:
             until = time.monotonic() + (search.deadline - search.clock()) / workers
-        out = sweep(search.rep, snapshot[1], cap, registers, workers, search.writes,
+        out = sweep(search.rep, snapshot[1], cap, registers, workers,
+                    search.writes if writes is None else writes,
                     at, search.judge_from, search.run, deadline=until,
                     carried=search.carried(snapshot[0]))
         if search.deadline is not None:
@@ -1015,13 +1020,16 @@ def resync(search: Search, masks: np.ndarray, lost: int, limit: int, tiers,
         return sum(sum(abs(x - y) for x, y in zip(v, c)) if isinstance(v, tuple) else abs(v - c)
                    for v, c in zip(combo, now))
 
-    def pick(tier, now, ranked, total, started, at):
-        print(f"  resync {' '.join(_name(a) for a, _ in tier)} @{at}: {len(ranked)} of "
+    def pick(tier, now, ranked, total, started, at, keeping=None):
+        # `keeping`: (the writes swept on, the draws after kept there)
+        writes, after = keeping or (search.writes, [])
+        also = f" keeping the {len(after)} draw{'s' * (len(after) != 1)} after" if after else ""
+        print(f"  resync {' '.join(_name(a) for a, _ in tier)} @{at}{also}: {len(ranked)} of "
               f"{total} values tried, furthest {max((r for r, _ in ranked), default=None)} "
               f"(lost {lost}), {time.time() - started:.0f}s", flush=True)
         best = None
         for reach, combo in ranked:
-            what = write(tier, combo, at)
+            what = write(tier, combo, at) + also
             if what in exclude or reach == avoid:
                 continue
             key = (-reach, change(combo, now))
@@ -1030,7 +1038,7 @@ def resync(search: Search, masks: np.ndarray, lost: int, limit: int, tiers,
         if best and best[1] >= lost + MARGIN:
             _, reach, combo, what = best
             found = Candidate(what, masks=masks, first=first_of(at), prior=0.0, reach=reach)
-            found.writes = _with(search.writes, at, ((a, v) for (a, _), v in zip(tier, combo)))
+            found.writes = _with(writes, at, ((a, v) for (a, _), v in zip(tier, combo)))
             return found
         return None
 
@@ -1109,6 +1117,29 @@ def resync(search: Search, masks: np.ndarray, lost: int, limit: int, tiers,
             return None
         written = dict(search.writes.get(at, ()))
         return written.get(address, _read(getattr(rep, "pyboy", rep).memory, address))
+
+    def keeping(at, snapshot):
+        # The random bytes as the recorded path went into each draw after
+        # `at`, before the loss and the edits, written there: (writes, those
+        # draws). At 348,948 the draw that picked SPEAROW's PECK (the
+        # video's LEER) drew again for the critical hit and its damage 26
+        # frames on, as the video's did -- a write at the first drew those
+        # afresh, and no hRandomAdd picked LEER and kept both.
+        before = lost if since is None else min(lost, since)
+        writes, after = search.writes, []
+        rep = search.rep
+        rep.load(snapshot[1])
+        rep.masks, rep.writes = masks, search.writes
+        for d in sorted(d for d in search.draws if at < d < before):
+            while rep.e + rep.offset < d:
+                rep.step()
+            if rep.e + rep.offset != d:
+                continue
+            written = dict(search.writes.get(d, ()))
+            memory = getattr(rep, "pyboy", rep).memory
+            writes = _with(writes, d, ((a, written.get(a, _read(memory, a))) for a in RANDOM_BYTES))
+            after.append(d)
+        return writes, after
 
     def led(value, at):
         # The press that made the draw at `at`, moved a frame further each
@@ -1191,7 +1222,9 @@ def resync(search: Search, masks: np.ndarray, lost: int, limit: int, tiers,
     entry = [d for d in entry if d not in met]
     # (lead, the registers alone written there; all where empty)
     plan = [(lead, ()) for lead in leads]
-    if leads == RESYNC_LEADS:
+    if kept:
+        plan = sorted({(lost - d, RANDOM_BYTES) for d in met + entry + near})
+    elif leads == RESYNC_LEADS:
         # The draws where it began on this map, then nearest the loss first: a
         # write further back replays more frames for each value (129,568: 574 s
         # on damage at 128,356, none left for the move drawn at 129,255).
@@ -1248,11 +1281,15 @@ def resync(search: Search, masks: np.ndarray, lost: int, limit: int, tiers,
                 went = going_in(at, snapshot, RANDOM_BYTES[0])
                 if went is not None:
                     now = [went, *now[1:]]
+            kept_after = keeping(at, snapshot) if kept else None
             first_swept[at] = (k, swept(tuple((a, values if j == k else [now[j]])
-                                              for j, (a, values) in enumerate(tier)), snapshot, at))
-            found = pick(tier, now, first_swept[at][1], total, started, at)
+                                              for j, (a, values) in enumerate(tier)), snapshot, at,
+                                        kept_after and kept_after[0]))
+            found = pick(tier, now, first_swept[at][1], total, started, at, kept_after)
             if found is not None:
                 return found
+    if kept:
+        return None
     for sweeping in (False,) if small else (False, True):
         done = set()
         for lead, only in plan:
@@ -1439,9 +1476,29 @@ def repair(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.nd
         # a small tier (of `which`, or of all): at 52,257 an A 7 frames
         # earlier starts the talk to Pikachu, and only then does its
         # happiness (95, where the video's is over 100) show. With `large`,
-        # the large tiers too, a register at a time. NEARER_FIRST at most,
+        # the large tiers too, a register at a time -- first the random
+        # bytes at each edit's draws, what the draws after drew kept
+        # (348,948: the A on "Critical hit!" 8 frames earlier, then
+        # SPEAROW's LEER, drawn as the turn began). NEARER_FIRST at most,
         # the widening waits. Each lead counts back from the edit's own loss
         # where that is sooner.
+        def given(p, tiers_here, **how):
+            prefix = p.what + " + "
+            differ = np.flatnonzero(p.masks != m)
+            if not differ.size:
+                return None
+            found = resync(search, p.masks, at, limit, tiers_here,
+                           frozenset(e[len(prefix):] for e in exclude if e.startswith(prefix)),
+                           avoid, workers, sweep, small=not large, later=[],
+                           edited=(int(differ[0]), int(differ[-1])), **how)
+            if found is None:
+                return None
+            both = Candidate(prefix + found.what, masks=p.masks,
+                             first=min(p.first, found.first), prior=p.prior,
+                             reach=found.reach)
+            both.writes = found.writes
+            return both
+
         full = search.deadline
         if full is not None:
             search.deadline = search.clock() + min((full - search.clock()) / 2, NEARER_FIRST)
@@ -1453,24 +1510,18 @@ def repair(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.nd
             # NPCs' sweeps took the time first).
             read = tuple(t for t in tiers if hasattr(t, "look"))
             order = which or read + tuple(t for t in cheap + costly if t not in read)
+            for p in nearer if large else ():
+                if search.out_of_time():
+                    return None
+                found = given(p, order, kept=True)
+                if found is not None:
+                    return found
             for lead, tier, p in itertools.product(RESYNC_LEADS, order, nearer):
                 if search.out_of_time():
                     return None
-                prefix = p.what + " + "
-                differ = np.flatnonzero(p.masks != m)
-                if not differ.size:
-                    continue
-                found = resync(search, p.masks, at, limit, (tier,),
-                               frozenset(e[len(prefix):] for e in exclude if e.startswith(prefix)),
-                               avoid, workers, sweep, small=not large, later=[],
-                               edited=(int(differ[0]), int(differ[-1])),
-                               leads=(lead + at - min(at, p.reach),))
+                found = given(p, (tier,), leads=(lead + at - min(at, p.reach),))
                 if found is not None:
-                    both = Candidate(prefix + found.what, masks=p.masks,
-                                     first=min(p.first, found.first), prior=p.prior,
-                                     reach=found.reach)
-                    both.writes = found.writes
-                    return both
+                    return found
             return None
         finally:
             search.deadline = full
