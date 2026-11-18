@@ -2944,6 +2944,109 @@ def test_the_draws_where_a_difference_began_on_the_map_go_before_those_nearest_t
     assert lost == n and edits[0]["edit"] == "write FFD3=12 @135"
 
 
+class _MetWall(_HiddenWall):
+    """336,795 on Route 5: the step into the grass at 110 met a wild
+    POKéMON on the encounter's draw, whose hRandomSub picked the species
+    (JIGGLYPUFF, the video's ABRA); it shows only from 300, after the
+    flashes, the wipe and the slide in (220 frames in the video) -- past the
+    draws near the loss. wIsInBattle goes to 1 on the frame. The game stirs
+    the random bytes each frame before, undoing a write made earlier: to 109
+    and 0 going into the draw at 110 -- and on it, after its writes, by 50
+    more before the check reads it: it meets on 159 read, 109 written. With
+    `after`, wIsInBattle goes to 1 that many frames on, on a frame that
+    draws the POKéMON's DVs."""
+
+    after = 0
+
+    def step(self):
+        from scripts.sync_opening import TEXT_LIMIT
+
+        v = self.e
+        if v < 110:
+            self.memory[0xFFD3], self.memory[0xFFD4] = v, 0
+        for address, value in self.writes.get(v, ()):
+            self.memory[address] = value
+        if v == 110:
+            self.drawn.append(v)
+            if hasattr(self, "checked"):
+                self.checked.append(v)
+            self.memory[0xFFD3] = (self.memory[0xFFD3] + 50) % 256
+            if self.memory[0xFFD3] == 159:
+                self.memory["species"] = self.memory[0xFFD4]
+        if v == 110 + self.after and "species" in self.memory:
+            if self.after:
+                self.drawn.append(v)
+            self.memory[0xD056] = 1
+        self.e += 1
+        stuck = v >= 300 and self.memory.get("species") != 12
+        return v, 1.0, TEXT_LIMIT if stuck else 0
+
+
+def test_the_random_bytes_are_written_where_a_wild_battle_began():
+    from scripts.repair_labels import Search, repair
+
+    n = 1000
+    wall = _MetWall()
+    wall.drawn = []
+    search = Search(wall, (0, {0xFFD8: 0, 0xD084: 0, 0xFFD4: 0}), n)
+    masks = np.zeros(n, np.int64)
+    lost = search.base(masks, 0)
+    assert lost == 300 and search.met == {110}
+    _, lost, edits = repair(search, masks, _held(n), np.zeros((n, 8), np.float32), lost, n,
+                            max_edits=5, max_backtracks=1, max_window=300,
+                            tiers=(((0xFFD4, range(16)),),))
+    assert lost == n and edits[0]["edit"] == "write FFD4=12 @110"
+
+
+def test_hrandomsub_is_swept_first_where_a_wild_battle_began():
+    # 336,795: hRandomAdd alone was swept first at every draw; at the
+    # encounter's it keeps the battle at any value that met one, and the
+    # species is hRandomSub's -- swept with hRandomAdd as it went into the
+    # draw, not as it was at the snapshot frames before (which meets nothing).
+    from scripts.repair_labels import Search, resync
+
+    n = 1000
+    wall = _MetWall()
+    wall.drawn = []
+    search = Search(wall, (0, {0xFFD8: 0, 0xD084: 0, 0xFFD3: 0, 0xFFD4: 0}), n)
+    masks = np.zeros(n, np.int64)
+    lost = search.base(masks, 0)
+    calls = []
+
+    def sweep(rep, state, cap, registers, workers, writes, at, *a, **k):
+        calls.append((at, tuple(list(values) if len(values) == 1 else len(values)
+                                for _, values in registers)))
+        return [(n, (109, 12))] if at == 110 and len(registers[1][1]) == 256 else []
+
+    found = resync(search, masks, lost, n, (((0xFFD3, range(256)), (0xFFD4, range(256))),),
+                   sweep=sweep)
+    assert calls[0] == (110, ([109], 256))
+    assert found is not None and found.what == "write FFD3=109 FFD4=12 @110"
+
+
+def test_the_wild_battles_draw_is_the_encounter_checks_not_the_draws_after_it():
+    # 336,795: wIsInBattle went to 1 the frame after the check, on a frame
+    # that draws the wild POKéMON's DVs; that draw was swept, not the check's.
+    from scripts.repair_labels import Search, resync
+
+    n = 1000
+    wall = _MetWall()
+    wall.after = 1
+    wall.drawn, wall.checked = [], []
+    search = Search(wall, (0, {0xFFD8: 0, 0xD084: 0, 0xFFD3: 0, 0xFFD4: 0}), n)
+    masks = np.zeros(n, np.int64)
+    lost = search.base(masks, 0)
+    assert search.met == {111} and {110, 111} <= search.draws and search.checks == {110}
+    calls = []
+
+    def sweep(rep, state, cap, registers, workers, writes, at, *a, **k):
+        calls.append(at)
+        return []
+
+    resync(search, masks, lost, n, (((0xFFD3, range(256)), (0xFFD4, range(256))),), sweep=sweep)
+    assert calls[0] == 110
+
+
 class _EarlyChoiceWall(_HiddenWall):
     """111,516 in a battle: the first A from 100 picks the move, and the
     video's player picks it at 330. Picked earlier, the emulator plays the

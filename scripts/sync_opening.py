@@ -444,6 +444,8 @@ class Replayer:
         self._again: tuple = ()
         # Video frames on which the game drew a random number, as played.
         self.drawn: list[int] = []
+        # ... and those the wild-encounter check drew on (`ENCOUNTER_READ`).
+        self.checked: list[int] = []
         # The number the game's next draw reads (a write to DRAW), and whether
         # the Random running now is the game's (not the VBlank handler's).
         self.drawing: int | None = None
@@ -462,6 +464,7 @@ class Replayer:
 
     def _encounter(self, _context) -> None:
         self.drawn.append(self.e + self.offset)
+        self.checked.append(self.e + self.offset)
         self._read_drawing()
 
     def _drew(self, _context) -> None:

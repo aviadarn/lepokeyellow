@@ -557,10 +557,14 @@ class Search:
         self.last_off = 0
         # Video frames the recorded path drew a random number on.
         self.draws: set[int] = set()
+        # ... and those the wild-encounter check drew on.
+        self.checks: set[int] = set()
         # ... and worked a move's damage out on (wDamage changed).
         self.worked: set[int] = set()
         # ... and came into a map on (wCurMap changed).
         self.entered: set[int] = set()
+        # ... and met a wild POKéMON on (wIsInBattle went to 1).
+        self.met: set[int] = set()
         # The last beam's sets that got nearer the video, or a little
         # further, without reaching MARGIN past the loss: best first.
         self.nearer: list = []
@@ -611,12 +615,15 @@ class Search:
                 self.snapshots.append((self._next(), self.rep.save()))
             if record:
                 now, damage, place = self._next(), self._damage(), self._byte(CUR_MAP)
+                fighting = self._byte(IN_BATTLE)
             out = self.rep.step()
             self.played += 1
             if record and self._damage() != damage:
                 self.worked.add(now)
             if record and self._byte(CUR_MAP) != place:
                 self.entered.add(now)
+            if record and not fighting and self._byte(IN_BATTLE) == 1:
+                self.met.add(now)
             reads = getattr(self.rep, "reads", None)
             if reads:
                 reads.clear()
@@ -629,6 +636,11 @@ class Search:
                     if now - 1 in self.worked:
                         self.worked.add(now)
                 drawn.clear()
+            checked = getattr(self.rep, "checked", None)
+            if checked:
+                if record:
+                    self.checks.update(checked)
+                checked.clear()
             if out is None:
                 if self._next() >= stop_at:
                     return stop_at
@@ -695,8 +707,10 @@ class Search:
         start = self.snapshots[-1][0]
         self.keys = {v: k for v, k in self.keys.items() if v < start}
         self.draws = {v for v in self.draws if v < start}
+        self.checks = {v for v in self.checks if v < start}
         self.worked = {v for v in self.worked if v < start}
         self.entered = {v for v in self.entered if v < start}
+        self.met = {v for v in self.met if v < start}
         self.base_cost = {v: c for v, c in self.base_cost.items() if v < start}
         self.unsynced = {v for v in self.unsynced if v < start}
         return self.play(self.snapshots[-1][1], masks, self.limit, record=True)
@@ -1082,6 +1096,20 @@ def resync(search: Search, masks: np.ndarray, lost: int, limit: int, tiers,
                         break
         return out
 
+    def going_in(at, snapshot, address):
+        # A byte as the recorded path goes into video frame `at`, its writes
+        # there made -- before the frame's own stirring of the random bytes,
+        # as a write there is; None if the offset tracker steps over `at`.
+        rep = search.rep
+        rep.load(snapshot[1])
+        rep.masks, rep.writes = masks, search.writes
+        while rep.e + rep.offset < at:
+            rep.step()
+        if rep.e + rep.offset != at:
+            return None
+        written = dict(search.writes.get(at, ()))
+        return written.get(address, _read(getattr(rep, "pyboy", rep).memory, address))
+
     def led(value, at):
         # The press that made the draw at `at`, moved a frame further each
         # way at a time, the number the draw read kept on it.
@@ -1148,13 +1176,26 @@ def resync(search: Search, masks: np.ndarray, lost: int, limit: int, tiers,
                          if d - 1 not in search.worked and deepest <= d < lost), reverse=True)[:WORKED]:
         near += sorted((d for d in search.draws if start - DRAW_SPAN <= d <= start),
                        reverse=True)[:DRAWS]
+    # ... and, before all of them, the draw each wild POKéMON met since the
+    # deepest lead was met on: its hRandomSub picked the species and level,
+    # which show only after the flashes, the wipe and the slide in (336,795:
+    # the video's ABRA, PyBoy's JIGGLYPUFF, drawn 223 frames before the loss).
+    # The encounter check's, where there is one: wIsInBattle goes to 1 the
+    # frame after, which draws the POKéMON's DVs.
+    met = []
+    for b in sorted(search.met, reverse=True):
+        drew = [d for d in search.draws if b - ONSET_BEFORE <= d <= b]
+        if deepest <= b < lost and drew:
+            met.append(max([d for d in drew if d in search.checks] or drew))
+    near = [d for d in near if d not in met]
+    entry = [d for d in entry if d not in met]
     # (lead, the registers alone written there; all where empty)
     plan = [(lead, ()) for lead in leads]
     if leads == RESYNC_LEADS:
         # The draws where it began on this map, then nearest the loss first: a
         # write further back replays more frames for each value (129,568: 574 s
         # on damage at 128,356, none left for the move drawn at 129,255).
-        plan[1:1] = [(lost - d, RANDOM_BYTES) for d in entry] + sorted(
+        plan[1:1] = [(lost - d, RANDOM_BYTES) for d in met + entry] + sorted(
             [(lost - at, (DAMAGE,)) for at in worked]
             + [(lost - d, RANDOM_BYTES) for d in near], key=lambda p: p[0])
     # Every entry's in-process writes before any entry's sweep: a sweep on
@@ -1181,7 +1222,9 @@ def resync(search: Search, masks: np.ndarray, lost: int, limit: int, tiers,
     # trainer's move was drawn as the turn began, the draw furthest back,
     # and the budget ran out on the draw before it, the beams of writes past
     # the loss and every lead's small tiers having had their turns first.
-    first_swept: dict[int, list] = {}
+    # Where a wild POKéMON was met, hRandomSub alone: hRandomAdd met it.
+    # {at: (the register swept, what it found)}
+    first_swept: dict[int, tuple] = {}
     for lead, only in () if small else plan:
         at = max(lost - lead, search.judge_from, 0)
         if only != RANDOM_BYTES or at in first_swept:
@@ -1197,9 +1240,17 @@ def resync(search: Search, masks: np.ndarray, lost: int, limit: int, tiers,
                 from scripts.rng_sync import find_state as sweep
             search.rep.masks = masks
             started = time.time()
-            first_swept[at] = swept(tuple((a, values if j == 0 else [now[j]])
-                                          for j, (a, values) in enumerate(tier)), snapshot, at)
-            found = pick(tier, now, first_swept[at], total, started, at)
+            k = 1 if at in met and len(tier) > 1 and tier[1][0] == RANDOM_BYTES[1] else 0
+            if k:
+                # hRandomAdd as it went into the draw that met the POKéMON:
+                # the snapshot's is up to SNAPSHOT_EVERY frames of stirring
+                # before (336,572: 103, written there; the draw read 4).
+                went = going_in(at, snapshot, RANDOM_BYTES[0])
+                if went is not None:
+                    now = [went, *now[1:]]
+            first_swept[at] = (k, swept(tuple((a, values if j == k else [now[j]])
+                                              for j, (a, values) in enumerate(tier)), snapshot, at))
+            found = pick(tier, now, first_swept[at][1], total, started, at)
             if found is not None:
                 return found
     for sweeping in (False,) if small else (False, True):
@@ -1235,8 +1286,9 @@ def resync(search: Search, masks: np.ndarray, lost: int, limit: int, tiers,
                     # hRandomSub its species).
                     ranked, chosen = [], list(now)
                     for k, (_, values) in enumerate(tier):
-                        if k == 0 and tier[0][0] == RANDOM_BYTES[0] and at in first_swept:
-                            part = first_swept[at]
+                        first = first_swept.get(at) if tier[0][0] == RANDOM_BYTES[0] else None
+                        if first is not None and first[0] == k and chosen == list(now):
+                            part = first[1]
                         else:
                             part = swept(tuple((a, values if j == k else [chosen[j]])
                                                for j, (a, _) in enumerate(tier)), snapshot, at)
