@@ -485,6 +485,7 @@ def onset(search: "Search", lost: int, since: int | None = None) -> int | None:
                 break
     return first
 PARTIAL_TIES = 32   # writes a tier ties furthest short of MARGIN, played for nearness
+SOONER = 2          # sets that lose sync sooner, more of the frames before in sync, given writes
 # Video frames of further reach between saves of a run's labels: one the
 # watchdog stops keeps all but these.
 SAVE_EVERY = 2000
@@ -552,6 +553,8 @@ class Search:
         self.last_cost = 0.0
         # ... and the part of it before the loss a replay was measured against.
         self.last_before = 0.0
+        # ... and its frames out of sync before it lost sync.
+        self.last_off = 0
         # Video frames the recorded path drew a random number on.
         self.draws: set[int] = set()
         # ... and worked a move's damage out on (wDamage changed).
@@ -561,6 +564,9 @@ class Search:
         # The last beam's sets that got nearer the video, or a little
         # further, without reaching MARGIN past the loss: best first.
         self.nearer: list = []
+        # ... and those that lost sync sooner, fewer frames out of sync
+        # before it than the recorded path had (`beam`).
+        self.sooner: list = []
 
     def _next(self) -> int:
         return self.rep.e + self.rep.offset
@@ -582,21 +588,22 @@ class Search:
         `last_cost` is how far the frames from there on were from the video,
         the recorded path's figures standing in for frames not replayed, and
         `last_before` the part of it on frames before `rejoin_reach` (the
-        loss): the same frames whatever the replay's reach."""
+        loss): the same frames whatever the replay's reach; `last_off` the
+        frames from there on out of sync before the replay lost sync."""
         self.rep.load(snapshot)
         self.rep.masks = masks
         self.rep.writes = self.writes if writes is None else writes
         keyed = hasattr(self.rep, "state_key")
         bad, first_bad = self.carried(self._next())
-        cost, before, started = 0.0, 0.0, False
+        cost, before, started, off = 0.0, 0.0, False, 0
         until = math.inf if rejoin_reach is None else rejoin_reach
 
-        def done(v_end: int, rejoined_at: int | None = None) -> int:
+        def done(v_end: int, rejoined_at: int | None = None, losing: int = 0) -> int:
             total, near = cost, before
             if rejoined_at is not None:
                 total += sum(c for u, c in self.base_cost.items() if u > rejoined_at)
                 near += sum(c for u, c in self.base_cost.items() if rejoined_at < u < until)
-            self.last_cost, self.last_before = total, near
+            self.last_cost, self.last_before, self.last_off = total, near, max(off - losing, 0)
             return v_end
 
         while True:
@@ -640,8 +647,10 @@ class Search:
                     cost += sum(self.base_cost.get(u, 0.0) for u in range(cost_from, v))
                     before += sum(self.base_cost.get(u, 0.0)
                                   for u in range(cost_from, int(min(v, until))))
+                    off += sum(1 for u in range(cost_from, v) if u in self.unsynced)
                 started = True
                 cost += frame_cost(share, text)
+                off += not in_sync(share, text)
                 if v < until:
                     before += frame_cost(share, text)
             if record:
@@ -658,7 +667,7 @@ class Search:
                 bad += 1
                 first_bad = v if first_bad is None else first_bad
                 if bad >= self.run:
-                    return done(first_bad)
+                    return done(first_bad, losing=bad)
             else:
                 bad, first_bad = 0, None
 
@@ -792,7 +801,7 @@ def beam(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.ndar
     frontier = [root]
     best, lucky, waited, seen = None, None, 0, set()
     nearest, neutral = root.cost, 0
-    search.nearer = []
+    search.nearer, search.sooner = [], []
     for _ in range(depth):
         children = []
         for member in frontier:
@@ -815,6 +824,7 @@ def beam(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.ndar
                 last = int(differ[-1]) if differ.size else None
                 child.reach = search.reach(edited, first, lost, stop, last, cost_from=cost_from)
                 child.cost, child.before = search.last_cost, search.last_before
+                child.off = search.last_off
                 child.button = _group(c)[1]
                 child.gained = (child.reach > member.reach
                                 or child.cost < member.cost - COST_EPS)
@@ -847,6 +857,22 @@ def beam(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.ndar
                 if c.reach > lost or (c.reach == lost and c.cost < root.cost - COST_EPS):
                     buttons.setdefault(_group(c)[1], c)
             search.nearer = list(buttons.values())
+            # ... and that lost sync sooner, with fewer frames out of sync
+            # before it than the labels had there, the most fewer first: at
+            # 294,924 the labels picked TACKLE where the video's player picks
+            # VINE WHIP, the move box's TYPE forgiven, and played on to the
+            # move's name; the UP that picks VINE WHIP loses sooner, where
+            # ONIX's move shows -- the random bytes' pick as the turn starts.
+            def fewer(c):
+                return sum(1 for u in range(cost_from, c.reach) if u in search.unsynced) - c.off
+
+            truer = {}
+            for c in sorted((c for c in children if c.reach < lost),
+                            key=lambda c: (-fewer(c), -c.reach)):
+                if fewer(c) <= 0:
+                    break
+                truer.setdefault(_group(c)[1], c)
+            search.sooner = list(truer.values())[:SOONER]
         top = children[0]
         if lucky is not None:
             waited += 1
@@ -1362,7 +1388,8 @@ def repair(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.nd
         # earlier starts the talk to Pikachu, and only then does its
         # happiness (95, where the video's is over 100) show. With `large`,
         # the large tiers too, a register at a time. NEARER_FIRST at most,
-        # the widening waits.
+        # the widening waits. Each lead counts back from the edit's own loss
+        # where that is sooner.
         full = search.deadline
         if full is not None:
             search.deadline = search.clock() + min((full - search.clock()) / 2, NEARER_FIRST)
@@ -1378,7 +1405,8 @@ def repair(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.nd
                 found = resync(search, p.masks, at, limit, (tier,),
                                frozenset(e[len(prefix):] for e in exclude if e.startswith(prefix)),
                                avoid, workers, sweep, small=not large, later=[],
-                               edited=(int(differ[0]), int(differ[-1])), leads=(lead,))
+                               edited=(int(differ[0]), int(differ[-1])),
+                               leads=(lead + at - min(at, p.reach),))
                 if found is not None:
                     both = Candidate(prefix + found.what, masks=p.masks,
                                      first=min(p.first, found.first), prior=p.prior,
@@ -1413,7 +1441,7 @@ def repair(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.nd
             if found is not None or search.out_of_time():
                 return found
             if w == window and tiers:
-                nearer = list(search.nearer)
+                nearer, sooner = list(search.nearer), list(search.sooner)
                 # Tiers read from the video near the loss (the party a
                 # battle's box shows) are shown this one.
                 for tier in tiers:
@@ -1434,6 +1462,14 @@ def repair(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.nd
                 past = [p for p in nearer if p.reach > at]
                 if past:
                     found = written(m, at, past, exclude, avoid, large=True)
+                    if found is not None or search.out_of_time():
+                        return found
+                # ... and each that lost sync sooner with fewer frames out of
+                # sync before it, with a write at its own loss (294,924: the
+                # UP that picks VINE WHIP, then the random bytes that pick
+                # ONIX's TACKLE).
+                if sooner:
+                    found = written(m, at, sooner, exclude, avoid, large=True)
                     if found is not None or search.out_of_time():
                         return found
                 found = resync(search, m, at, limit, cheap + costly, exclude, avoid, workers,

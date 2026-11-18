@@ -1723,6 +1723,56 @@ def test_an_edit_past_the_loss_is_given_a_large_tiers_write_before_the_sweeps(mo
     assert "add a" in edits[0]["edit"] and "write FFD3=" in edits[0]["edit"]
 
 
+class _WrongMoveWall(_HiddenWall):
+    """294,924 against BROCK's ONIX: the labels pick TACKLE, the video's
+    player VINE WHIP, and they play on to 500, where the move's name shows,
+    the move box's TYPE off from 300 to 309 (forgiven). An A from 280 to 290
+    (the video's UP) picks VINE WHIP, the box in sync -- and hRandomAdd at
+    310 then picks the enemy's move: out of sync from 320 unless it is over
+    200 (the video's TACKLE)."""
+
+    def step(self):
+        from scripts.sync_opening import TEXT_LIMIT
+
+        v = self.e
+        for address, value in self.writes.get(v, ()):
+            self.memory[address] = value
+        if 280 <= v < 290 and int(self.masks[v]) & A:
+            self.memory["picked"] = 1
+        if v == 310:
+            self.memory["high"] = int(self.memory[0xFFD3] >= 200)
+        self.e += 1
+        if self.memory.get("picked"):
+            stuck = v >= 320 and not self.memory.get("high")
+        else:
+            stuck = v >= 500 or 300 <= v < 310
+        return v, 1.0, TEXT_LIMIT if stuck else 0
+
+
+def test_an_edit_that_loses_sooner_with_fewer_frames_forgiven_is_given_a_write(monkeypatch):
+    # 294,924: the labels' SELECT left the cursor on TACKLE, playing on, the
+    # TYPE box forgiven, to IVYSAUR's move; the video's UP picks VINE WHIP and
+    # loses sooner, where ONIX's move shows -- SCREECH, the video's TACKLE,
+    # which the random bytes pick as the turn starts.
+    import scripts.repair_labels as rl
+
+    charged = [0.0]
+    monkeypatch.setattr(rl, "children_cpu", lambda: charged[0])
+    n = 1000
+    start = (0, {0xFFD8: 0, 0xD084: 0, 0xFFD3: 0, 0xFFD4: 0})
+    search = rl.Search(_WrongMoveWall(), start, n, clock=lambda: 0.0)
+    masks = np.zeros(n, np.int64)
+    lost = search.base(masks, 0)
+    assert lost == 500
+    held_p = np.full((n, 8), 0.1, np.float32)
+    held_p[280:290, BUTTONS.index("a")] = 0.9      # the model's UP there
+    _, lost, edits = rl.repair(search, masks, held_p, np.zeros((n, 8), np.float32), lost, n,
+                               max_edits=5, max_backtracks=1, max_window=300, stuck_budget=2500,
+                               tiers=(rl.RANDOM,), sweep=_playing_sweep(charged))
+    assert lost == n
+    assert "add a" in edits[0]["edit"] and "write FFD3=" in edits[0]["edit"]
+
+
 def _pikachu(memory=None):
     # 20,281: "PIKACHU grew to level 6!" shows DEFENSE 9; DVs 0x4E 0x5C give 10.
     return (0, {0xFFD8: 0, 0xD084: 0, 0xFFD3: 117, 0xFFD4: 111,
