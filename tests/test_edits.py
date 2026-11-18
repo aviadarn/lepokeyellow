@@ -285,3 +285,15 @@ def test_screen_keeps_every_cut_around_the_peak_of_a_split_it_keeps():
     kept = {c.what for c in screen(candidates(masks, held_p, onset_p, 400, 300), 10, lost=400)}
     cuts = {t for t in range(228, 233) if f"split up 200-290@{t}" in kept}
     assert cuts and cuts == set(range(228, 233))
+
+
+def test_again_makes_an_added_press_later_by_what_it_gained():
+    # 355,908: a shop's quantity counts up one an UP tap, each tap playing
+    # 9-15 frames further; the next tap is as far after the last.
+    from scripts.edits import again
+
+    assert again("add up 300", ((UP, 300, 300 + TAP_FRAMES, True),), 12) == (
+        "add up 312", ((UP, 312, 312 + TAP_FRAMES, True),))
+    assert again("add a 300x60", ((A, 300, 360, True),), 9) == (
+        "add a 309x60", ((A, 309, 369, True),))
+    assert again("end a 355119->355151", ((A, 355119, 355151, True),), 5) is None

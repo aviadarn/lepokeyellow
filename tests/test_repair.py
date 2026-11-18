@@ -219,6 +219,24 @@ def test_beam_finds_three_taps_closer_than_the_margin():
     assert lost == n and np.array_equal(masks, truth)
 
 
+def test_beam_makes_a_press_that_got_further_again_within_its_round():
+    # 355,908: a shop's quantity counts up one an UP tap, ten taps 9-18
+    # frames apart, each playing only as far as the next; a round of 1,900
+    # sets took 620 CPU-s a tap, and the budget ran out two taps in.
+    from scripts.repair_labels import MARGIN, beam
+
+    n = 2000
+    truth = np.zeros(n, np.int64)
+    for t in (300, 312, 324, 336, 348):
+        truth[t:t + TAP_FRAMES] = UP
+    search = _fake_search(truth, n)
+    decoded = np.zeros(n, np.int64)
+    lost = search.base(decoded, 0)
+    found = beam(search, decoded, _held(n), np.zeros((n, 8), np.float32), lost, n, depth=1)
+    assert found is not None and found.reach >= lost + MARGIN
+    assert found.what == "add up 300 + add up 312 + add up 324"
+
+
 def test_beam_turns_a_long_hold_into_a_tap_and_adds_the_missed_a():
     # 2:32 in the video: DOWN released too late, RIGHT read as a 157-frame
     # hold where the player tapped it to turn, and the A that opens the

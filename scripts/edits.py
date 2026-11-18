@@ -235,7 +235,20 @@ def _group(c: Candidate) -> tuple[str, str]:
     return kind, word if kind == "swap" else word.split("->")[0]
 
 
-BANDS = (30, 100, 300)    # frames before the loss: edits nearer it are likelier causes
+def again(what: str, ops: tuple, gain: int) -> tuple[str, tuple] | None:
+    """An added press made again `gain` frames later: its name and ops, or
+    None for any other edit. A press that played `gain` frames further is
+    likely one of a run the IDM missed alike (355,908: a shop's quantity
+    counts up one an UP tap, the video's player tapping ten times)."""
+    parts = what.split(" ")
+    if len(parts) != 3 or parts[0] != "add":
+        return None
+    t, _, length = parts[2].partition("x")
+    return (f"add {parts[1]} {int(t) + gain}" + (f"x{length}" if length else ""),
+            tuple((k, lo + gain, hi + gain, on) for k, lo, hi, on in ops))
+
+
+BANDS =(30, 100, 300)    # frames before the loss: edits nearer it are likelier causes
 # Start frames a group keeps in the band next to the loss: a grid's worth
 # across it, as a press can take 20 frames to show (132,762).
 NEAR_STARTS = BANDS[0] // GRID + 1

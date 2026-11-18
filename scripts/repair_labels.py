@@ -46,7 +46,7 @@ import numpy as np
 
 from poke.synth import BUTTONS
 from poke.video import Snapper
-from scripts.edits import Candidate, _group, _peaks, _set, candidates, runs, screen, screened  # noqa: F401
+from scripts.edits import Candidate, _group, _peaks, _set, again, candidates, runs, screen, screened  # noqa: F401
 from scripts.sync_opening import (DRAW, ROM, SHIFT, SYNC_SHARE, TEXT_LIMIT, TEXT_SLACK, Replayer,
                                   VideoWindow, align, anchored, boot, find_anchor, in_sync,
                                   release_carried, rows_from_writes, video_frames, writes_from_rows)
@@ -775,6 +775,53 @@ def closest(children: list, frontier: list, lost: int, places: int) -> list:
     return close
 
 
+AGAIN = 12          # times an added press that got further is made again in a round
+
+
+def _again(search: Search, member, kids: list, masks: np.ndarray, lost: int, stop: int,
+           cost_from: int, exclude: frozenset, seen: set) -> list:
+    """The best added press of each button among `kids`, `member`'s
+    children, that played further than `member` but short of MARGIN past
+    `lost`, made again as many frames later as it gained, while each copy
+    plays further (`again`). One replay a copy, where a beam round is
+    thousands: at 355,908 a shop's quantity counts up one an UP tap, each
+    9-15 frames further, and the budget ran out two rounds -- two taps --
+    in (620 CPU-s a round)."""
+    out, buttons = [], set()
+    for kid in sorted(kids, key=lambda c: (-c.reach, c.cost)):
+        name = kid.what.rsplit(" + ", 1)[-1]
+        if (kid.reach <= member.reach or kid.reach >= lost + MARGIN or kid.button in buttons
+                or again(name, kid.ops, 0) is None):
+            continue
+        buttons.add(kid.button)
+        prev, cur, ops, step = member.reach, kid, kid.ops, kid.ops
+        for _ in range(AGAIN):
+            if cur.reach >= lost + MARGIN or search.out_of_time():
+                break
+            name, step = again(name, step, cur.reach - prev)
+            ops = ops + step
+            nxt = Candidate(f"{cur.what} + {name}", first=cur.first,
+                            prior=cur.prior + kid.prior - member.prior, base=member.masks,
+                            ops=ops)
+            if nxt.what in exclude:
+                break
+            edited = nxt.masks
+            key = hash(edited.tobytes())
+            if key in seen:
+                break
+            seen.add(key)
+            differ = np.flatnonzero(edited != masks)
+            last = int(differ[-1]) if differ.size else None
+            nxt.reach = search.reach(edited, nxt.first, lost, stop, last, cost_from=cost_from)
+            nxt.cost, nxt.before, nxt.off = search.last_cost, search.last_before, search.last_off
+            nxt.button, nxt.gained = kid.button, True
+            if nxt.reach <= cur.reach:
+                break
+            out.append(nxt)
+            prev, cur = cur.reach, nxt
+    return out
+
+
 def beam(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.ndarray,
          lost: int, limit: int, width: int = 4, depth: int = 12, window: int = 300,
          cap: int = 400, exclude: frozenset = frozenset(), avoid: int | None = None):
@@ -820,6 +867,7 @@ def beam(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.ndar
         children = []
         for member in frontier:
             base = member.masks
+            kids = []
             for c in screened(base, held_p, onset_p, member.reach, window, also, cap):
                 if search.out_of_time():
                     break
@@ -846,7 +894,13 @@ def beam(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.ndar
                     continue
                 if child.reach >= stop and child.before <= root.before + LUCKY:
                     return child
-                children.append(child)
+                kids.append(child)
+            for child in _again(search, member, kids, masks, lost, stop, cost_from, exclude,
+                                seen):
+                if child.reach >= stop and child.before <= root.before + LUCKY:
+                    return child
+                kids.append(child)
+            children += kids
         if not children:
             break
         children.sort(key=lambda c: (-c.reach, c.cost, -c.prior, c.what.count(" + ")))
