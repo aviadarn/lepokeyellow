@@ -253,3 +253,35 @@ def test_the_edits_where_a_difference_began_come_on_top_of_the_windows():
     assert not alone <= crowded
     both = {c.what for c in screened(masks, held_p, onset_p, lost, 300, also, 400)}
     assert alone <= both and crowded <= both
+
+
+def test_a_split_cuts_up_to_two_frames_either_side_of_an_onset_peak():
+    # 351,501: UP held through the move menu, the video's player pressing
+    # it again at 351,275 -- the IDM's onset peak is at 351,273, its top
+    # flat over 351,271-351,275. Cut at the peak, the cursor stays on
+    # GROWL; at 351,275 it goes on to TACKLE.
+    n = 600
+    masks = np.zeros(n, np.int64)
+    masks[200:290] = 1 << UP
+    held_p, onset_p = _probs(n)
+    onset_p[230, UP] = 0.4
+    splits = {c.what for c in candidates(masks, held_p, onset_p, 400, 300)
+              if c.what.startswith("split up 200-290@")}
+    for t in range(228, 233):
+        assert f"split up 200-290@{t}" in splits, t
+
+
+def test_screen_keeps_every_cut_around_the_peak_of_a_split_it_keeps():
+    # 351,501: the prior leans to the cut where the IDM was least sure the
+    # UP was held (351,271), which says nothing of where it came again
+    # (351,275): the cuts around one peak are tried together.
+    n = 600
+    masks = np.zeros(n, np.int64)
+    masks[200:290] = 1 << UP
+    held_p, onset_p = _probs(n)
+    held_p[200:290, UP] = 0.95
+    held_p[220:240, UP] = np.linspace(0.6, 0.95, 20)
+    onset_p[230, UP] = 0.4
+    kept = {c.what for c in screen(candidates(masks, held_p, onset_p, 400, 300), 10, lost=400)}
+    cuts = {t for t in range(228, 233) if f"split up 200-290@{t}" in kept}
+    assert cuts and cuts == set(range(228, 233))

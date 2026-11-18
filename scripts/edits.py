@@ -29,6 +29,10 @@ LENGTHS = (TAP_FRAMES, 20, 60)
 GRID = 5
 PEAKS = 6
 SPLITS = 3
+# Frames either side of an onset peak a split may cut at: the IDM's top can
+# be flat (351,501: 351,271-351,275, the peak at 351,273, the video's
+# player's UP again at 351,275).
+CUT_SLACK = 2
 FLOOR = 0.01
 QUIET = (8, 16, 32, 64, 128, 256)   # spans whose presses all go at once
 
@@ -45,6 +49,7 @@ class Candidate:
         self.what, self.first, self.prior, self.reach = what, first, prior, reach
         self.cost = 0.0
         self.writes: dict | None = None    # state writes it brings, all of them (resync)
+        self.kin = None    # a split's (button, press, onset peak) its cut is near
         self._masks, self.base, self.ops = masks, base, ops
 
     @property
@@ -137,12 +142,13 @@ def candidates(masks: np.ndarray, held_p: np.ndarray, onset_p: np.ndarray, lost:
     out: list[Candidate] = []
     seen: set[str] = set()
 
-    def add(what: str, first: int, ops: tuple) -> None:
+    def add(what: str, first: int, ops: tuple, kin=None) -> None:
         if what in seen:
             return
         seen.add(what)
         out.append(Candidate(what, first=max(first, 0), prior=_op_prior(masks, held_p, ops),
                              base=masks, ops=ops))
+        out[-1].kin = kin
 
     for lo, hi in spans:
         for k, name in enumerate(BUTTONS):
@@ -172,9 +178,12 @@ def candidates(masks: np.ndarray, held_p: np.ndarray, onset_p: np.ndarray, lost:
                         ops = ((k, e2, e, False),) if e2 < e else ((k, e, e2, True),)
                         add(f"length {name} {s}-{e}->{length}", min(e, e2), ops)
                 if e - s >= 6:
-                    cuts = set(_peaks(onset_p[:, k], s + 3, e - 2, 0.0, SPLITS)) | {(s + e) // 2}
-                    for t in sorted(cuts):
-                        add(f"split {name} {s}-{e}@{t}", t - 2, ((k, t - 2, t, False),))
+                    for peak in _peaks(onset_p[:, k], s + 3, e - 2, 0.0, SPLITS):
+                        for t in range(max(peak - CUT_SLACK, s + 3), min(peak + CUT_SLACK + 1, e - 2)):
+                            add(f"split {name} {s}-{e}@{t}", t - 2, ((k, t - 2, t, False),),
+                                (k, s, peak))
+                    t = (s + e) // 2
+                    add(f"split {name} {s}-{e}@{t}", t - 2, ((k, t - 2, t, False),))
                 for j, other in enumerate(BUTTONS):
                     if j != k:
                         add(f"swap {name}->{other} {s}-{e}", s, ((k, s, e, False), (j, s, e, True)))
@@ -289,4 +298,11 @@ def screen(cands: list[Candidate], cap: int, lost: int | None = None) -> list[Ca
             break
         if id(c) not in chosen:
             kept.append(c)
+    # A kept split brings the other cuts around its onset peak: the prior
+    # leans to where the IDM was least sure the press was held, which says
+    # nothing of where it came again (351,501: 351,271 kept, the video's
+    # player's UP again at 351,275).
+    kin = {c.kin for c in kept if c.kin is not None}
+    chosen = {id(c) for c in kept}
+    kept += [c for c in cands if c.kin in kin and id(c) not in chosen]
     return sorted(kept, key=order)
