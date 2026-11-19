@@ -551,6 +551,9 @@ class Search:
         self.base_cost: dict[int, float] = {}
         # ... and which were out of sync, the judge forgiving all before the loss.
         self.unsynced: set[int] = set()
+        # ... and which of those on their text alone (a cursor, a letter), the
+        # rest of the screen the video's.
+        self.text_only: set[int] = set()
         self.last_cost = 0.0
         # ... and the part of it before the loss a replay was measured against.
         self.last_before = 0.0
@@ -670,6 +673,8 @@ class Search:
                 self.base_cost[v] = frame_cost(share, text)
                 if not in_sync(share, text):
                     self.unsynced.add(v)
+                    if share >= SYNC_SHARE:
+                        self.text_only.add(v)
                 if keyed:
                     self.keys[v] = self.rep.state_key()
             elif (rejoin_after is not None and keyed and rejoin_after < v < rejoin_reach
@@ -714,6 +719,7 @@ class Search:
         self.met = {v for v in self.met if v < start}
         self.base_cost = {v: c for v, c in self.base_cost.items() if v < start}
         self.unsynced = {v for v in self.unsynced if v < start}
+        self.text_only = {v for v in self.text_only if v < start}
         return self.play(self.snapshots[-1][1], masks, self.limit, record=True)
 
     def out_of_time(self) -> bool:
@@ -1527,6 +1533,73 @@ def tapped(search: Search, masks: np.ndarray, lost: int, limit: int, window: int
     return None
 
 
+MEND_BACK = 600     # frames before a loss whose runs out of sync on their text are mended
+
+
+def mended(search: Search, masks: np.ndarray, lost: int, limit: int, window: int = 300,
+           exclude: frozenset = frozenset()) -> Candidate | None:
+    """A tap in the ONSET_BEFORE frames before a run of frames the judge
+    forgave on their text alone (a cursor, a letter), MEND_BACK at most
+    before `lost`, that leaves fewer frames out of sync up to the run's end
+    and loses sync no sooner than the labels -- alone, or with each set the
+    last beam found that got further (`search.nearer`). The first that beats
+    `lost` by MARGIN, no farther from the video from the tap to the loss
+    than the labels' (LUCKY), or None: runs nearest the loss first, each
+    one's taps nearest the video first, the latest of those. At 372,810 the video's player pressed SELECT on the
+    BICYCLE at the bottom of a bag, its hollow cursor 16 frames forgiven
+    350 frames before the loss, and SELECT again on the POTION at the top,
+    which the IDM read as an A: the A swapped for SELECT there played 16
+    frames on alone, the first SELECT alone none."""
+    stop = min(limit, lost + HORIZON)
+    since = forgiven(search, lost, window)
+    cost_from = lost - COST_SPAN if since is None else min(lost - COST_SPAN, since)
+    frames = sorted(v for v in search.text_only if lost - MEND_BACK <= v < lost)
+    spans = []
+    for v in frames:
+        if spans and v == spans[-1][1] + 1:
+            spans[-1][1] = v
+        else:
+            spans.append([v, v])
+    for s, e in reversed(spans):
+        lo = max(s - ONSET_BEFORE, search.judge_from)
+        off = sum(1 for u in range(lo, e + 1) if u in search.unsynced)
+        # Nearness counts from where the tap goes, its run's frames among
+        # them: at 372,810 the swap mode the first SELECT starts put 10
+        # frames out of sync after the window, its 16 forgiven came back.
+        near_from = min(cost_from, lo)
+        before = sum(c for u, c in search.base_cost.items() if near_from <= u < lost)
+        mends = []
+        for k in range(len(BUTTONS)):
+            for t in range(lo, s):
+                if search.out_of_time():
+                    return None
+                if masks[t] >> k & 1 or (t > 0 and masks[t - 1] >> k & 1):
+                    continue
+                edited = _set(masks, k, t, t + TAP_FRAMES, True)
+                if (search.reach(edited, t, lost, e + 1, cost_from=lo) == e + 1
+                        and search.last_off < off):
+                    mends.append((search.last_off, search.last_cost, k, t, edited))
+        # Of taps alike, the latest: a press shows within frames (the video's
+        # SELECT at 372,441; the earliest that mends, 372,432).
+        for _, _, k, t, edited in sorted(mends, key=lambda m: (m[0], m[1], -m[3])):
+            what = f"add {BUTTONS[k]} {t}"
+            sets = [Candidate(what, masks=edited, first=t)]
+            sets += [Candidate(f"{what} + {c.what}", masks=_set(c.masks, k, t, t + TAP_FRAMES, True),
+                               first=min(t, c.first)) for c in search.nearer]
+            for i, c in enumerate(sets):
+                if c.what in exclude:
+                    continue
+                if search.out_of_time():
+                    return None
+                c.reach = search.reach(c.masks, c.first, lost, stop, cost_from=near_from)
+                if c.reach >= lost + MARGIN and search.last_before <= before + LUCKY:
+                    c.cost, c.before = search.last_cost, search.last_before
+                    return c
+                if i == 0 and c.reach < lost:
+                    break                 # the tap alone loses sooner: not the video's
+    return None
+
+
 def repair(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.ndarray,
            lost: int, limit: int, max_edits: int, max_backtracks: int, width: int = 4,
            depth: int = 12, window: int = 300, max_window: int = 2400, cap: int = 400,
@@ -1677,6 +1750,13 @@ def repair(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.nd
                 # the resyncs: a replay a frame tried, where a sweep is thousands
                 # (372,194: DOWN down a bag's list, read as UP held).
                 found = tapped(search, m, at, limit, window, exclude)
+                if found is not None and found.reach != avoid:
+                    return found
+                if search.out_of_time():
+                    return None
+                # A press whose only sign the judge forgave, far back, with one
+                # near the loss (372,810: a bag's SELECT swap, read as an A).
+                found = mended(search, m, at, limit, window, exclude)
                 if found is not None and found.reach != avoid:
                     return found
                 if search.out_of_time():

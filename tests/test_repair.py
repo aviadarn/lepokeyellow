@@ -296,6 +296,76 @@ def test_a_run_of_taps_is_tapped_where_each_is_nearest_the_video():
     assert lost == n and np.array_equal(masks, truth)
 
 
+def _swap_search(n, first=285, both=(), worse=()):
+    """372,810: SELECT on the BICYCLE at the bottom of a bag (`first` to 15
+    after) shows only as its hollow cursor, 35-50 frames after `first` out
+    of sync on their text alone -- fewer than RUN, forgiven; SELECT at 600
+    swaps it with the item on top, where the labels have an A. The A opens
+    USE/TOSS (lost 605); a SELECT there alone starts a new swap (lost 621,
+    short of MARGIN); the first SELECT alone gains nothing. Frames `both`
+    are out of sync either way, `worse` with the first SELECT."""
+    from scripts.repair_labels import RUN, Search
+
+    sel = BUTTONS.index("select")
+
+    class Swap(Search):
+        def play(self, snapshot, masks, stop_at, record=False, cost_from=None, **_):
+            presses = sorted((s, k) for k in range(8) for s, _ in runs(masks, k))
+            swapping = any(k == sel and first <= s <= first + 15 for s, k in presses)
+            loss = 620                            # the video's SELECT at 600 not pressed
+            for s, k in presses:
+                if k == sel and first <= s <= first + 15:
+                    continue
+                if k in (sel, BUTTONS.index("a")) and 590 <= s <= 610:
+                    loss = s + 5 if k != sel else (stop_at if swapping else 621)
+                else:
+                    loss = min(loss, s + RUN)     # any other press loses sync
+                break
+            text = [] if swapping else list(range(first + 35, first + 51))
+            off = [v for v in sorted({*text, *both, *(worse if swapping else ())})
+                   if v < min(loss, stop_at)]
+            if record:
+                self.base_cost.update({v: 0.03 if v in off else 0.0 for v in range(min(loss, stop_at))})
+                self.unsynced.update(off)
+                self.text_only.update(v for v in off if v in text)
+            counted = [v for v in off if cost_from is None or v >= cost_from]
+            self.last_cost = self.last_before = 0.03 * len(counted)
+            self.last_off = len(counted)
+            return min(loss, stop_at)
+
+    return Swap(_FakeReplayer(), None, n)
+
+
+def _swap_repair(search, n):
+    from scripts.repair_labels import repair
+
+    decoded = np.zeros(n, np.int64)
+    decoded[600:600 + TAP_FRAMES] = A
+    return repair(search, decoded, _held(n), np.zeros((n, 8), np.float32),
+                  search.base(decoded, 0), n, max_edits=10, max_backtracks=1, depth=1)
+
+
+def test_a_press_whose_only_sign_the_judge_forgave_is_found_with_one_near_the_loss():
+    n, sel = 1200, BUTTONS.index("select")
+    masks, lost, _ = _swap_repair(_swap_search(n), n)
+    assert lost == n
+    # Of taps alike, the latest: a press shows within frames (the video's
+    # SELECT at 372,441, the earliest that mends 372,432).
+    assert runs(masks, sel)[0][0] == 300
+    assert (masks[600:600 + TAP_FRAMES] == 1 << sel).all()
+
+
+def test_a_mended_press_is_judged_near_the_video_from_where_it_mends():
+    # 372,810: the first SELECT 350 frames before the loss, beyond the
+    # window the beam judges nearness over; the swap mode it starts puts 10
+    # frames there out of sync, where its 16 forgiven ones come back.
+    n, sel = 1200, BUTTONS.index("select")
+    search = _swap_search(n, first=185, both=range(350, 361), worse=range(400, 410))
+    masks, lost, _ = _swap_repair(search, n)
+    assert lost == n
+    assert runs(masks, sel)[0][0] in range(185, 201)
+
+
 def test_beam_turns_a_long_hold_into_a_tap_and_adds_the_missed_a():
     # 2:32 in the video: DOWN released too late, RIGHT read as a 157-frame
     # hold where the player tapped it to turn, and the A that opens the
