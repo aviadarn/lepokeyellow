@@ -47,6 +47,7 @@ import numpy as np
 from poke.synth import BUTTONS
 from poke.video import Snapper
 from scripts.edits import Candidate, _group, _peaks, _set, again, candidates, runs, screen, screened  # noqa: F401
+from scripts.label_video import TAP_FRAMES
 from scripts.sync_opening import (DRAW, ROM, SHIFT, SYNC_SHARE, TEXT_LIMIT, TEXT_SLACK, Replayer,
                                   VideoWindow, align, anchored, boot, find_anchor, in_sync,
                                   release_carried, rows_from_writes, video_frames, writes_from_rows)
@@ -1458,6 +1459,74 @@ def resync(search: Search, masks: np.ndarray, lost: int, limit: int, tiers,
     return sweep_whole()
 
 
+PAD = tuple(BUTTONS.index(b) for b in ("up", "down", "left", "right"))
+TAPS_BACK = 40      # frames before a loss a run's next tap is tried at
+
+
+def tapped(search: Search, masks: np.ndarray, lost: int, limit: int, window: int = 300,
+           exclude: frozenset = frozenset()) -> Candidate | None:
+    """The d-pad's presses cleared from where the difference began (or the
+    first frame the judge forgave, or COST_SPAN before `lost`) and one of its
+    buttons tapped over and over from where that loses sync: each tap the
+    one of the TAPS_BACK frames before the loss so far that plays furthest,
+    the nearest the video of those (a DOWN 20 frames early still plays as
+    far, the cursor forgiven), while each plays further; the labels kept
+    from where the last loses
+    sync. The first set that beats `lost` by MARGIN, no farther from the
+    video before it than the labels' (LUCKY), or None. At 372,194 the
+    video's player tapped DOWN 18 times down a bag's list, about 16 frames
+    apart, and the IDM -- the items moving up -- read UP held throughout:
+    a beam round of 1,800 sets gained a tap, or 3 frames."""
+    stop = min(limit, lost + HORIZON)
+    since = forgiven(search, lost, window)
+    cost_from = lost - COST_SPAN if since is None else min(lost - COST_SPAN, since)
+    before = sum(c for u, c in search.base_cost.items() if cost_from <= u < lost)
+    starts = sorted({s for s in (lost - COST_SPAN, onset(search, lost), since)
+                     if s is not None and s < lost}, reverse=True)
+    for start in starts:
+        clear = masks.copy()
+        for k in PAD:
+            clear[start:stop] &= ~(1 << k)
+        if np.array_equal(clear, masks):
+            continue
+        for k in PAD:
+            m, taps = clear, []
+            cur = search.reach(m, start, lost, stop, cost_from=cost_from)
+            while not search.out_of_time():
+                best = None
+                lo = max(start, cur - TAPS_BACK, taps[-1] + TAP_FRAMES + 1 if taps else start)
+                for t in range(lo, cur):
+                    if search.out_of_time():
+                        break
+                    edited = m.copy()
+                    edited[t:t + TAP_FRAMES] |= 1 << k
+                    x = search.reach(edited, start, lost, stop, cost_from=cost_from)
+                    if (best is None or x > best[1]
+                            or (x == best[1] and search.last_cost < best[3] - COST_EPS)):
+                        best = (t, x, edited, search.last_cost)
+                if best is None or best[1] <= cur:
+                    break
+                taps.append(best[0])
+                m, cur = best[2], best[1]
+            if not taps:
+                continue
+            end = max(cur, taps[-1] + TAP_FRAMES)
+            out = m.copy()
+            out[end:] = masks[end:]
+            what = (f"pad cleared {start}-{end} + {len(taps)} taps of {BUTTONS[k]} "
+                    f"{taps[0]}..{taps[-1]}")
+            if what in exclude:
+                continue
+            reach = search.reach(out, start, lost, stop, cost_from=cost_from)
+            if reach >= lost + MARGIN and search.last_before <= before + LUCKY:
+                found = Candidate(what, masks=out, first=start, reach=reach)
+                found.cost, found.before = search.last_cost, search.last_before
+                return found
+            if search.out_of_time():
+                return None
+    return None
+
+
 def repair(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.ndarray,
            lost: int, limit: int, max_edits: int, max_backtracks: int, width: int = 4,
            depth: int = 12, window: int = 300, max_window: int = 2400, cap: int = 400,
@@ -1603,6 +1672,15 @@ def repair(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.nd
             search.deadline = full
             if found is not None or search.out_of_time():
                 return found
+            if w == window:
+                # A run of taps the IDM read as a hold of another button, before
+                # the resyncs: a replay a frame tried, where a sweep is thousands
+                # (372,194: DOWN down a bag's list, read as UP held).
+                found = tapped(search, m, at, limit, window, exclude)
+                if found is not None and found.reach != avoid:
+                    return found
+                if search.out_of_time():
+                    return None
             if w == window and tiers:
                 nearer, sooner = list(search.nearer), list(search.sooner)
                 # Tiers read from the video near the loss (the party a

@@ -237,6 +237,65 @@ def test_beam_makes_a_press_that_got_further_again_within_its_round():
     assert found.what == "add up 300 + add up 312 + add up 324"
 
 
+def test_a_run_of_taps_read_as_a_hold_of_another_button_is_tapped_again():
+    # 372,194: a bag list scrolled down, the video's player tapping DOWN 18
+    # times about 16 frames apart; the IDM, the items moving up, read UP held
+    # throughout. A beam of single edits gains a tap at a time.
+    from scripts.repair_labels import repair
+
+    down = 1 << BUTTONS.index("down")
+    n = 1200
+    truth = np.zeros(n, np.int64)
+    for t in range(300, 590, 16):
+        truth[t:t + TAP_FRAMES] = down
+    decoded = np.zeros(n, np.int64)
+    decoded[290:620] = UP
+    search = _fake_search(truth, n)
+    masks, lost, _ = repair(search, decoded, _held(n), np.zeros((n, 8), np.float32),
+                            search.base(decoded, 0), n, max_edits=10, max_backtracks=1,
+                            depth=1)
+    assert lost == n and np.array_equal(masks, truth)
+
+
+def test_a_run_of_taps_is_tapped_where_each_is_nearest_the_video():
+    # 372,194: a DOWN up to 20 frames before the video's player's still plays
+    # as far, the judge forgiving the cursor; the earliest of those taps put
+    # the frames before the loss 1.6 farther from the video than the labels'.
+    from scripts.repair_labels import RUN, Search, repair
+
+    taps = list(range(300, 590, 16))
+    down, k = 1 << BUTTONS.index("down"), BUTTONS.index("down")
+
+    class Early(Search):
+        def play(self, snapshot, masks, stop_at, record=False, **_):
+            ups = [s for s, _ in runs(masks, BUTTONS.index("up")) if s >= 200]
+            pressed = [s for s, _ in runs(masks, k) if s >= 200]
+            loss, off = stop_at, 0.0
+            if ups:
+                loss = ups[0] + RUN
+            for i, t in enumerate(taps):
+                if i >= len(pressed) or not t - 4 <= pressed[i] <= t:
+                    loss = min(loss, t + RUN)
+                    break
+                off += 0.05 * (t - pressed[i])
+            if len(pressed) > len(taps):
+                loss = min(loss, pressed[len(taps)] + RUN)
+            self.last_cost = self.last_before = off
+            return min(loss, stop_at)
+
+    n = 1200
+    truth = np.zeros(n, np.int64)
+    for t in taps:
+        truth[t:t + TAP_FRAMES] = down
+    decoded = np.zeros(n, np.int64)
+    decoded[290:620] = UP
+    search = Early(_FakeReplayer(), None, n)
+    masks, lost, _ = repair(search, decoded, _held(n), np.zeros((n, 8), np.float32),
+                            search.base(decoded, 0), n, max_edits=10, max_backtracks=1,
+                            depth=1)
+    assert lost == n and np.array_equal(masks, truth)
+
+
 def test_beam_turns_a_long_hold_into_a_tap_and_adds_the_missed_a():
     # 2:32 in the video: DOWN released too late, RIGHT read as a 157-frame
     # hold where the player tapped it to turn, and the A that opens the
