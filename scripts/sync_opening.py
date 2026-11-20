@@ -204,6 +204,32 @@ def text_mismatch(a: np.ndarray, b: np.ndarray, classes: np.ndarray) -> int:
     return int(_patch_sums(ca != cb)[judged].max())
 
 
+def unsprited(frame: np.ndarray, memory) -> np.ndarray:
+    """`frame` with each object (sprite) the game shows drawn as colour 255
+    -- not paper nor ink -- over its whole 8x8 or 8x16 box: the text check
+    leaves sprites to the share. 383,251: the Game Corner's gamblers are
+    white and black, paper and ink, and one the random bytes turned the
+    other way in the video was a wrong "letter"."""
+    lcdc = int(memory[0xFF40])
+    if not lcdc & 0x02:
+        return frame
+    tall = 16 if lcdc & 0x04 else 8
+    try:
+        oam = bytes(memory[0xFE00:0xFEA0])
+    except (TypeError, KeyError):         # a plain mapping, not PyBoy's memory
+        get = getattr(memory, "get", None)
+        oam = bytes(int(get(0xFE00 + i, 0) if get else memory[0xFE00 + i]) for i in range(160))
+    out = None
+    for i in range(40):
+        y, x = oam[4 * i] - 16, oam[4 * i + 1] - 8
+        if y <= -tall or y >= 144 or x <= -8 or x >= 160:
+            continue
+        if out is None:
+            out = frame.copy()
+        out[max(y, 0):y + tall, max(x, 0):x + 8] = 255
+    return frame if out is None else out
+
+
 def tile_aligned(pyboy) -> bool:
     """The background sits on the screen's 8x8 grid (SCX, SCY multiples of
     8), or the window covers the whole screen at its origin (WX 7, WY 0):
@@ -543,8 +569,8 @@ class Replayer:
         share = match(self.same[frame], self._classes(v))
         if share < SYNC_SHARE:
             return v, share, None
-        text = text_mismatch_near(frame, self.video, v, self.classes,
-                                  tiled=tile_aligned(self.pyboy))
+        text = text_mismatch_near(unsprited(frame, self.pyboy.memory), self.video, v,
+                                  self.classes, tiled=tile_aligned(self.pyboy))
         if (text < TEXT_LIMIT and v >= self.bars_from
                 and hp_bar_mismatch(frame, self.video, v, self.classes)):
             text = TEXT_LIMIT

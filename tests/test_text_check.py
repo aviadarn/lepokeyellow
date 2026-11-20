@@ -283,3 +283,22 @@ def test_a_fill_inside_the_videos_drain_is_timing():
     video = np.stack([battle(f, 44) for f in fills])
     assert not hp_bar_mismatch(battle(45, 44), video, 14, classes)
     assert hp_bar_mismatch(battle(45, 44), video, 40, classes)          # the drain is over
+
+
+def test_a_patch_a_sprite_covers_is_left_to_the_share():
+    # 383,251: the Game Corner's gamblers are white and black, paper and
+    # ink, and one the random bytes turned the other way in the video was a
+    # wrong "letter"; sprites are left to the share.
+    from scripts.sync_opening import unsprited
+
+    classes = text_classes(COLOURS)
+    video = screen(K, at=(64, 40))
+    wrong = screen(R, at=(64, 40))
+    oam = {0xFF40: 0x87}                         # objects on, 8x16
+    for i in range(40):
+        oam.update({0xFE00 + 4 * i: 0, 0xFE01 + 4 * i: 0})
+    assert text_mismatch(unsprited(wrong, oam), video, classes) >= TEXT_LIMIT    # none shown
+    oam.update({0xFE00: 64 + 16, 0xFE01: 40 + 8})                                # one over it
+    assert text_mismatch(unsprited(wrong, oam), video, classes) < TEXT_LIMIT
+    oam[0xFF40] = 0x85                                                           # objects off
+    assert text_mismatch(unsprited(wrong, oam), video, classes) >= TEXT_LIMIT
