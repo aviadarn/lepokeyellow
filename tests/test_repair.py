@@ -366,6 +366,57 @@ def test_a_mended_press_is_judged_near_the_video_from_where_it_mends():
     assert runs(masks, sel)[0][0] in range(185, 201)
 
 
+def test_an_npc_step_the_emulator_missed_is_started_where_the_video_shows_it():
+    # 383,221: a Game Corner gambler who walks at random stepped down in the
+    # video, his patch off the emulator's from 383,149 (149 here); the
+    # emulator's stayed, in the player's way. Neither when he steps (his
+    # delay) nor which way (hRandomAdd, read the frame he does) alone does.
+    from scripts.repair_labels import RANDOM_BYTES, SPRITE_DELAYS, Search, repair
+
+    delay = SPRITE_DELAYS + 16 * 3
+
+    class Gambler(Search):
+        def missed_steps(self, masks, lo, lost):
+            return [(149, 3)] if lo <= 149 < lost else []
+
+        def play(self, snapshot, masks, stop_at, record=False, writes=None, **_):
+            self.last_cost = self.last_before = 0.0
+            pairs = [(t, p) for t, ps in (self.writes if writes is None else writes).items()
+                     for p in ps]
+            ok = (any(143 <= t <= 148 and p == (delay, 1) for t, p in pairs)
+                  and any(143 <= t <= 148 and p == (RANDOM_BYTES[0], 185) for t, p in pairs))
+            return stop_at if ok else min(221, stop_at)
+
+    n = 1200
+    decoded = np.zeros(n, np.int64)
+    search = Gambler(_FakeReplayer(), None, n)
+    masks, lost, _ = repair(search, decoded, _held(n), np.zeros((n, 8), np.float32),
+                            search.base(decoded, 0), n, max_edits=10, max_backtracks=1,
+                            depth=1)
+    assert lost == n
+    assert any((delay, 1) in ps and (RANDOM_BYTES[0], 185) in ps
+               for t, ps in search.writes.items() if 143 <= t <= 148)
+
+
+def test_a_walk_among_moving_sprites_is_one_run():
+    # 383,221: the Game Corner's slot machines and players animate, and a
+    # walk's 2 px shift matched 0.955 of the screen, under scroll's 0.97;
+    # a frame standing still matched itself 0.97, any shift 0.8 at most.
+    from scripts.repair_labels import scroll_runs
+
+    rng = np.random.default_rng(0)
+    img = rng.integers(0, 8, (144, 160)).astype(np.uint8)
+    frames = []
+    for v in range(120):
+        if 40 <= v < 72 and v % 2 == 0:
+            img = np.r_[img[2:], rng.integers(0, 8, (2, 160)).astype(np.uint8)]
+        noisy = img.copy()
+        spots = rng.random(img.shape) < 0.02             # sprites moving on their own
+        noisy[spots] = rng.integers(0, 8, int(spots.sum()))
+        frames.append(noisy)
+    assert scroll_runs(np.stack(frames), 1, 120) == [(40, 70, BUTTONS.index("down"))]
+
+
 def test_a_ride_the_idm_misread_is_pressed_as_the_video_scrolls():
     # 373,028: the video's player rides the bike north, the town 4 px
     # further down every other frame; the IDM, never shown a bike, read

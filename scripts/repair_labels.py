@@ -722,6 +722,41 @@ class Search:
         self.text_only = {v for v in self.text_only if v < start}
         return self.play(self.snapshots[-1][1], masks, self.limit, record=True)
 
+    def missed_steps(self, masks: np.ndarray, lo: int, lost: int) -> list[tuple[int, int]]:
+        """(frame, slot), first frame first: each NPC that moves at random
+        (WALK, or STAY: it turns) whose 16x16 patch is NPC_PATCH pixels or
+        more off the video's in a run of frames into the loss (gaps of
+        SCROLL_GAP at most, from `lo`), and the run's first frame -- `masks`
+        replayed from the last snapshot before `lo`."""
+        rep = self.rep
+        if not hasattr(rep, "frame"):
+            return []
+        rep.load(latest(self.snapshots, lo)[1])
+        rep.masks, rep.writes = masks, self.writes
+        memory = getattr(rep, "pyboy", rep).memory
+        off: dict[int, list] = {}
+        while self._next() < lost:
+            out = rep.step()
+            if out is None:
+                continue
+            v, share, _ = out
+            if v >= lost:
+                break
+            if share is None or v < lo:
+                continue
+            seen, shown = rep.video[v], rep.frame()
+            for k in range(1, PIKACHU_SPRITE):
+                base = SPRITE_PICTURES + 16 * k
+                if not memory[base] or memory[SPRITE_MOVEMENTS + 16 * k] not in RANDOM_MOVEMENTS:
+                    continue
+                y, x = int(memory[base + 4]) + 4, int(memory[base + 6])
+                if not (0 <= y <= 128 and 0 <= x <= 144):
+                    continue
+                if int((seen[y:y + 16, x:x + 16] != shown[y:y + 16, x:x + 16]).sum()) > NPC_PATCH:
+                    run = off.get(k)
+                    off[k] = [run[0], v] if run and v - run[1] <= SCROLL_GAP else [v, v]
+        return sorted((first, k) for k, (first, last) in off.items() if last >= lost - COST_SPAN)
+
     def out_of_time(self) -> bool:
         return self.deadline is not None and self.clock() > self.deadline
 
@@ -1537,6 +1572,10 @@ SCROLL_LEAD = 3     # frames a direction is held before its run's first scrollin
 SCROLL_TAIL = 1     # ... and released before its last
 SCROLL_GAP = 3      # frames without a shift a run of one direction goes on over
 SCROLL_MIN = 4      # scrolling frames a run needs: a step, not a blip or a shake
+# Share of a frame a scroll's shift must match: at 383,221 the Game Corner's
+# machines and players animate, a walk's 2 px matched 0.955, a frame
+# standing still itself 0.97, any other shift 0.8 at most.
+SCROLL_MATCH = 0.93
 
 
 def scroll_runs(video, lo: int, hi: int) -> list[tuple[int, int, int]]:
@@ -1552,7 +1591,7 @@ def scroll_runs(video, lo: int, hi: int) -> list[tuple[int, int, int]]:
     except IndexError:                  # before the window the run judges
         return []
     out = []
-    for i, d in enumerate(scroll(frames)[1:] if len(frames) > 1 else []):
+    for i, d in enumerate(scroll(frames, SCROLL_MATCH)[1:] if len(frames) > 1 else []):
         v = lo + i
         if d < 0:
             continue
@@ -1618,6 +1657,48 @@ def scrolled(search: Search, masks: np.ndarray, lost: int, limit: int, window: i
                 best = Candidate(what, masks=out, first=first, reach=reach)
                 best.cost, best.before = search.last_cost, search.last_before
     return best
+
+
+STEP_BACK = 600     # frames before a loss an NPC's step the emulator missed is looked for in
+STEP_LEADS = (3, 2, 4, 1, 6, 8)   # frames before its patch is off a missed step starts
+NPC_PATCH = 20      # pixels of an NPC's 16x16 patch off the video's: not where the video's is
+
+
+def stepped(search: Search, masks: np.ndarray, lost: int, limit: int, window: int = 300,
+            exclude: frozenset = frozenset()) -> Candidate | None:
+    """A step of an NPC that moves at random the emulator's did not take:
+    its patch off the video's into the loss (`Search.missed_steps`), its
+    movement delay written 1 and hRandomAdd -- which way it goes, read the
+    frame it does -- each of 256, STEP_LEADS frames before the patch is
+    off. The first lead's that plays furthest past `lost` by MARGIN, no
+    farther from the video before it than the labels' (LUCKY), or None. At
+    383,221 a Game Corner gambler stepped down in the video at 383,149; the
+    emulator's stayed, in the player's way, 72 frames on. Neither his delay
+    alone (when) nor the random bytes alone (which way) at the leads
+    before the loss does it."""
+    stop = min(limit, lost + HORIZON)
+    since = forgiven(search, lost, window)
+    cost_from = lost - COST_SPAN if since is None else min(lost - COST_SPAN, since)
+    before = sum(c for u, c in search.base_cost.items() if cost_from <= u < lost)
+    for first, k in search.missed_steps(masks, max(lost - STEP_BACK, search.judge_from), lost):
+        delay = SPRITE_DELAYS + 16 * k
+        for lead in STEP_LEADS:
+            at, best = first - lead, None
+            for r in range(256):
+                if search.out_of_time():
+                    return best
+                what = f"write {_name(delay)}=1 {_name(RANDOM_BYTES[0])}={r} @{at}"
+                if what in exclude:
+                    continue
+                writes = _with(search.writes, at, ((delay, 1), (RANDOM_BYTES[0], r)))
+                reach = search.reach(masks, at, lost, stop, writes=writes, cost_from=cost_from)
+                if (reach >= lost + MARGIN and search.last_before <= before + LUCKY
+                        and (best is None or reach > best.reach)):
+                    best = Candidate(what, masks=masks, first=at, reach=reach)
+                    best.cost, best.before, best.writes = search.last_cost, search.last_before, writes
+            if best is not None:
+                return best
+    return None
 
 
 MEND_BACK = 600     # frames before a loss whose runs out of sync on their text are mended
@@ -1850,6 +1931,13 @@ def repair(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.nd
                 # A press whose only sign the judge forgave, far back, with one
                 # near the loss (372,810: a bag's SELECT swap, read as an A).
                 found = mended(search, m, at, limit, window, exclude)
+                if found is not None and found.reach != avoid:
+                    return found
+                if search.out_of_time():
+                    return None
+                # An NPC's step the emulator's did not take, started where the
+                # video's patch shows it (383,221: a Game Corner gambler).
+                found = stepped(search, m, at, limit, window, exclude)
                 if found is not None and found.reach != avoid:
                     return found
                 if search.out_of_time():
