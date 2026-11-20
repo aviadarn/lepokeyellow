@@ -1533,6 +1533,93 @@ def tapped(search: Search, masks: np.ndarray, lost: int, limit: int, window: int
     return None
 
 
+SCROLL_LEAD = 3     # frames a direction is held before its run's first scrolling frame
+SCROLL_TAIL = 1     # ... and released before its last
+SCROLL_GAP = 3      # frames without a shift a run of one direction goes on over
+SCROLL_MIN = 4      # scrolling frames a run needs: a step, not a blip or a shake
+
+
+def scroll_runs(video, lo: int, hi: int) -> list[tuple[int, int, int]]:
+    """[(first, last, button)]: the runs of video frames in [lo, hi) the
+    overworld scrolls one way in (`poke.label_rules.scroll`), going on over
+    SCROLL_GAP frames without a shift (a walk or a ride scrolls every
+    other frame), SCROLL_MIN scrolling frames at least."""
+    from poke.label_rules import scroll
+
+    lo, hi = max(lo, 1), min(hi, len(video))
+    try:
+        frames = np.stack([np.asarray(video[v]) for v in range(lo - 1, hi)])
+    except IndexError:                  # before the window the run judges
+        return []
+    out = []
+    for i, d in enumerate(scroll(frames)[1:] if len(frames) > 1 else []):
+        v = lo + i
+        if d < 0:
+            continue
+        if out and out[-1][2] == d and v - out[-1][1] <= SCROLL_GAP:
+            out[-1][1], out[-1][3] = v, out[-1][3] + 1
+        else:
+            out.append([v, v, int(d), 1])
+    return [(s, e, k) for s, e, k, count in out if count >= SCROLL_MIN]
+
+
+def scrolled(search: Search, masks: np.ndarray, lost: int, limit: int, window: int = 300,
+             exclude: frozenset = frozenset()) -> Candidate | None:
+    """The d-pad as the video scrolls, where it scrolls within COST_SPAN of
+    `lost`: from COST_SPAN before it to HORIZON after, each run's direction
+    held from SCROLL_LEAD frames before its first scrolling frame to
+    SCROLL_TAIL before its last, the d-pad's presses cleared from the first
+    run to the last, or within each run only (a turn on the spot scrolls
+    nothing), and another direction's held into a run whole; and each of
+    those with the other buttons' presses within the
+    runs dropped too (on the move they do nothing the video shows). The one
+    that plays furthest past `lost` by MARGIN, no farther from the video
+    before it than the labels' (LUCKY), or None. At 373,028 the video's
+    player rode the bike north, then west, the town 4 px further on every
+    other frame; the IDM, never shown a bike, read DOWN, RIGHT, A and
+    START by turns: the video's scrolling played 643 frames on."""
+    video = getattr(search.rep, "video", None)
+    if video is None:
+        return None
+    stop = min(limit, lost + HORIZON)
+    rides = scroll_runs(video, lost - COST_SPAN, stop)
+    if not any(s <= lost + COST_SPAN for s, _, _ in rides):
+        return None
+    since = forgiven(search, lost, window)
+    cost_from = lost - COST_SPAN if since is None else min(lost - COST_SPAN, since)
+    before = sum(c for u, c in search.base_cost.items() if cost_from <= u < lost)
+    pad = sum(1 << k for k in PAD)
+    rest = (1 << len(BUTTONS)) - 1 & ~pad
+    first = rides[0][0] - SCROLL_LEAD
+    best = None
+    for spanned in (True, False):
+        for quiet in (False, True):
+            out = masks.copy()
+            if spanned:
+                out[first:rides[-1][1] + 1] &= ~pad
+            for s, e, k in rides:
+                # A press held into the run goes whole, but for its own
+                # direction's from the run on: a ride before the window
+                # held into it is the same ride.
+                for j in PAD:
+                    for ps, pe in runs(out, j):
+                        if ps <= e and pe > s - SCROLL_LEAD:
+                            out[ps if j != k else max(ps, s - SCROLL_LEAD):pe] &= ~(1 << j)
+                if quiet:
+                    out[s - SCROLL_LEAD:e + 1] &= ~rest
+                out[s - SCROLL_LEAD:e - SCROLL_TAIL + 1] |= 1 << k
+            what = (f"scrolled {rides[0][0]}-{rides[-1][1]}" + ("" if spanned else " runs")
+                    + (" quiet" if quiet else ""))
+            if what in exclude or np.array_equal(out, masks) or search.out_of_time():
+                continue
+            reach = search.reach(out, first, lost, stop, cost_from=cost_from)
+            if (reach >= lost + MARGIN and search.last_before <= before + LUCKY
+                    and (best is None or reach > best.reach)):
+                best = Candidate(what, masks=out, first=first, reach=reach)
+                best.cost, best.before = search.last_cost, search.last_before
+    return best
+
+
 MEND_BACK = 600     # frames before a loss whose runs out of sync on their text are mended
 
 
@@ -1733,6 +1820,12 @@ def repair(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.nd
         # the random bytes' 65,536 had taken the rest -- no whole sweep has
         # yet found a write.
         w, whole = window, []
+        # The d-pad as the video scrolls, first: a few replays, where the
+        # narrow beam can take its whole 600 CPU-s on a ride the IDM misread
+        # (373,028: the bike, which it was never shown).
+        found = scrolled(search, m, at, limit, window, exclude)
+        if found is not None and found.reach != avoid:
+            return found
         while True:
             # The narrow beam gets half of what is left while resyncs wait,
             # NARROW_FIRST at most: in a battle's text it can take a whole

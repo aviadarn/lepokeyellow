@@ -366,6 +366,46 @@ def test_a_mended_press_is_judged_near_the_video_from_where_it_mends():
     assert runs(masks, sel)[0][0] in range(185, 201)
 
 
+def test_a_ride_the_idm_misread_is_pressed_as_the_video_scrolls():
+    # 373,028: the video's player rides the bike north, the town 4 px
+    # further down every other frame; the IDM, never shown a bike, read
+    # DOWN, RIGHT, an A. The emulator keeps up while UP is held from a few
+    # frames before the first and released before the last, nothing else.
+    from scripts.repair_labels import Search, repair
+
+    n = 1200
+    rng = np.random.default_rng(0)
+    img = rng.integers(0, 8, (144, 160)).astype(np.uint8)
+    frames = []
+    for v in range(n):
+        if 300 <= v < 400 and v % 2 == 0:
+            img = np.r_[rng.integers(0, 8, (4, 160)).astype(np.uint8), img[:-4]]
+        frames.append(img)
+
+    class Riding(_FakeReplayer):
+        video = np.stack(frames)
+
+    class Ride(Search):
+        def play(self, snapshot, masks, stop_at, record=False, **_):
+            self.last_cost = self.last_before = 0.0
+            ups = [(s, e) for s, e in runs(masks, BUTTONS.index("up")) if s < 420 and e > 290]
+            ok = (len(ups) == 1 and 295 <= ups[0][0] <= 298 and 396 <= ups[0][1] <= 399
+                  and not (masks[290:420] & ~UP).any())
+            return stop_at if ok else min(298, stop_at)
+
+    decoded = np.zeros(n, np.int64)
+    decoded[296:330] = 1 << BUTTONS.index("down")
+    decoded[330:360] = 1 << BUTTONS.index("right")
+    decoded[360:380] = UP
+    decoded[340:345] |= A
+    search = Ride(Riding(), None, n)
+    masks, lost, _ = repair(search, decoded, _held(n), np.zeros((n, 8), np.float32),
+                            search.base(decoded, 0), n, max_edits=10, max_backtracks=1,
+                            depth=1)
+    assert lost == n
+    assert (masks[298:396] == UP).all() and not masks[399:420].any()
+
+
 def test_beam_turns_a_long_hold_into_a_tap_and_adds_the_missed_a():
     # 2:32 in the video: DOWN released too late, RIGHT read as a 157-frame
     # hold where the player tapped it to turn, and the A that opens the

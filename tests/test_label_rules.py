@@ -24,6 +24,14 @@ def test_scroll_reads_each_direction():
         assert scroll(np.stack([img, _shifted(img, dy, dx)]))[1] == bit
 
 
+def test_a_bike_scrolls_4_px_in_its_direction():
+    # 373,028: the video's player rides north, the town 4 px further down
+    # on every other frame.
+    img = _image()
+    for (dy, dx), bit in {(-4, 0): 0, (4, 0): 1, (0, -4): 2, (0, 4): 3}.items():
+        assert scroll(np.stack([img, _shifted(img, dy, dx)]))[1] == bit
+
+
 def test_still_and_partial_motion_are_not_scroll():
     img = _image()
     sprite = img.copy()
