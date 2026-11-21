@@ -157,6 +157,11 @@ def ENEMY_DVS(memory) -> tuple:
 SPRITE_PICTURES, SPRITE_MOVEMENTS, SPRITE_DELAYS = 0xC100, 0xC206, 0xC208
 # x#SPRITESTATEDATA1_PICTUREID, x#SPRITESTATEDATA2_MOVEMENTBYTE1, _MOVEMENTDELAY
 RANDOM_MOVEMENTS, PIKACHU_SPRITE = (0xFE, 0xFF), 15     # WALK, STAY; PIKACHU_SPRITE_INDEX
+# x#SPRITESTATEDATA1_IMAGEINDEX, $FF while the sprite is off the screen; and its
+# place: screen y and x, the way it faces, how far it strayed from home (from
+# 8) down and right, its map y and x (+ 4).
+SPRITE_IMAGE, SPRITE_HIDDEN = 0xC102, 0xFF
+SPRITE_PLACE = (0xC104, 0xC106, 0xC109, 0xC202, 0xC203, 0xC204, 0xC205)
 
 
 def NPC_DELAYS(memory) -> tuple:
@@ -756,6 +761,41 @@ class Search:
                     run = off.get(k)
                     off[k] = [run[0], v] if run and v - run[1] <= SCROLL_GAP else [v, v]
         return sorted((first, k) for k, (first, last) in off.items() if last >= lost - COST_SPAN)
+
+    def arrivals(self, masks: np.ndarray, lo: int, lost: int) -> list[tuple]:
+        """(frame, slot, write frame, movement, place), the latest first: each
+        NPC that moves at random coming into view from `lo` to `lost` (its
+        image SPRITE_HIDDEN the frame before), and its SPRITE_PLACE going into
+        the write frame -- ARRIVE_LEAD frames before it shows, or the first
+        it was hidden if later. `masks` replayed from the last snapshot
+        before `lo`."""
+        rep = self.rep
+        if not hasattr(rep, "frame"):
+            return []
+        rep.load(latest(self.snapshots, lo)[1])
+        rep.masks, rep.writes = masks, self.writes
+        memory = getattr(rep, "pyboy", rep).memory
+        hidden: dict[int, dict[int, tuple]] = {}
+        found = []
+        while self._next() < lost:
+            out = rep.step()
+            if out is None:
+                continue
+            v = out[0]
+            if v >= lost:
+                break
+            for k in range(1, PIKACHU_SPRITE):
+                movement = memory[SPRITE_MOVEMENTS + 16 * k]
+                if not memory[SPRITE_PICTURES + 16 * k] or movement not in RANDOM_MOVEMENTS:
+                    continue
+                if memory[SPRITE_IMAGE + 16 * k] == SPRITE_HIDDEN:
+                    hidden.setdefault(k, {})[v] = tuple(int(memory[a + 16 * k]) for a in SPRITE_PLACE)
+                    continue
+                run = hidden.pop(k, None)
+                if run and v >= lo:
+                    u = min((t for t in run if t >= v - ARRIVE_LEAD), default=max(run))
+                    found.append((v, k, u + 1, int(movement), run[u]))
+        return sorted(found, reverse=True)
 
     def out_of_time(self) -> bool:
         return self.deadline is not None and self.clock() > self.deadline
@@ -1701,6 +1741,61 @@ def stepped(search: Search, masks: np.ndarray, lost: int, limit: int, window: in
     return None
 
 
+ARRIVE_BACK = 600   # frames before a loss an NPC coming into view is looked for in
+ARRIVE_LEAD = 40    # frames before it shows its place is written, while it is hidden
+# A tile an NPC may have stepped to: (name, map y, map x, the way it then faces).
+PLACES = (("up", -1, 0, 4), ("down", 1, 0, 0), ("left", 0, -1, 8), ("right", 0, 1, 12))
+
+
+def _places(movement: int, place: tuple) -> list[tuple[str, tuple]]:
+    """Each SPRITE_PLACE an NPC that moves at random may have had in the
+    video instead of `place`: one step to a tile next to it (a walker), or
+    turned another way."""
+    sy, sx, face, dy, dx, my, mx = place
+    out = []
+    if movement == RANDOM_MOVEMENTS[0]:
+        out += [(name, (sy + 16 * y, sx + 16 * x, f, dy + y, dx + x, my + y, mx + x))
+                for name, y, x, f in PLACES]
+    out += [(f"face {name}", (sy, sx, f, dy, dx, my, mx)) for name, _, _, f in PLACES if f != face]
+    return [(name, tuple(value & 0xFF for value in values)) for name, values in out]
+
+
+def placed(search: Search, masks: np.ndarray, lost: int, limit: int, window: int = 300,
+           exclude: frozenset = frozenset()) -> Candidate | None:
+    """An NPC that moves at random coming into view off the video's place
+    (`Search.arrivals`, the latest first), written onto each tile next to
+    his own or turned while still hidden: off the screen the game moves no
+    NPC, so the video's has stood there since its last time in view. The
+    first NPC's that plays furthest past `lost` by MARGIN, no farther from
+    the video before it than the labels' (LUCKY), or None. At 384,838 a
+    Game Corner gambler came into view at the screen's west edge a tile
+    below the video's, and at 384,921 another, whom the video's player
+    walks up to and talks to."""
+    stop = min(limit, lost + HORIZON)
+    since = forgiven(search, lost, window)
+    cost_from = lost - COST_SPAN if since is None else min(lost - COST_SPAN, since)
+    before = sum(c for u, c in search.base_cost.items() if cost_from <= u < lost)
+    for _, k, at, movement, place in search.arrivals(masks, max(lost - ARRIVE_BACK, search.judge_from),
+                                                     lost):
+        best = None
+        for name, values in _places(movement, place):
+            if search.out_of_time():
+                return best
+            what = f"place sprite {k} {name} @{at}"
+            if what in exclude:
+                continue
+            writes = _with(search.writes, at, tuple((a + 16 * k, value)
+                                                    for a, value in zip(SPRITE_PLACE, values)))
+            reach = search.reach(masks, at, lost, stop, writes=writes, cost_from=cost_from)
+            if (reach >= lost + MARGIN and search.last_before <= before + LUCKY
+                    and (best is None or reach > best.reach)):
+                best = Candidate(what, masks=masks, first=at, reach=reach)
+                best.cost, best.before, best.writes = search.last_cost, search.last_before, writes
+        if best is not None:
+            return best
+    return None
+
+
 MEND_BACK = 600     # frames before a loss whose runs out of sync on their text are mended
 
 
@@ -1938,6 +2033,13 @@ def repair(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.nd
                 # An NPC's step the emulator's did not take, started where the
                 # video's patch shows it (383,221: a Game Corner gambler).
                 found = stepped(search, m, at, limit, window, exclude)
+                if found is not None and found.reach != avoid:
+                    return found
+                if search.out_of_time():
+                    return None
+                # An NPC that came into view off the video's place, moved there
+                # while hidden (384,838: a gambler who stepped on an earlier visit).
+                found = placed(search, m, at, limit, window, exclude)
                 if found is not None and found.reach != avoid:
                     return found
                 if search.out_of_time():

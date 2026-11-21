@@ -398,6 +398,38 @@ def test_an_npc_step_the_emulator_missed_is_started_where_the_video_shows_it():
                for t, ps in search.writes.items() if 143 <= t <= 148)
 
 
+def test_an_npc_coming_into_view_off_the_videos_place_is_moved_while_hidden():
+    # 384,838: walking west in the Game Corner, a gambler who walks at random
+    # came into view a tile below the video's -- the video's had stepped up
+    # on an earlier visit, and the game moves no NPC off the screen. Written
+    # onto the tile above while still hidden, he shows where the video's
+    # does; his delay and the random bytes are no use, he is not stepping.
+    from scripts.repair_labels import SPRITE_PLACE, Search, repair
+
+    k = 2
+    # Shown at 236; written at 197 going into it: screen y 124 and x 244,
+    # facing down, 8 and 8 from home, on map y 12 and x 9 (each + 4).
+    want = {(a + 16 * k, value) for a, value in zip(SPRITE_PLACE, (108, 244, 4, 7, 8, 11, 9))}
+
+    class Arriving(Search):
+        def arrivals(self, masks, lo, lost):
+            return [(236, k, 197, 0xFE, (124, 244, 0, 8, 8, 12, 9))] if lo <= 236 < lost else []
+
+        def play(self, snapshot, masks, stop_at, record=False, writes=None, **_):
+            self.last_cost = self.last_before = 0.0
+            at = (self.writes if writes is None else writes).get(197, ())
+            return stop_at if want <= set(at) else min(238, stop_at)
+
+    n = 1200
+    decoded = np.zeros(n, np.int64)
+    search = Arriving(_FakeReplayer(), None, n)
+    masks, lost, _ = repair(search, decoded, _held(n), np.zeros((n, 8), np.float32),
+                            search.base(decoded, 0), n, max_edits=10, max_backtracks=1,
+                            depth=1)
+    assert lost == n
+    assert want <= set(search.writes.get(197, ()))
+
+
 def test_a_walk_among_moving_sprites_is_one_run():
     # 383,221: the Game Corner's slot machines and players animate, and a
     # walk's 2 px shift matched 0.955 of the screen, under scroll's 0.97;
