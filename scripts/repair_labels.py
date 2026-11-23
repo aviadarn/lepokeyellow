@@ -492,6 +492,7 @@ def onset(search: "Search", lost: int, since: int | None = None) -> int | None:
     return first
 PARTIAL_TIES = 32   # writes a tier ties furthest short of MARGIN, played for nearness
 SOONER = 2          # sets that lose sync sooner, more of the frames before in sync, given writes
+LIKELIER = 6.0      # ... or that the IDM reads this much likelier than the labels (log odds)
 # Video frames of further reach between saves of a run's labels: one the
 # watchdog stops keeps all but these.
 SAVE_EVERY = 2000
@@ -580,6 +581,9 @@ class Search:
         # ... and those that lost sync sooner, fewer frames out of sync
         # before it than the recorded path had (`beam`).
         self.sooner: list = []
+        # ... and those that lost sync sooner the IDM reads far likelier
+        # than the labels, furthest first.
+        self.likelier: list = []
 
     def _next(self) -> int:
         return self.rep.e + self.rep.offset
@@ -944,7 +948,7 @@ def beam(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.ndar
     frontier = [root]
     best, lucky, waited, seen = None, None, 0, set()
     nearest, neutral = root.cost, 0
-    search.nearer, search.sooner = [], []
+    search.nearer, search.sooner, search.likelier = [], [], []
     for _ in range(depth):
         children = []
         for member in frontier:
@@ -1023,6 +1027,20 @@ def beam(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.ndar
                     break
                 truer.setdefault(_group(c)[1], c)
             search.sooner = list(truer.values())[:SOONER]
+            # ... and that lost sync sooner where the IDM reads the edit far
+            # likelier than the labels (LIKELIER), the furthest first: at
+            # 397,106 its A held from 397,068, decoded from 397,084; four
+            # frames earlier it picks DOUBLE KICK and loses where EEVEE's
+            # move shows, the random bytes' pick, as does the labels' A --
+            # whose pick no bytes give both EEVEE's TACKLE and first turn.
+            # Not the likeliest: read held that long, the edit holding it
+            # longest is, and the menu reads no A held from before it is up
+            # (from 397,042, prior 385, lost at 397,083 whatever was written).
+            likelier = {}
+            for c in sorted((c for c in children if c.reach < lost and c.prior >= LIKELIER),
+                            key=lambda c: (-c.reach, -c.prior)):
+                likelier.setdefault(_group(c)[1], c)
+            search.likelier = list(likelier.values())[:SOONER]
         top = children[0]
         if lucky is not None:
             waited += 1
@@ -2071,10 +2089,22 @@ def repair(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.nd
                 # KICK plays on to where ONIX's move shows, which hRandomAdd
                 # picks then).
                 past = [p for p in nearer if p.reach > at]
-                if past:
-                    found = written(m, at, past, exclude, avoid, large=True)
-                    if found is not None or search.out_of_time():
-                        return found
+                # ... those the IDM doubts after those it reads far likelier
+                # that lost sync sooner: an edit it doubts may play on by
+                # luck (397,106: an UP before the A moved the cursor to
+                # GROWL, under 1 % of the screen; with a write it played to
+                # "NIDORINA used GROWL!", 228 frames on, where nothing
+                # passed). Each group's leads before the next group's: the
+                # draws the labels made come after an earlier press's own
+                # (the A's, 4 frames before the labels' pick, which the UP's
+                # write went in at).
+                doubted = [p for p in past if p.prior < 0]
+                trusted = [p for p in past if p.prior >= 0]
+                for these in (trusted, search.likelier, doubted):
+                    if these:
+                        found = written(m, at, these, exclude, avoid, large=True)
+                        if found is not None or search.out_of_time():
+                            return found
                 # ... and each that lost sync sooner with fewer frames out of
                 # sync before it, with a write at its own loss (294,924: the
                 # UP that picks VINE WHIP, then the random bytes that pick

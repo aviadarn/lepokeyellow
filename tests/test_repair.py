@@ -2109,6 +2109,84 @@ def test_an_edit_that_loses_sooner_with_fewer_frames_forgiven_is_given_a_write(m
     assert "add a" in edits[0]["edit"] and "write FFD3=" in edits[0]["edit"]
 
 
+class _LuckyPickWall(_HiddenWall):
+    """397,106 against EEVEE: the labels' A at 284 picks DOUBLE KICK, the
+    IDM's A held from 266; EEVEE's move and who goes first are drawn two
+    frames after the pick and show from 310 -- and at the labels' pick no
+    random bytes give the video's both. Picked at 282 or before, hRandomAdd
+    of 200 or over there gives them, and the turn shows from 305 otherwise.
+    An UP before the pick moves the cursor to GROWL (forgiven): the draws
+    then give the video's turn on bytes of 200 or over, and alone play 3
+    frames on, to 313 -- and "NIDORINA used GROWL!" is out of sync from 500
+    whatever is done. The draw is recorded where the labels' pick made it,
+    after the IDM's A has drawn. The menu reads an A pressed once it is up,
+    from 274: held from before, as the IDM reads it, it picks nothing. An A
+    from 300, the IDM's too, plays 2 frames on, whatever is written."""
+
+    def __init__(self):
+        super().__init__()
+        self.drawn = []
+
+    def step(self):
+        from scripts.sync_opening import TEXT_LIMIT
+
+        v = self.e
+        for address, value in self.writes.get(v, ()):
+            self.memory[address] = value
+        if 270 <= v < 290 and "pick" not in self.memory:
+            held = int(self.masks[v])
+            if held & UP:
+                self.memory["growl"] = 1
+            if held & A and v >= 274 and not int(self.masks[v - 1]) & A:
+                self.memory["pick"] = v
+        if 300 <= v < 320 and int(self.masks[v]) & A:
+            self.memory["again"] = 1
+        pick = self.memory.get("pick")
+        if pick is not None and v == pick + 2:
+            self.memory["high"] = int(self.memory[0xFFD3] >= 200)
+            self.drawn.append(v)
+        self.e += 1
+        if pick is None:
+            stuck = v >= 290
+        elif self.memory.get("growl"):
+            stuck = v >= 500 or (v >= 313 and not self.memory.get("high"))
+        elif pick <= 282:
+            stuck = v >= 305 and not self.memory.get("high")
+        else:
+            stuck = v >= (312 if self.memory.get("again") else 310)
+        return v, 1.0, TEXT_LIMIT if stuck else 0
+
+
+def test_an_edit_the_idm_reads_likelier_that_loses_sooner_is_given_a_write_first(monkeypatch):
+    # 397,106: the IDM's A held from 397,074, the labels' from 397,084;
+    # four frames earlier it picks DOUBLE KICK and loses sooner, where
+    # EEVEE's move shows, until the random bytes pick TACKLE and EEVEE's
+    # turn first. An UP the IDM doubted played 3 frames on and, given a
+    # write, to "NIDORINA used GROWL!", 228 frames on, where nothing passed.
+    # A write at the labels' draw is too late for the earlier A: it needs
+    # one before its own.
+    import scripts.repair_labels as rl
+
+    charged = [0.0]
+    monkeypatch.setattr(rl, "children_cpu", lambda: charged[0])
+    n = 1000
+    start = (0, {0xFFD8: 0, 0xD084: 0, 0xFFD3: 0, 0xFFD4: 0})
+    search = rl.Search(_LuckyPickWall(), start, n, clock=lambda: 0.0)
+    masks = np.zeros(n, np.int64)
+    masks[284:290] = A
+    lost = search.base(masks, 0)
+    assert lost == 310
+    held_p = np.full((n, 8), 0.1, np.float32)
+    held_p[266:290, BUTTONS.index("a")] = 0.95
+    held_p[296:320, BUTTONS.index("a")] = 0.95
+    _, lost, edits = rl.repair(search, masks, held_p, np.zeros((n, 8), np.float32), lost, n,
+                               max_edits=5, max_backtracks=1, max_window=300, stuck_budget=2500,
+                               tiers=(rl.RANDOM,), sweep=_playing_sweep(charged, 100))
+    assert lost == n
+    what = edits[0]["edit"]
+    assert what.split()[1] == "a" and "up" not in what and "write FFD3=" in what
+
+
 class _KeptDrawsWall(_HiddenWall):
     """348,948: SPEAROW picks its move on a draw at 50 -- the video's LEER,
     hRandomAdd from 192 up there -- and the critical hit and its damage are
