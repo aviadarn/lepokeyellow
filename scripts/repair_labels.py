@@ -1745,6 +1745,7 @@ ARRIVE_BACK = 600   # frames before a loss an NPC coming into view is looked for
 ARRIVE_LEAD = 40    # frames before it shows its place is written, while it is hidden
 # A tile an NPC may have stepped to: (name, map y, map x, the way it then faces).
 PLACES = (("up", -1, 0, 4), ("down", 1, 0, 0), ("left", 0, -1, 8), ("right", 0, 1, 12))
+HELD_DELAY = 0x7F   # the longest movement delay the game draws after a step (and $7f)
 
 
 def _places(movement: int, place: tuple) -> list[tuple[str, tuple]]:
@@ -1770,7 +1771,10 @@ def placed(search: Search, masks: np.ndarray, lost: int, limit: int, window: int
     the video before it than the labels' (LUCKY), or None. At 384,838 a
     Game Corner gambler came into view at the screen's west edge a tile
     below the video's, and at 384,921 another, whom the video's player
-    walks up to and talks to."""
+    walks up to and talks to. Each place is tried again with the NPC's
+    delay written HELD_DELAY: at 385,667 a gambler came into view a tile
+    above the video's and walked on up when his delay ran out, where the
+    video's stood for 200 frames."""
     stop = min(limit, lost + HORIZON)
     since = forgiven(search, lost, window)
     cost_from = lost - COST_SPAN if since is None else min(lost - COST_SPAN, since)
@@ -1778,14 +1782,15 @@ def placed(search: Search, masks: np.ndarray, lost: int, limit: int, window: int
     for _, k, at, movement, place in search.arrivals(masks, max(lost - ARRIVE_BACK, search.judge_from),
                                                      lost):
         best = None
-        for name, values in _places(movement, place):
+        for (name, values), held in itertools.product(_places(movement, place), (False, True)):
             if search.out_of_time():
                 return best
-            what = f"place sprite {k} {name} @{at}"
+            what = f"place sprite {k} {name}{' held' if held else ''} @{at}"
             if what in exclude:
                 continue
-            writes = _with(search.writes, at, tuple((a + 16 * k, value)
-                                                    for a, value in zip(SPRITE_PLACE, values)))
+            pairs = tuple((a + 16 * k, value) for a, value in zip(SPRITE_PLACE, values))
+            pairs += ((SPRITE_DELAYS + 16 * k, HELD_DELAY),) if held else ()
+            writes = _with(search.writes, at, pairs)
             reach = search.reach(masks, at, lost, stop, writes=writes, cost_from=cost_from)
             if (reach >= lost + MARGIN and search.last_before <= before + LUCKY
                     and (best is None or reach > best.reach)):
@@ -2030,16 +2035,18 @@ def repair(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.nd
                     return found
                 if search.out_of_time():
                     return None
-                # An NPC's step the emulator's did not take, started where the
-                # video's patch shows it (383,221: a Game Corner gambler).
-                found = stepped(search, m, at, limit, window, exclude)
+                # An NPC that came into view off the video's place, moved there
+                # while hidden (384,838: a gambler who stepped on an earlier
+                # visit): a few replays each, before the steps' sweep of 1,536
+                # each (385,667: five NPCs' steps took the budget).
+                found = placed(search, m, at, limit, window, exclude)
                 if found is not None and found.reach != avoid:
                     return found
                 if search.out_of_time():
                     return None
-                # An NPC that came into view off the video's place, moved there
-                # while hidden (384,838: a gambler who stepped on an earlier visit).
-                found = placed(search, m, at, limit, window, exclude)
+                # An NPC's step the emulator's did not take, started where the
+                # video's patch shows it (383,221: a Game Corner gambler).
+                found = stepped(search, m, at, limit, window, exclude)
                 if found is not None and found.reach != avoid:
                     return found
                 if search.out_of_time():

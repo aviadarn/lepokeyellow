@@ -430,6 +430,72 @@ def test_an_npc_coming_into_view_off_the_videos_place_is_moved_while_hidden():
     assert want <= set(search.writes.get(197, ()))
 
 
+def test_an_npc_coming_into_view_off_the_videos_place_that_then_stands_is_held_there():
+    # 385,667: a Game Corner gambler came into view a tile above the video's
+    # and, his delay run out 35 frames on, walked up and on; the video's
+    # stood where he showed for 200 frames. Moved alone he walks off it, so
+    # his delay is written its longest too, while still hidden.
+    from scripts.repair_labels import SPRITE_DELAYS, SPRITE_PLACE, Search, repair
+
+    k = 3
+    # Shown at 297; written at 258 going into it: screen y 28 and x 180,
+    # facing down, 10 and 8 from home, on map y 13 and x 13 (each + 4).
+    moved = {(a + 16 * k, value) for a, value in zip(SPRITE_PLACE, (44, 180, 0, 11, 8, 14, 13))}
+    held = (SPRITE_DELAYS + 16 * k, 0x7F)
+
+    class Standing(Search):
+        def arrivals(self, masks, lo, lost):
+            return [(297, k, 258, 0xFE, (28, 180, 0, 10, 8, 13, 13))] if lo <= 297 < lost else []
+
+        def play(self, snapshot, masks, stop_at, record=False, writes=None, **_):
+            self.last_cost = self.last_before = 0.0
+            at = set((self.writes if writes is None else writes).get(258, ()))
+            return stop_at if moved <= at and held in at else min(300, stop_at)
+
+    n = 1200
+    decoded = np.zeros(n, np.int64)
+    search = Standing(_FakeReplayer(), None, n)
+    masks, lost, _ = repair(search, decoded, _held(n), np.zeros((n, 8), np.float32),
+                            search.base(decoded, 0), n, max_edits=10, max_backtracks=1,
+                            depth=1)
+    assert lost == n
+    assert moved <= set(search.writes.get(258, ())) and held in search.writes[258]
+
+
+def test_an_npc_coming_into_view_is_placed_before_missed_steps_are_swept():
+    # 385,667: five NPCs' patches were off the video's into the loss, and
+    # their steps' sweep (6 leads of 256 random bytes each) took the budget
+    # the place that passed it, 19 CPU-s, was waiting behind.
+    from scripts.repair_labels import SPRITE_DELAYS, SPRITE_PLACE, Search, repair
+
+    k = 3
+    moved = {(a + 16 * k, value) for a, value in zip(SPRITE_PLACE, (44, 180, 0, 11, 8, 14, 13))}
+
+    class Both(Search):
+        swept = 0
+
+        def missed_steps(self, masks, lo, lost):
+            return [(290, 7)] if lo <= 290 < lost else []
+
+        def arrivals(self, masks, lo, lost):
+            return [(297, k, 258, 0xFE, (28, 180, 0, 10, 8, 13, 13))] if lo <= 297 < lost else []
+
+        def play(self, snapshot, masks, stop_at, record=False, writes=None, **_):
+            self.last_cost = self.last_before = 0.0
+            pairs = {p for ps in (self.writes if writes is None else writes).values() for p in ps}
+            self.swept += (SPRITE_DELAYS + 16 * 7, 1) in pairs
+            return stop_at if moved <= pairs else min(300, stop_at)
+
+    n = 1200
+    decoded = np.zeros(n, np.int64)
+    search = Both(_FakeReplayer(), None, n)
+    masks, lost, _ = repair(search, decoded, _held(n), np.zeros((n, 8), np.float32),
+                            search.base(decoded, 0), n, max_edits=10, max_backtracks=1,
+                            depth=1)
+    assert lost == n
+    assert search.swept == 0
+
+
 def test_a_walk_among_moving_sprites_is_one_run():
     # 383,221: the Game Corner's slot machines and players animate, and a
     # walk's 2 px shift matched 0.955 of the screen, under scroll's 0.97;
