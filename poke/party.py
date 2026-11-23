@@ -213,13 +213,20 @@ def bag_writes(memory, rom: bytes, symbols, items: list[tuple[str, int]],
     """[(address, value)] that put `items` ((name, quantity), as
     `poke.screens.bag_screen` reads them) first in the bag, in order, then
     whatever else it held; none where the bag starts with them already
-    (unless `always`)."""
+    (unless `always`). Where the bag holds them, in that order, further
+    down -- a list scrolled down it (414,600) -- only the quantities that
+    differ."""
     ids = items_by_name(rom, symbols)
     count, at = symbols["wNumBagItems"][1], symbols["wBagItems"][1]
     held = [(int(memory[at + 2 * i]), int(memory[at + 2 * i + 1])) for i in range(int(memory[count]))]
     shown = [(ids[n], q) for n, q in items if n in ids]
     if not always and held[:len(shown)] == shown:
         return []
+    kinds = [item for item, _ in shown]
+    for k in range(len(held) - len(shown) + 1) if shown and not always else ():
+        if [item for item, _ in held[k:k + len(shown)]] == kinds:
+            return [(at + 2 * (k + j) + 1, q) for j, (_, q) in enumerate(shown)
+                    if held[k + j][1] != q]
     rest = [(item, q) for item, q in held if item not in {i for i, _ in shown}]
     bag = (shown + rest)[:20]
     out = [(at + 2 * i + k, value) for i, pair in enumerate(bag) for k, value in enumerate(pair)]

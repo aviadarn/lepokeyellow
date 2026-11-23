@@ -433,3 +433,29 @@ def test_a_bag_the_video_shows_is_written_first():
                                           ids["POKé BALL"], 10, 0xFF]
     assert bag_writes(memory, rom, symbols, shown) == []          # it agrees now
     assert bag_writes(memory, rom, symbols, [("POTION", 5)]) == []  # what is shown is there
+
+
+@pytest.mark.skipif(not ROM.exists(), reason="needs the ROM")
+def test_a_bag_shown_scrolled_down_its_list_keeps_the_bags_order():
+    # 414,600: the video's bag, scrolled four down, shows HP UP, ESCAPE
+    # ROPE, MOON STONE and HELIX FOSSIL -- the emulator's fifth to eighth.
+    # Put first, the MOON STONE the player picks at the cursor's slot is
+    # a POKé BALL, and the evolution takes a ball instead (415,810).
+    from poke.party import bag_writes, items_by_name
+    from poke.symbols import load
+
+    rom, symbols = ROM.read_bytes(), load()
+    ids = items_by_name(rom, symbols)
+    count, at = symbols["wNumBagItems"][1], symbols["wBagItems"][1]
+    names = ["BICYCLE", "TOWN MAP", "POKé BALL", "POTION", "HP UP", "ESCAPE ROPE",
+             "MOON STONE", "HELIX FOSSIL"]
+    memory = np.zeros(0x10000, np.uint8)
+    memory[count] = len(names)
+    for i, name in enumerate(names):
+        memory[at + 2 * i:at + 2 * i + 2] = (ids[name], 5 if name == "POKé BALL" else 1)
+    memory[at + 2 * len(names)] = 0xFF
+    shown = [("HP UP", 1), ("ESCAPE ROPE", 1), ("MOON STONE", 1), ("HELIX FOSSIL", 1)]
+    assert bag_writes(memory, rom, symbols, shown) == []
+    # Shown with a quantity it does not hold, that slot's quantity only.
+    assert bag_writes(memory, rom, symbols, [("TOWN MAP", 1), ("POKé BALL", 6)]) == [
+        (at + 2 * 2 + 1, 6)]
