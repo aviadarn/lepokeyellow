@@ -2306,6 +2306,61 @@ def test_a_write_read_from_the_video_is_tried_before_the_sweeps_after_an_edit(mo
     assert " a " in edits[0]["edit"] and "write D228=1" in edits[0]["edit"]
 
 
+class _EarlyLevelUpWall(_HiddenWall):
+    """397,994 after a battle, NIDORINA's EXP short: the video's player
+    pressed A on "NIDORINA gained 393 EXP. Points!" from 274, the labels'
+    from 290 (the IDM read it held from 290). "NIDORINA grew to level 19!"
+    shows from 302, and the emulator, never growing, rejoins the video at
+    700, back on the map. Only the EXP the level-up needs (0xD228 at 1)
+    shows the text, the labels' A making it 2 frames sooner and printing it
+    late, out of sync to 340; an A before 280 plays on with it -- and alone
+    leaves the battle sooner, out of sync from 285."""
+
+    def step(self):
+        from scripts.sync_opening import TEXT_LIMIT
+
+        v = self.e
+        for address, value in self.writes.get(v, ()):
+            self.memory[address] = value
+        if "pressed" not in self.memory and 270 <= v < 300 and int(self.masks[v]) & A:
+            self.memory["pressed"] = v
+        self.e += 1
+        early = self.memory.get("pressed", 300) < 280
+        grown = self.memory.get(0xD228) == 1
+        if grown:
+            stuck = not early and 300 <= v < 340
+        else:
+            stuck = (285 if early else 302) <= v < 700
+        return v, 1.0, TEXT_LIMIT if stuck else 0
+
+
+def test_a_write_read_from_the_video_that_rejoins_it_sooner_is_given_edits(monkeypatch):
+    # 397,994: "NIDORINA grew to level 19!", the emulator's 189 EXP short.
+    # The shown tier's write of the EXP it needs shows the text, 2 frames
+    # sooner than the video's labels lost sync, and late: its A on "gained
+    # 393 EXP. Points!" 12 frames after the video's, which the IDM did not
+    # see, and which alone loses sooner. The write rejoins the video 40
+    # frames on, the labels 398; an edit does the rest.
+    import scripts.repair_labels as rl
+
+    charged = [0.0]
+    monkeypatch.setattr(rl, "children_cpu", lambda: charged[0])
+    n = 1000
+    start = (0, {0xFFD8: 0, 0xD084: 0, 0xFFD3: 0, 0xFFD4: 0})
+    search = rl.Search(_EarlyLevelUpWall(), start, n, clock=lambda: 0.0)
+    masks = np.zeros(n, np.int64)
+    masks[290:295] = A
+    lost = search.base(masks, 0)
+    assert lost == 302
+    held_p = np.full((n, 8), 0.1, np.float32)
+    held_p[290:295, BUTTONS.index("a")] = 0.9
+    _, lost, edits = rl.repair(search, masks, held_p, np.zeros((n, 8), np.float32), lost, n,
+                               max_edits=5, max_backtracks=1, max_window=300, stuck_budget=2500,
+                               tiers=(rl.RANDOM, _Grown()), sweep=_playing_sweep(charged, 100))
+    assert lost == n
+    assert "write D228=1" in edits[0]["edit"] and " a " in edits[0]["edit"]
+
+
 def _pikachu(memory=None):
     # 20,281: "PIKACHU grew to level 6!" shows DEFENSE 9; DVs 0x4E 0x5C give 10.
     return (0, {0xFFD8: 0, 0xD084: 0, 0xFFD3: 117, 0xFFD4: 111,

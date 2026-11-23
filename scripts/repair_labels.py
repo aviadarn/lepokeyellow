@@ -1218,6 +1218,43 @@ def resync(search: Search, masks: np.ndarray, lost: int, limit: int, tiers,
                 out.append(found)
         return out
 
+    def off(at, writes):
+        # Frames out of sync from `at` to the horizon, the loss played through.
+        rep = search.rep
+        rep.load(latest(search.snapshots, first_of(at))[1])
+        rep.masks, rep.writes = masks, writes
+        count = 0
+        while True:
+            out = rep.step()
+            if out is None:
+                continue
+            v, share, text = out
+            if v >= cap:
+                return count
+            count += v >= at and share is not None and not in_sync(share, text)
+
+    def rejoined(tier, ranked, at):
+        # Writes of a tier read from the video that play no further but,
+        # the loss played through, are MARGIN frames fewer out of sync to
+        # the horizon than the labels: what the video shows, the presses
+        # off around it (397,994: the EXP "NIDORINA grew to level 19!"
+        # needs, its text 2 frames sooner and late, 43 frames out of sync,
+        # the labels' A on "gained 393 EXP. Points!" 16 frames after the
+        # video's player's, which the IDM did not see).
+        out, labels = [], None
+        for reach, combo in ranked:
+            what = write(tier, combo, at)
+            if what in exclude or reach == avoid or search.out_of_time():
+                continue
+            writes = _with(search.writes, at, ((a, v) for (a, _), v in zip(tier, combo)))
+            labels = off(at, search.writes) if labels is None else labels
+            if off(at, writes) + MARGIN <= labels:
+                found = Candidate(what, masks=masks, first=first_of(at), prior=0.0, reach=reach)
+                found.cost, found.writes = 0.0, writes
+                out.append(found)
+                back.add(what)
+        return out
+
     def kinds(tier, now, at):
         k = next((i for i, (a, _) in enumerate(tier) if a in RANDOM_BYTES), None)
         if k is None:
@@ -1327,6 +1364,7 @@ def resync(search: Search, masks: np.ndarray, lost: int, limit: int, tiers,
         return None if best is None else best[1]
 
     partial, whole, handed, outcomes, kinds_until, past_until = [], [], set(), set(), None, None
+    shown, back = set(), set()     # ids of the tiers read from the video; `rejoined`'s writes
     near = sorted((d for d in search.draws if lost - DRAW_SPAN <= d < lost), reverse=True)[:DRAWS]
     began = onset(search, lost)
     if began is not None:
@@ -1399,6 +1437,7 @@ def resync(search: Search, masks: np.ndarray, lost: int, limit: int, tiers,
         resolved = [tier(memory) if callable(tier) else tier for tier in tiers]
         if only:
             resolved = [tuple((a, values) for a, values in tier if a in only) for tier in resolved]
+        shown.update(id(r) for r, tier in zip(resolved, tiers) if r and hasattr(tier, "look"))
         resolved = [(tier, [_read(memory, a) for a, _ in tier]) for tier in resolved if tier]
         # Cheapest first, once a tier made from memory has its size.
         resolved.sort(key=lambda t: math.prod(len(values) for _, values in t[0]) > IN_PROCESS)
@@ -1491,6 +1530,8 @@ def resync(search: Search, masks: np.ndarray, lost: int, limit: int, tiers,
                 if found is not None:
                     return found
                 partial += short(tier, now, ranked, at)
+                if id(tier) in shown and complete is not None:
+                    partial += rejoined(tier, ranked, at)
                 if only and complete is not None:
                     drew = kinds(tier, now, at)
                     far = [p for p in drew if p.reach >= lost + MARGIN]
@@ -1506,7 +1547,8 @@ def resync(search: Search, masks: np.ndarray, lost: int, limit: int, tiers,
             # 2 to 14 frames on were each given half of what was left, and the
             # sweep of the draw that picked the enemy's move, 536 frames
             # back, never ran.
-            past = [p for p in partial if p.reach > lost and p.what not in handed]
+            past = [p for p in partial
+                    if (p.reach > lost or p.what in back) and p.what not in handed]
             if complete is not None and past and not search.out_of_time():
                 if past_until is None and search.deadline is not None:
                     past_until = search.clock() + (search.deadline - search.clock()) / 2
