@@ -4013,6 +4013,63 @@ def test_the_shown_tier_puts_the_members_in_the_order_a_party_menu_lists():
     assert shown(memory) == ()                                          # the emulator agrees now
 
 
+def test_the_shown_tier_orders_and_levels_the_members_a_tm_menu_lists():
+    # 414,683: after a cut of grinding, a TM's menu lists NIDORINA :L25
+    # first, PIKACHU :L23 -- no HP, ABLE or NOT ABLE in its place. The
+    # emulator's has PIKACHU :L22 first, NIDORINA :L19. The tier switches
+    # them to the menu's order and brings each to its level, the HP left to
+    # the game's level-up.
+    from pathlib import Path
+
+    from poke.party import MON_BYTES, _stat
+    from poke.symbols import load
+    from scripts.repair_labels import Shown
+
+    rom_path = Path("pokeyellow.gbc")
+    if not rom_path.exists():
+        pytest.skip("needs the ROM")
+    rom, symbols = rom_path.read_bytes(), load()
+    memory, ids = _party_memory(rom, symbols, [("PIKACHU", 22, 45, 45), ("NIDORINA", 19, 40, 60)],
+                                in_battle=0)
+    menu = [{"name": "NIDORINA", "level": 25, "hp": None, "max_hp": None, "status": None},
+            {"name": "PIKACHU", "level": 23, "hp": None, "max_hp": None, "status": None}]
+    shown = Shown([None] * 50 + ["menu"] * 50, lambda f: None, rom, symbols,
+                  party=lambda f: menu if f == "menu" else None)
+    shown.look(60)
+    for a, (v,) in shown(memory):
+        memory[a] = v
+    species, mon = symbols["wPartySpecies"][1], symbols["wPartyMon1"][1]
+    assert memory[species:species + 2].tolist() == [ids["NIDORINA"], ids["PIKACHU"]]
+    assert [int(memory[mon + MON_BYTES * k + 33]) for k in range(2)] == [25, 23]
+    nidorina = _stat(70, 0, 0, 25, hp=True)
+    assert int(memory[mon + 35]) == nidorina and int(memory[mon + 2]) == 40 + nidorina - 60
+    assert shown(memory) == ()                                          # the emulator agrees now
+
+
+def test_the_shown_tier_opens_the_party_menu_where_its_cursor_shows():
+    # 414,683: the TM's menu opens on IVYSAUR, first after the cut's
+    # switches; the emulator's opens on the fifth member, where its saved
+    # cursor still is. The menu opens on the saved one.
+    from pathlib import Path
+
+    from poke.symbols import load
+    from scripts.repair_labels import Shown
+
+    rom_path = Path("pokeyellow.gbc")
+    if not rom_path.exists():
+        pytest.skip("needs the ROM")
+    rom, symbols = rom_path.read_bytes(), load()
+    memory, ids = _party_memory(rom, symbols, [("PIKACHU", 22, 45, 45)], in_battle=0)
+    saved = symbols["wPartyAndBillsPCSavedMenuItem"][1]
+    memory[saved] = 4
+    shown = Shown([None] * 50 + ["menu"] * 50, lambda f: None, rom, symbols,
+                  cursor=lambda f: 0 if f == "menu" else None)
+    shown.look(60)
+    assert dict((a, v) for a, (v,) in shown(memory)) == {saved: 0}
+    memory[saved] = 0
+    assert shown(memory) == ()                                          # the emulator agrees now
+
+
 def test_the_shown_tier_moves_no_member_a_battle_has_out():
     # The member out in a battle stays where the battle has it: a menu
     # listing it elsewhere is not the order the tier writes.

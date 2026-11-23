@@ -144,6 +144,30 @@ def test_a_member_is_brought_to_the_level_a_cut_shows():
 
 
 @pytest.mark.skipif(not ROM.exists(), reason="needs the ROM")
+def test_a_member_brought_to_a_level_no_screen_shows_the_hp_of_gets_the_games_hp():
+    # 414,683: a TM's menu shows levels, not HP. The max HP follows the HP
+    # DV and stat exp, as the other stats do, and the HP gains what the max
+    # HP gained, as a level-up gives it.
+    from poke.party import _stat, level_writes, species_by_name
+    from poke.symbols import load
+
+    rom, symbols = ROM.read_bytes(), load()
+    mon = symbols["wPartyMon1"][1]
+    memory = np.zeros(0x10000, np.uint8)
+    memory[mon] = species_by_name(rom, symbols)["PIKACHU"]
+    memory[mon + 1:mon + 3] = (0, 12)                        # 12/20
+    memory[mon + 3] = memory[mon + 33] = 6
+    memory[mon + 17:mon + 19] = (0, 100)                     # HP stat exp
+    memory[mon + 27:mon + 29] = (0x4A, 0x5C)                 # HP DV 0b0010
+    memory[mon + 34:mon + 36] = (0, 20)
+    memory[symbols["wPartyCount"][1]] = 1
+    writes = dict(level_writes(memory, rom, symbols, 0, level=9, hp=None, max_hp=None))
+    max_hp = _stat(35, 2, 100, 9, hp=True)
+    assert (writes[mon + 34], writes[mon + 35]) == (0, max_hp)
+    assert (writes[mon + 1], writes[mon + 2]) == (0, 12 + max_hp - 20)
+
+
+@pytest.mark.skipif(not ROM.exists(), reason="needs the ROM")
 def test_a_level_up_the_video_shows_gets_the_exp_and_stat_exp_it_needs():
     # 60,441: after "PIKACHU gained 111 EXP. Points!" (856 in all) the
     # video's grows to level 10 with 25/28, ATTACK 18, DEFENSE 13, SPEED 25,

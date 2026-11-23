@@ -29,7 +29,8 @@ def party_screen(frame: np.ndarray, classes: np.ndarray, glyphs: np.ndarray) -> 
     or None when the frame is not the party menu (its prompt is missing or
     no member reads). Each member is two tile rows: its icon in columns 1-2,
     the name in 3-12, ":L" and the level from 13, a status in 17-19; then
-    the HP."""
+    the HP -- or, where a TM or HM asks which member to teach (414,683),
+    ABLE or NOT ABLE from column 11, and the HP None."""
     prompt = " ".join(read_row(frame, classes, glyphs, r) for r in range(13, 17))
     if not any(p in prompt for p in PROMPTS):
         return None
@@ -40,12 +41,26 @@ def party_screen(frame: np.ndarray, classes: np.ndarray, glyphs: np.ndarray) -> 
         name = top[3:13].strip(" ?▶▷")
         level = re.search(r"(\d+)", top[13:17])
         hp = re.search(r"(\d+)/\s*(\d+)", bottom[12:20])
-        if not (name and NAME.match(name) and level and hp):
+        able = re.fullmatch(r"(NOT )?ABLE", bottom[11:20].strip())
+        if not (name and NAME.match(name) and level and (hp or able)):
             break
         status = top[17:20].strip()
-        party.append({"name": name, "level": int(level.group(1)), "hp": int(hp.group(1)),
-                      "max_hp": int(hp.group(2)), "status": status if status in STATUSES else None})
+        party.append({"name": name, "level": int(level.group(1)),
+                      "hp": int(hp.group(1)) if hp else None,
+                      "max_hp": int(hp.group(2)) if hp else None,
+                      "status": status if status in STATUSES else None})
     return party or None
+
+
+def party_cursor(frame: np.ndarray, classes: np.ndarray, glyphs: np.ndarray) -> int | None:
+    """The slot the party menu's cursor is on, in column 0 of the member's
+    second row (2 * slot + 1), or None when the frame is not the party menu
+    or no cursor shows."""
+    prompt = " ".join(read_row(frame, classes, glyphs, r) for r in range(13, 17))
+    if not any(p in prompt for p in PROMPTS):
+        return None
+    return next((slot for slot in range(6)
+                 if read_row(frame, classes, glyphs, 2 * slot + 1)[0] == "▶"), None)
 
 
 def party_submenu(frame: np.ndarray, classes: np.ndarray, glyphs: np.ndarray

@@ -287,20 +287,27 @@ def _stat(base: int, dv: int, stat_exp: int, level: int, hp: bool = False) -> in
     return ((base + dv) * 2 + root // 4) * level // 100 + (level + 10 if hp else 5)
 
 
-def level_writes(memory, rom: bytes, symbols, slot: int, level: int, hp: int,
-                 max_hp: int) -> list[tuple[int, int]]:
+def level_writes(memory, rom: bytes, symbols, slot: int, level: int, hp: int | None,
+                 max_hp: int | None) -> list[tuple[int, int]]:
     """[(address, value)] that bring party member `slot` to `level`, with
     the HP a screen shows: what a cut in the video left of grinding. Its
     DVs and stat experience are kept; its other stats follow from them,
     its EXP is moved into the level's range, and moves the species learns
     on the way go into empty slots with full PP -- as the game's level-ups
-    would have done. In a battle, the battle's copy of the member too."""
+    would have done. In a battle, the battle's copy of the member too.
+    Where no HP is shown (None: a TM's menu, 414,683), the max HP follows
+    the HP DV and stat exp too, and the HP gains what it gained."""
     mon = symbols["wPartyMon1"][1] + slot * MON_BYTES
     old, base = int(memory[mon + 33]), _base(rom, symbols, int(memory[mon]))
     word = lambda at: int(memory[at]) << 8 | int(memory[at + 1])     # noqa: E731
     dvs = (int(memory[mon + 27]) >> 4, int(memory[mon + 27]) & 15,
            int(memory[mon + 28]) >> 4, int(memory[mon + 28]) & 15)
     stats = [_stat(base[2 + k], dvs[k], word(mon + 19 + 2 * k), level) for k in range(4)]
+    if max_hp is None:
+        hp_dv = sum((dv & 1) << (3 - k) for k, dv in enumerate(dvs))
+        max_hp = _stat(base[1], hp_dv, word(mon + 17), level, hp=True)
+    if hp is None:
+        hp = min(max(word(mon + 1) + max_hp - word(mon + 34), 0), max_hp)
     exp = int(memory[mon + 14]) << 16 | word(mon + 15)
     exp = min(max(exp, _exp(base[19], level)), _exp(base[19], level + 1) - 1)
     out = [(mon + 1, hp >> 8), (mon + 2, hp & 255), (mon + 3, level), (mon + 33, level),

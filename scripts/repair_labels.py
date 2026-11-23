@@ -221,18 +221,21 @@ class Shown:
     (`poke.party.window_writes`). And the money the first box `money(frame)`
     reads shows (`poke.party.money_writes`). And the moves, in order, of
     the member the first battle menu `moves(frame)` lists them for
-    (`poke.party.moves_writes`)."""
+    (`poke.party.moves_writes`). And the slot the first party menu's cursor
+    `cursor(frame)` is on, where the menu opens (414,683: on IVYSAUR, first
+    after a cut's switches, the emulator's on the fifth)."""
 
     # AFTER: a trainer battle's first box comes 660 frames after the loss
     # its lead's level makes (107,139: the transition the level picks).
     BEFORE, AFTER, STEP = 60, 900, 2
 
     def __init__(self, video, read, rom: bytes, symbols, stats=None, bag=None, party=None,
-                 grew=None, money=None, moves=None):
+                 grew=None, money=None, moves=None, cursor=None):
         self.video, self.read, self.stats, self.rom, self.symbols = video, read, stats, rom, symbols
         self.bag, self.party, self.grew, self.money = bag, party, grew, money
         self.moneys: list[int] = []
         self.moves, self.movesets = moves, []
+        self.cursor, self.cursors = cursor, []
         self.boxes: list[dict] = []
         self.windows: list[dict] = []
         self.bags: list[list] = []
@@ -246,9 +249,9 @@ class Shown:
 
     def look(self, lost: int) -> None:
         self.boxes, self.windows, self.bags, self.menus, self.texts, self.grown = [], [], [], [], [], []
-        self.moneys, self.movesets = [], []
+        self.moneys, self.movesets, self.cursors = [], [], []
         previous = {"box": None, "window": None, "bag": None, "menu": None, "grew": None,
-                    "money": None, "moves": None}
+                    "money": None, "moves": None, "cursor": None}
         for v in range(max(lost - self.BEFORE, 0), min(lost + self.AFTER, len(self.video)),
                        self.STEP):
             try:
@@ -262,7 +265,8 @@ class Shown:
                                        ("menu", self.party, self.menus),
                                        ("grew", self.grew, self.texts),
                                        ("money", self.money, self.moneys),
-                                       ("moves", self.moves, self.movesets)):
+                                       ("moves", self.moves, self.movesets),
+                                       ("cursor", self.cursor, self.cursors)):
                 got = reader(frame) if reader is not None else None
                 stable[kind] = got if got is not None and got == previous[kind] else None
                 if stable[kind] is not None and (not kept or kept[-1] != got):
@@ -284,6 +288,9 @@ class Shown:
                 writes += moves_writes(memory, self.rom, self.symbols, named[0], moves)
         if self.moneys:
             writes += money_writes(memory, self.symbols, self.moneys[0])
+        saved = self.symbols["wPartyAndBillsPCSavedMenuItem"][1]
+        if self.cursors and int(memory[saved]) != self.cursors[0]:
+            writes += [(saved, self.cursors[0])]
         if self.bags:
             # The fullest list: one is drawn top to bottom over a few frames.
             writes += bag_writes(memory, self.rom, self.symbols, max(self.bags, key=len))
@@ -332,7 +339,9 @@ class Shown:
             # shows it grow to :L21 in. The game makes that level-up.
             if (name, shown["level"]) in self.texts and held[0] == shown["level"] - 1:
                 continue
-            if name == shown["name"] and held != (shown["level"], shown["hp"], shown["max_hp"]):
+            # 414,683: a TM's menu shows no HP; the level is what it shows.
+            if name == shown["name"] and held[:1 if shown["hp"] is None else 3] != (
+                    shown["level"], shown["hp"], shown["max_hp"])[:1 if shown["hp"] is None else 3]:
                 out += level_writes(memory, self.rom, self.symbols, k, shown["level"],
                                     shown["hp"], shown["max_hp"])
         return list(dict(switched + out).items())
@@ -371,7 +380,8 @@ class Shown:
                 exp = int(memory[at + 14]) << 16 | int(memory[at + 15]) << 8 | int(memory[at + 16])
                 if exp < _exp(_base(self.rom, self.symbols, int(memory[at]))[19], level):
                     listed = [m["max_hp"] for menu in self.menus for m in menu
-                              if m["name"] == name and m["level"] == level]
+                              if m["name"] == name and m["level"] == level
+                              and m["max_hp"] is not None]
                     out += levelup_writes(memory, self.rom, self.symbols, named[0], level,
                                           listed[0] if listed else None, window)
         return out
@@ -2472,7 +2482,7 @@ def main() -> None:
         from poke.screen_text import font
         from poke.party import items_by_name
         from poke.screens import (bag_screen, battle_hud, battle_moves, level_up_stats,
-                                  level_up_text, money_box, party_screen)
+                                  level_up_text, money_box, party_cursor, party_screen)
         from poke.symbols import load as load_symbols
         from scripts.sync_opening import text_classes
 
@@ -2488,7 +2498,8 @@ def main() -> None:
                       party=lambda frame: party_screen(frame, classes, glyphs),
                       grew=lambda frame: level_up_text(frame, classes, glyphs),
                       money=lambda frame: money_box(frame, classes, glyphs),
-                      moves=lambda frame: battle_moves(frame, classes, glyphs))
+                      moves=lambda frame: battle_moves(frame, classes, glyphs),
+                      cursor=lambda frame: party_cursor(frame, classes, glyphs))
         tiers = tuple(shown if tier is Shown else tier for tier in tiers)
     judge_from = first_frame + (0 if args.anchor_state else args.settle)
     fresh_envs = []

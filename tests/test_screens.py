@@ -30,6 +30,35 @@ def test_a_battles_party_menu_parses_under_its_two_row_prompt():
     assert [p["name"] for p in party_screen(frame, CLASSES, font)] == ["PIKACHU"]
 
 
+def test_a_tm_menu_parses_its_members_without_their_hp():
+    # 414,683: a TM's "Use item on which POKéMON?" lists each member with
+    # ABLE or NOT ABLE where the party menu has its HP -- the first screen
+    # after a cut of grinding to show the levels it left.
+    from poke.screens import party_screen
+
+    font = _font()
+    frame = _screen(font, {(0, 3): "IVYSAUR", (0, 14): "18", (1, 11): "NOT ABLE",
+                           (2, 3): "NIDORINA", (2, 14): "25", (3, 11): "ABLE",
+                           (14, 1): "Use item on which"})
+    assert party_screen(frame, CLASSES, font) == [
+        {"name": "IVYSAUR", "level": 18, "hp": None, "max_hp": None, "status": None},
+        {"name": "NIDORINA", "level": 25, "hp": None, "max_hp": None, "status": None}]
+
+
+def test_the_party_menus_cursor_is_read():
+    # 414,683: the TM's menu opens with its cursor on the first member, in
+    # column 0 of that member's second row.
+    from poke.screens import party_cursor
+
+    font = _font()
+    rows = {(0, 3): "IVYSAUR", (0, 14): "18", (1, 11): "NOT ABLE",
+            (2, 3): "NIDORINA", (2, 14): "25", (3, 11): "ABLE", (14, 1): "Use item on which"}
+    assert party_cursor(_screen(font, {**rows, (1, 0): "▶"}), CLASSES, font) == 0
+    assert party_cursor(_screen(font, {**rows, (3, 0): "▶"}), CLASSES, font) == 1
+    assert party_cursor(_screen(font, rows), CLASSES, font) is None
+    assert party_cursor(_screen(font, {(1, 0): "▶"}), CLASSES, font) is None    # no menu
+
+
 def test_no_party_menu_without_its_prompt():
     from poke.screens import party_screen
 
@@ -220,6 +249,14 @@ def test_the_videos_party_and_bag_screens_parse():
         bag_over_start = video_frames(h5, 1315600, 1)[0]
         submenu = video_frames(h5, 659922, 1)[0]
         fight, fight_growl = video_frames(h5, 154720, 1)[0], video_frames(h5, 154800, 1)[0]
+        tm = video_frames(h5, 414700, 1)[0]
+    from poke.screens import party_cursor
+
+    # 414,700: a TM's "Use item on which POKéMON?", ABLE or NOT ABLE for HP.
+    assert [(p["name"], p["level"], p["hp"]) for p in party_screen(tm, classes, glyphs)] == [
+        ("IVYSAUR", 18, None), ("PIDGEOTTO", 19, None), ("PIKACHU", 23, None),
+        ("CHARMELEON", 19, None), ("NIDORINA", 25, None)]
+    assert party_cursor(tm, classes, glyphs) == 0
     party = party_screen(celadon, classes, glyphs)
     assert [p["level"] for p in party] == [26, 27, 28, 26, 26, 25]
     assert party[1]["name"] == "PIDGEOTTO" and party[1]["status"] == "PAR"
