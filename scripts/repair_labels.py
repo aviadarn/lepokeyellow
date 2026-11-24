@@ -154,6 +154,50 @@ def ENEMY_DVS(memory) -> tuple:
     return ((addresses, tuple(values)),)
 
 
+PLAYER_MON_NUMBER, PARTY_MON_SPEED, BATTLE_MON_SPEED = 0xCC2F, 0xD192, 0xD028
+# wPlayerMonNumber, wPartyMon1Speed, wBattleMonSpeed
+PLAYER_SPEED_MOD, BATTLE_MON_STATUS, OBTAINED_BADGES = 0xCD1C, 0xD017, 0xD355
+ENEMY_SPEED = 0xCFF9                    # wEnemyMonSpeed
+SOULBADGE, PARALYZED = 0x10, 0x40       # its bit in wObtainedBadges; in a status
+
+
+def PLAYER_SPEED(memory) -> tuple:
+    """In a battle, the speed of the player's POKéMON that is out, as one
+    register -- the party's copy and the battle's (with the SOULBADGE's
+    boost of an eighth): the emulator's, then the nearest that moves it
+    after the enemy, level with it (the game draws who goes first), and
+    before it. Worked out from DVs and stat exp, it shows only in a
+    level-up's box and in which side moves first -- nothing else reads it
+    (a critical hit is the species' base speed's) -- so those are all the
+    values that differ. Left out while a move changed it or paralysis cuts
+    it. At 433,342 a level read from a TM's menu (414,643) left NIDORINA's
+    stats worked out from the emulator's stat exp, short of the video's
+    six levels of battles: NIDOQUEEN's SPEED 50 to VOLTORB's 52 let the
+    enemy move first where the video's player moves first."""
+    if (not memory[IN_BATTLE] or memory[PLAYER_SPEED_MOD] != NO_MOD
+            or int(memory[BATTLE_MON_STATUS]) & PARALYZED):
+        return ()
+    word = lambda at: int(memory[at]) << 8 | int(memory[at + 1])     # noqa: E731
+    party = PARTY_MON_SPEED + MON_BYTES * int(memory[PLAYER_MON_NUMBER])
+    now, enemy = word(party), word(ENEMY_SPEED)
+    boost = int(memory[OBTAINED_BADGES]) & SOULBADGE
+    shown = lambda stat: min(stat + (stat >> 3), 999) if boost else stat   # noqa: E731
+    order = lambda stat: (shown(stat) > enemy) - (shown(stat) < enemy)    # noqa: E731
+    stats, seen = [now], {order(now)}
+    for stat in sorted(range(1, 1000), key=lambda x: (abs(x - now), x)):
+        if order(stat) not in seen:
+            seen.add(order(stat))
+            stats.append(stat)
+    values = tuple((x >> 8, x & 255, shown(x) >> 8, shown(x) & 255) for x in stats)
+    return (((party, party + 1, BATTLE_MON_SPEED, BATTLE_MON_SPEED + 1), values),)
+
+
+# A tier made from memory that is a few values by how it is made: cheap, as
+# a fixed one of its size -- not after the sweeps, as one whose size is
+# known only at the write (`repair`).
+PLAYER_SPEED.small = True
+
+
 SPRITE_PICTURES, SPRITE_MOVEMENTS, SPRITE_DELAYS = 0xC100, 0xC206, 0xC208
 # x#SPRITESTATEDATA1_PICTUREID, x#SPRITESTATEDATA2_MOVEMENTBYTE1, _MOVEMENTDELAY
 RANDOM_MOVEMENTS, PIKACHU_SPRITE = (0xFE, 0xFF), 15     # WALK, STAY; PIKACHU_SPRITE_INDEX
@@ -436,6 +480,7 @@ class _After:
 TIERS = {"tile": TILE_ANIMATION, "menu": MENU_CURSOR, "badges": BADGES, "random": RANDOM,
          "shift": TIMING,
          "dvs": PARTY_DVS, "enemy": ENEMY_STATS, "enemydvs": ENEMY_DVS, "pikachu": PIKACHU,
+         "speed": PLAYER_SPEED,
          "npc": NPC_DELAYS,
          # Made in main, from the video and the ROM's font.
          "shown": Shown}
@@ -502,6 +547,7 @@ def onset(search: "Search", lost: int, since: int | None = None) -> int | None:
     return first
 PARTIAL_TIES = 32   # writes a tier ties furthest short of MARGIN, played for nearness
 SOONER = 2          # sets that lose sync sooner, more of the frames before in sync, given writes
+TIED = 24           # sets that lose sync where the labels do, given the small tiers' writes
 LIKELIER = 6.0      # ... or that the IDM reads this much likelier than the labels (log odds)
 # Video frames of further reach between saves of a run's labels: one the
 # watchdog stops keeps all but these.
@@ -596,6 +642,8 @@ class Search:
         # ... and those that lost sync sooner, fewer frames out of sync
         # before it than the recorded path had (`beam`).
         self.sooner: list = []
+        # ... and those that lost sync where the labels did, no nearer.
+        self.tied: list = []
         # ... and those that lost sync sooner the IDM reads far likelier
         # than the labels, furthest first.
         self.likelier: list = []
@@ -970,7 +1018,7 @@ def beam(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.ndar
     frontier = [root]
     best, lucky, waited, seen = None, None, 0, set()
     nearest, neutral = root.cost, 0
-    search.nearer, search.sooner, search.likelier = [], [], []
+    search.nearer, search.sooner, search.likelier, search.tied = [], [], [], []
     for _ in range(depth):
         children = []
         for member in frontier:
@@ -1033,6 +1081,16 @@ def beam(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.ndar
                 if c.reach > lost or (c.reach == lost and c.cost < root.cost - COST_EPS):
                     buttons.setdefault(_group(c)[1], c)
             search.nearer = list(buttons.values())
+            # ... and the nearest that lost sync where the labels do, no
+            # nearer, of each kind: what a hidden value decides may show
+            # only after the loss (433,342: the A that picks DOUBLE KICK,
+            # where the labels' B backs out, loses where VOLTORB moves
+            # first, the B's FIGHT menu as far from the video).
+            level = {}
+            for c in children:
+                if c.reach == lost and c not in search.nearer:
+                    level.setdefault(_group(c)[1], c)
+            search.tied = list(level.values())[:TIED]
             # ... and that lost sync sooner, with fewer frames out of sync
             # before it than the labels had there, the most fewer first: at
             # 294,924 the labels picked TACKLE where the video's player picks
@@ -1996,8 +2054,11 @@ def repair(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.nd
         return int(np.prod([len(values) for _, values in tier]))
 
     # A tier made from memory at the write (the party's DVs) has no size yet.
-    cheap = tuple(t for t in tiers if not callable(t) and size(t) <= IN_PROCESS)
-    costly = tuple(t for t in tiers if callable(t) or size(t) > IN_PROCESS)
+    def small(tier):
+        return getattr(tier, "small", False) if callable(tier) else size(tier) <= IN_PROCESS
+
+    cheap = tuple(t for t in tiers if small(t))
+    costly = tuple(t for t in tiers if not small(t))
 
     def completed(m, at, exclude, avoid):
         # A write that gains less than MARGIN, then the narrow beam from
@@ -2079,6 +2140,17 @@ def repair(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.nd
             # NPCs' sweeps took the time first).
             read = tuple(t for t in tiers if hasattr(t, "look"))
             order = which or read + tuple(t for t in cheap + costly if t not in read)
+            # Tiers made from memory that are a few values, at each edit,
+            # before the sweeps of each (433,342: the A that picks DOUBLE
+            # KICK, then the speed that moves NIDOQUEEN first -- the random
+            # bytes' sweeps at the edits took the budget first).
+            few = tuple(t for t in order if callable(t) and getattr(t, "small", False))
+            for p in nearer if large and few else ():
+                if search.out_of_time():
+                    return None
+                found = given(p, few)
+                if found is not None:
+                    return found
             for p in nearer if large else ():
                 if search.out_of_time():
                     return None
@@ -2169,6 +2241,14 @@ def repair(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.nd
                 read = tuple(t for t in tiers if hasattr(t, "look"))
                 if read and nearer:
                     found = written(m, at, nearer, exclude, avoid, read)
+                    if found is not None or search.out_of_time():
+                        return found
+                # The tiers made from memory that are a few values, after
+                # each edit that lost sync where the labels do (433,342: the
+                # A that picks DOUBLE KICK, then NIDOQUEEN's speed).
+                few = tuple(t for t in tiers if callable(t) and getattr(t, "small", False))
+                if few and search.tied:
+                    found = written(m, at, list(search.tied), exclude, avoid, few)
                     if found is not None or search.out_of_time():
                         return found
                 # Then each edit that plays past the loss, with a write of
@@ -2446,7 +2526,7 @@ def main() -> None:
     # The enemy's before the party's DVs: in a battle its values are what the
     # turns show, and with three members the DVs are six registers (82,129).
     parser.add_argument("--resync",
-                        default="tile,random,npc,enemy,enemydvs,dvs,pikachu,shown,shift",
+                        default="tile,random,npc,enemy,enemydvs,speed,dvs,pikachu,shown,shift",
                         help="hidden-state tiers to try where no edit helps: tile, menu, badges, "
                              "random, shift (frames the video's game took longer), "
                              "npc (when each NPC steps next), dvs (the party's), enemy "

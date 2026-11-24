@@ -4301,3 +4301,154 @@ def test_a_slack_run_no_press_ends_is_left_alone():
     decoded[310:310 + TAP_FRAMES] = A
     search.base(decoded, 0)
     assert mended(search, decoded, 700, n) is None
+
+
+def _battle_memory(party_speed=50, battle_speed=50, enemy_speed=52, badges=3, mod=7, status=0):
+    from collections import defaultdict
+
+    m = defaultdict(int)
+    m[0xD056] = 2                      # wIsInBattle: a trainer's
+    m[0xCC2F] = 0                      # wPlayerMonNumber
+    m[0xD355] = badges                 # wObtainedBadges
+    m[0xD017] = status                 # wBattleMonStatus
+    m[0xCD1C] = mod                    # wPlayerMonSpeedMod
+    m[0xD193], m[0xD029], m[0xCFFA] = party_speed, battle_speed, enemy_speed
+    return m
+
+
+def test_the_player_mons_speed_is_a_tier_of_each_turn_order():
+    # 433,342: a level read from a TM's menu (414,643) left NIDORINA's
+    # stats worked out from the emulator's stat exp, short of the video's
+    # six levels of battles; NIDOQUEEN's SPEED 50 to VOLTORB's 52 lets the
+    # enemy move first, where the video's moves first. Only the order shows.
+    from scripts.repair_labels import PLAYER_SPEED, parse_tiers
+
+    assert parse_tiers("speed") == (PLAYER_SPEED,)
+    (addresses, values), = PLAYER_SPEED(_battle_memory())
+    # The party's copy and the battle's, one register.
+    assert addresses == (0xD192, 0xD193, 0xD028, 0xD029)
+    # The emulator's (after), then level (the game draws), then before.
+    assert values == ((0, 50, 0, 50), (0, 52, 0, 52), (0, 53, 0, 53))
+    assert PLAYER_SPEED({0xD056: 0}) == ()
+
+
+def test_the_player_speed_tier_keeps_the_soulbadge_boost_and_skips_a_changed_speed():
+    from scripts.repair_labels import PLAYER_SPEED
+
+    # The SOULBADGE (bit 4) boosts the battle's SPEED by an eighth:
+    # 47 shows as 52, level with the enemy; 48 as 54.
+    (_, values), = PLAYER_SPEED(_battle_memory(party_speed=44, battle_speed=49, badges=0x1F))
+    assert values == ((0, 44, 0, 49), (0, 47, 0, 52), (0, 48, 0, 54))
+    # A speed a move raised or lowered, or paralysis quartered, is left alone.
+    assert PLAYER_SPEED(_battle_memory(mod=6)) == ()
+    assert PLAYER_SPEED(_battle_memory(status=0x40)) == ()
+
+
+def test_a_sweeps_joint_register_is_written_to_each_of_its_addresses():
+    # 433,342: PLAYER_STATS's registers (the party's copy and the battle's)
+    # went to the workers' sweep, which wrote each as one address.
+    from scripts.rng_sync import _pairs, _plain
+
+    addresses = ((0xD192, 0xD193, 0xD028, 0xD029), 0xFFD3)
+    combo = ((0, 53, 0, 53), 7)
+    assert _pairs(addresses, combo) == ((0xD192, 0), (0xD193, 53), (0xD028, 0), (0xD029, 53),
+                                        (0xFFD3, 7))
+    assert _plain(combo) == ((0, 53, 0, 53), 7)
+
+
+class _SlowerWall(_HiddenWall):
+    """433,342 against a gym trainer's VOLTORB: the labels back out of the
+    move menu, and play on to 500, the menu's frames 300 to 309 off
+    (forgiven). An A from 280 to 290 picks DOUBLE KICK, the box in sync --
+    and who moves first is the speeds' as the turn starts (310): out of
+    sync from 320 unless the player's battle speed is over the enemy's 52
+    (the emulator's NIDOQUEEN has 50, short of the video's stat exp)."""
+
+    def __init__(self):
+        super().__init__()
+        self.memory.update({0xFFD3: 0, 0xFFD4: 0, 0xD056: 2, 0xCD1C: 7, 0xD017: 0,
+                            0xCC2F: 0, 0xD355: 3, 0xD192: 0, 0xD193: 50, 0xD028: 0,
+                            0xD029: 50, 0xCFF9: 0, 0xCFFA: 52})
+
+    def step(self):
+        from scripts.sync_opening import TEXT_LIMIT
+
+        v = self.e
+        for address, value in self.writes.get(v, ()):
+            self.memory[address] = value
+        if 280 <= v < 290 and int(self.masks[v]) & A:
+            self.memory["picked"] = 1
+        if v == 310:
+            self.memory["first"] = int(self.memory[0xD029] > self.memory[0xCFFA])
+        self.e += 1
+        if self.memory.get("picked"):
+            stuck = v >= 320 and not self.memory.get("first")
+        else:
+            stuck = v >= 500 or 300 <= v < 310
+        return v, 1.0, TEXT_LIMIT if stuck else 0
+
+
+def test_a_small_tier_made_from_memory_is_given_to_an_edit_before_the_sweeps(monkeypatch):
+    # 433,342: the A that picks DOUBLE KICK loses sooner, where VOLTORB
+    # moves first; the speed that moves NIDOQUEEN first is one of 3 values,
+    # but a tier made from memory went after the random bytes' sweeps, which
+    # took the budget at every edit.
+    import scripts.repair_labels as rl
+
+    charged = [0.0]
+    monkeypatch.setattr(rl, "children_cpu", lambda: charged[0])
+    n = 1000
+    wall = _SlowerWall()
+    search = rl.Search(wall, wall.save(), n, clock=lambda: 0.0)
+    masks = np.zeros(n, np.int64)
+    lost = search.base(masks, 0)
+    assert lost == 500
+    held_p = np.full((n, 8), 0.1, np.float32)
+    held_p[280:290, BUTTONS.index("a")] = 0.9
+    _, lost, edits = rl.repair(search, masks, held_p, np.zeros((n, 8), np.float32), lost, n,
+                               max_edits=5, max_backtracks=1, max_window=300, stuck_budget=2500,
+                               tiers=(rl.RANDOM, rl.PLAYER_SPEED), sweep=_playing_sweep(charged))
+    assert lost == n
+    assert "add a" in edits[0]["edit"] and "write D192+D193+D028+D029=" in edits[0]["edit"]
+
+
+class _TiedSpeedWall(_SlowerWall):
+    """433,342 as the beam saw it: the A where the labels have a B (the
+    video's pick of DOUBLE KICK) loses sync where the labels' B does, no
+    nearer the video -- the enemy moving first shows there, as the B's
+    FIGHT menu does -- and plays on only once the player's speed is over
+    the enemy's."""
+
+    def step(self):
+        from scripts.sync_opening import TEXT_LIMIT
+
+        v = self.e
+        for address, value in self.writes.get(v, ()):
+            self.memory[address] = value
+        if 280 <= v < 290 and int(self.masks[v]) & A:
+            self.memory["picked"] = 1
+        if v == 310:
+            self.memory["first"] = int(self.memory[0xD029] > self.memory[0xCFFA])
+        self.e += 1
+        stuck = v >= 500 and not (self.memory.get("picked") and self.memory.get("first"))
+        return v, 1.0, TEXT_LIMIT if stuck else 0
+
+
+def test_an_edit_that_ties_the_labels_is_given_the_small_tiers(monkeypatch):
+    import scripts.repair_labels as rl
+
+    charged = [0.0]
+    monkeypatch.setattr(rl, "children_cpu", lambda: charged[0])
+    n = 1000
+    wall = _TiedSpeedWall()
+    search = rl.Search(wall, wall.save(), n, clock=lambda: 0.0)
+    masks = np.zeros(n, np.int64)
+    lost = search.base(masks, 0)
+    assert lost == 500
+    held_p = np.full((n, 8), 0.1, np.float32)
+    held_p[280:290, BUTTONS.index("a")] = 0.9
+    _, lost, edits = rl.repair(search, masks, held_p, np.zeros((n, 8), np.float32), lost, n,
+                               max_edits=5, max_backtracks=1, max_window=300, stuck_budget=2500,
+                               tiers=(rl.RANDOM, rl.PLAYER_SPEED), sweep=_playing_sweep(charged))
+    assert lost == n
+    assert "add a" in edits[0]["edit"] and "write D192+D193+D028+D029=" in edits[0]["edit"]

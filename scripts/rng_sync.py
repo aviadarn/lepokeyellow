@@ -98,6 +98,20 @@ def find_rng(replayer: Replayer, snapshot: tuple, horizon: int, values=None,
     return sorted(found)
 
 
+def _pairs(addresses, combo) -> tuple:
+    """(address, value) to write for each register: a joint register (a
+    tuple of addresses, its value a tuple) to each of its addresses."""
+    out = []
+    for address, value in zip(addresses, combo):
+        out += zip(address, value) if isinstance(address, tuple) else [(address, value)]
+    return tuple((int(a), int(x)) for a, x in out)
+
+
+def _plain(combo) -> tuple:
+    """`combo` in plain ints, a joint register's value a tuple of them."""
+    return tuple(tuple(int(y) for y in x) if isinstance(x, tuple) else int(x) for x in combo)
+
+
 def _reaches(job) -> list[tuple[int, tuple]]:
     (blob, tracker, video, masks, colours, slack, patience, writes, at, addresses, combos,
      stop, judge_from, run, first, carried) = job
@@ -107,7 +121,7 @@ def _reaches(job) -> list[tuple[int, tuple]]:
     for combo in combos:
         replayer.load((blob, tracker))
         replayer.writes = dict(writes)
-        replayer.writes[at] = replayer.writes.get(at, ()) + tuple(zip(addresses, combo))
+        replayer.writes[at] = replayer.writes.get(at, ()) + _pairs(addresses, combo)
         (bad, first_bad), reach = carried, stop
         while True:
             step = replayer.step()
@@ -128,7 +142,7 @@ def _reaches(job) -> list[tuple[int, tuple]]:
                     break
             else:
                 bad, first_bad = 0, None
-        out.append((reach + first, tuple(int(x) for x in combo)))
+        out.append((reach + first, _plain(combo)))
     pyboy.stop(save=False)
     return out
 
