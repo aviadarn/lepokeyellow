@@ -224,16 +224,20 @@ def NPC_DELAYS(memory) -> tuple:
 VERMILION_GYM = 92
 LOCKS = (0xD742, 0xD743)   # wFirstLockTrashCanIndex, wSecondLockTrashCanIndex
 GYM_CANS = 15
+LOCKS_OPENED = 0xD772      # event flags: bit 1 the first lock opened, bit 0 the second
 
 
 def TRASH(memory) -> tuple:
     """In Vermilion's gym, the cans hiding its two switches: the first is
     drawn as the player comes in, the second as the first is found
     (439,338: the video's can has the first switch, the emulator's only
-    trash). No press reaches either. 225 writes, in the gym only."""
-    if memory[CUR_MAP] != VERMILION_GYM:
+    trash). No press reaches either. 225 writes, in the gym only, while a
+    lock is shut: the second's alone once the first is open, none once both
+    are (448,048: at LT.SURGE, the tier took the budget at every edit)."""
+    opened = memory[LOCKS_OPENED]
+    if memory[CUR_MAP] != VERMILION_GYM or opened & 1:
         return ()
-    return tuple((address, range(GYM_CANS)) for address in LOCKS)
+    return tuple((address, range(GYM_CANS)) for address in LOCKS[1 if opened & 2 else 0:])
 
 
 TRASH.small = True

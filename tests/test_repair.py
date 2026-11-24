@@ -912,7 +912,8 @@ def test_beam_keeps_the_nearest_set_of_each_button_beside_sets_a_few_frames_furt
     assert lost == 530
     found = beam(search, decoded, held, np.zeros((n, 8), np.float32), lost, n)
     assert found is not None and found.reach >= lost + MARGIN
-    assert "swap down->up 300-304" in found.what, found.what
+    # The first DOWN turned to UP, whole or held from later in its run.
+    assert "down->up 300-304" in found.what, found.what
 
 
 class _LuckyPick:
@@ -4505,9 +4506,13 @@ def test_writes_tied_short_of_the_margin_each_get_a_round_before_a_deep_beam(mon
 def test_the_trash_tier_is_the_vermilion_gym_locks_cans():
     from scripts.repair_labels import TRASH, parse_tiers
 
-    gym = {0xD35D: 92, 0xD742: 0, 0xD743: 0}
+    gym = {0xD35D: 92, 0xD742: 0, 0xD743: 0, 0xD772: 0x1C}
     assert TRASH(gym) == ((0xD742, range(15)), (0xD743, range(15)))
     assert TRASH({**gym, 0xD35D: 5}) == ()
+    # 448,048: both locks open (D772 bits 1 and 0), the cans hide nothing,
+    # and the tier took the budget at every edit in the bag by LT.SURGE.
+    assert TRASH({**gym, 0xD772: 0x1E}) == ((0xD743, range(15)),)
+    assert TRASH({**gym, 0xD772: 0xDF}) == ()
     assert TRASH in parse_tiers("trash")
 
 
@@ -4518,7 +4523,7 @@ class _TrashWall(_HiddenWall):
 
     def __init__(self):
         super().__init__()
-        self.memory.update({0xD35D: 92, 0xD742: 0, 0xD743: 0})
+        self.memory.update({0xD35D: 92, 0xD742: 0, 0xD743: 0, 0xD772: 0})
 
     def step(self):
         from scripts.sync_opening import TEXT_LIMIT

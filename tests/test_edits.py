@@ -297,3 +297,36 @@ def test_again_makes_an_added_press_later_by_what_it_gained():
     assert again("add a 300x60", ((A, 300, 360, True),), 9) == (
         "add a 309x60", ((A, 309, 369, True),))
     assert again("end a 355119->355151", ((A, 355119, 355151, True),), 5) is None
+
+
+def test_a_direction_swaps_into_the_other_held_from_later_in_its_run():
+    # 448,048: in the bag the IDM read UP from 448,000 to 448,055 where the
+    # video's player held DOWN from 448,016: the whole swap moves the cursor
+    # too soon and loses sooner (448,036), the beam never expanding it; the
+    # swap held from 16 frames later plays on (448,061).
+    up = BUTTONS.index("up")
+    n = 400
+    masks = np.zeros(n, np.int64)
+    masks[200:255] = 1 << up
+    held_p, onset_p = _probs(n)
+    found = {c.what: c for c in candidates(masks, held_p, onset_p, 260, 100)}
+    late = found["late up->down 200-255@216"]
+    assert np.flatnonzero(late.masks >> DOWN & 1).tolist() == list(range(216, 255))
+    assert not (late.masks >> up & 1).any() and late.first == 200
+    # Only the d-pad's directions, into one another.
+    masks[300:330] = 1 << A
+    found = {c.what for c in candidates(masks, held_p, onset_p, 340, 100)}
+    assert not any(w.startswith(("late a->", "late up->a")) for w in found)
+
+
+def test_a_late_swap_is_screened_as_its_own_kind_where_its_press_starts():
+    # 448,048: the late swaps shared the swaps' places, the IDM's prior
+    # ranking them below its whole swaps -- none was screened in.
+    from scripts.edits import Candidate, _band, _group, _place
+
+    late = Candidate("late up->down 448000-448055@448016", first=448000)
+    # Each run's late swaps their own group: another run's took the places.
+    assert _group(late) == ("late", "up->down 448000-448055")
+    assert _place(late) == 448016
+    assert _band(late, 448048) == 1 and _band(Candidate("late up->down 448000-448055@448032",
+                                                        first=448000), 448048) == 0

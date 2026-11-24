@@ -22,6 +22,7 @@ from poke.synth import BUTTONS
 from scripts.label_video import TAP_FRAMES
 
 OFFSETS = (1, 2, 4, 8, 16, 32, 64, 128, 256)
+PAD = tuple(BUTTONS.index(b) for b in ("up", "down", "left", "right"))
 LENGTHS = (TAP_FRAMES, 20, 60)
 # Prime to 2 and 3: a tap's start can matter by its phase in a 3-frame
 # beat (132,762: a B on two frames in three answers "Will RED change
@@ -190,6 +191,15 @@ def candidates(masks: np.ndarray, held_p: np.ndarray, onset_p: np.ndarray, lost:
                         # A press shorter than a tap the game may not read:
                         # also the other button's tap (137,123: the IDM's
                         # 1-frame UP where the cursor goes down).
+                        # A direction read for another, the other held
+                        # from later in the run (448,048: the bag's UP
+                        # from 448,000, the video's DOWN from 448,016 --
+                        # the whole swap moves the cursor too soon).
+                        if k in PAD and j in PAD:
+                            for d in OFFSETS:
+                                if s + d < e:
+                                    add(f"late {name}->{other} {s}-{e}@{s + d}", s,
+                                        ((k, s, e, False), (j, s + d, e, True)))
                         if e - s < TAP_FRAMES:
                             add(f"swap {name}->{other} {s}-{e}x{TAP_FRAMES}", s,
                                 ((k, s, e, False), (j, s, min(s + TAP_FRAMES, n), True)))
@@ -232,6 +242,8 @@ def _group(c: Candidate) -> tuple[str, str]:
     word = rest.split(" ")[0]
     if kind == "quiet":
         return f"{kind} x{rest.rsplit('x', 1)[1]}", word
+    if kind == "late":
+        return kind, rest.split("@")[0]
     return kind, word if kind == "swap" else word.split("->")[0]
 
 
@@ -260,13 +272,16 @@ def _place(c: Candidate) -> int:
     frame, and is not one place (167,794: the RIGHT's start moved 8 later,
     behind the likeliest, moved 1)."""
     kind, rest = c.what.split(" ", 1)
+    if kind == "late":
+        return int(rest.rsplit("@", 1)[1])
     return int(rest.rsplit("->", 1)[1]) if kind in ("start", "end") else c.first
 
 
 def _band(c: Candidate, lost: int | None) -> int:
     if lost is None:
         return 0
-    distance = max(lost - c.first, 0)
+    # A late swap acts where its press starts (448,048: 16 frames in).
+    distance = max(lost - (_place(c) if c.what.startswith("late ") else c.first), 0)
     return next((i for i, edge in enumerate(BANDS) if distance <= edge), len(BANDS))
 
 
