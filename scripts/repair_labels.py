@@ -368,7 +368,8 @@ class Shown:
         # emulator's at :L8).
         from collections import Counter
 
-        from poke.party import MON_BYTES, deposit_writes, level_writes, switch_writes
+        from poke.party import (MON_BYTES, deposit_writes, evolutions, evolve_writes, level_writes,
+                                species_by_name, species_name, switch_writes)
 
         if not self.menus:
             return []
@@ -386,6 +387,23 @@ class Shown:
         sent = int(memory[self.symbols["wPlayerMonNumber"][1]])
         fixed = (memory[self.symbols["wIsInBattle"][1]]
                  and not memory[self.symbols["wFirstMonsNotOutYet"][1]] and sent < count)
+        # 462,994: WARTORTLE :L25 in the menu where the emulator's has
+        # SQUIRTLE :L10 -- it evolved in a cut. A member called by its
+        # species' name evolves to a species the menu lists and it lacks,
+        # as the game evolves it (the member a battle has out stays).
+        ids = species_by_name(self.rom, self.symbols)
+        for name in (Counter(wanted) - Counter(nicks)).elements():
+            spare = Counter(nicks) - Counter(wanted)
+            into = ids.get(name)
+            for k, nick in enumerate(nicks):
+                at = mon + MON_BYTES * k
+                if (into and spare[nick] and not (fixed and k == sent)
+                        and nick == species_name(self.rom, self.symbols, int(memory[at]))
+                        and into in evolutions(self.rom, self.symbols, int(memory[at]))):
+                    writes = evolve_writes(memory, self.rom, self.symbols, k, into)
+                    switched, memory = switched + writes, _After(memory, writes)
+                    nicks = self._nicks(memory)
+                    break
         if (wanted and not Counter(wanted) - Counter(nicks)
                 and not (fixed and (sent >= len(wanted) or wanted[sent] != nicks[sent]))):
             for k, name in enumerate(wanted):

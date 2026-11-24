@@ -4047,6 +4047,83 @@ def test_the_shown_tier_orders_and_levels_the_members_a_tm_menu_lists():
     assert shown(memory) == ()                                          # the emulator agrees now
 
 
+def test_the_shown_tier_evolves_the_members_a_party_menu_lists_evolved():
+    # 462,994 on Route 2: after a cut of grinding the party menu lists
+    # IVYSAUR, WARTORTLE :L25, CHARMELEON :L25, NIDOQUEEN, PIKACHU :L25,
+    # PIDGEOTTO :L25. The emulator's has SQUIRTLE :L10 sixth -- it evolved
+    # in the cut -- and the others in another order. The tier evolves it,
+    # as the game does (species, types, the name it had from its species,
+    # the POKéDEX), then orders and levels them all.
+    from pathlib import Path
+
+    from poke.party import MON_BYTES, _base, _decode
+    from poke.symbols import load
+
+    rom_path = Path("pokeyellow.gbc")
+    if not rom_path.exists():
+        pytest.skip("needs the ROM")
+    rom, symbols = rom_path.read_bytes(), load()
+    memory, ids = _party_memory(rom, symbols, [
+        ("IVYSAUR", 23, 60, 65), ("PIDGEOTTO", 19, 56, 56), ("PIKACHU", 23, 54, 54),
+        ("NIDOQUEEN", 26, 92, 92), ("CHARMELEON", 19, 52, 52), ("SQUIRTLE", 10, 29, 29)],
+        in_battle=0)
+    order = [("IVYSAUR", 23, 60, 65), ("WARTORTLE", 25, 72, 72), ("CHARMELEON", 25, 67, 67),
+             ("NIDOQUEEN", 26, 92, 92), ("PIKACHU", 25, 58, 58), ("PIDGEOTTO", 25, 72, 72)]
+    shown = _menu_lists(rom, symbols, order)
+    for a, (v,) in shown(memory):
+        memory[a] = v
+    species, mon = symbols["wPartySpecies"][1], symbols["wPartyMon1"][1]
+    nicks = symbols["wPartyMonNicks"][1]
+    assert memory[species:species + 6].tolist() == [ids[n] for n, *_ in order]
+    wartortle = mon + MON_BYTES
+    base = _base(rom, symbols, ids["WARTORTLE"])
+    assert int(memory[wartortle]) == ids["WARTORTLE"]
+    assert (int(memory[wartortle + 5]), int(memory[wartortle + 6])) == (base[6], base[7])
+    assert _decode(bytes(memory[nicks + 11:nicks + 22])) == "WARTORTLE"
+    dex = base[0] - 1
+    assert memory[symbols["wPokedexOwned"][1] + dex // 8] >> (dex % 8) & 1
+    assert [int(memory[mon + MON_BYTES * k + 33]) for k in range(6)] == [23, 25, 25, 26, 25, 25]
+    assert shown(memory) == ()                                          # the emulator agrees now
+
+
+def test_the_shown_tier_leaves_a_nicknamed_member_unevolved():
+    # A member with a nickname of its own keeps it when it evolves, so a
+    # menu's species name is not that member: nothing is evolved for it.
+    from pathlib import Path
+
+    from poke.party import _encode
+    from poke.symbols import load
+
+    rom_path = Path("pokeyellow.gbc")
+    if not rom_path.exists():
+        pytest.skip("needs the ROM")
+    rom, symbols = rom_path.read_bytes(), load()
+    memory, ids = _party_memory(rom, symbols, [("PIKACHU", 23, 54, 54), ("SQUIRTLE", 10, 29, 29)],
+                                in_battle=0)
+    nick = symbols["wPartyMonNicks"][1] + 11
+    memory[nick:nick + 11] = list(_encode("SHELLY"))
+    shown = _menu_lists(rom, symbols, [("PIKACHU", 23, 54, 54), ("WARTORTLE", 25, 72, 72)])
+    assert symbols["wPartyMon1"][1] + 44 not in dict((a, v) for a, (v,) in shown(memory))
+
+
+def test_the_shown_tier_evolves_a_member_two_stages_in_a_cut():
+    from pathlib import Path
+
+    from poke.symbols import load
+
+    rom_path = Path("pokeyellow.gbc")
+    if not rom_path.exists():
+        pytest.skip("needs the ROM")
+    rom, symbols = rom_path.read_bytes(), load()
+    memory, ids = _party_memory(rom, symbols, [("PIKACHU", 23, 54, 54), ("SQUIRTLE", 10, 29, 29)],
+                                in_battle=0)
+    shown = _menu_lists(rom, symbols, [("PIKACHU", 23, 54, 54), ("BLASTOISE", 36, 99, 99)])
+    for a, (v,) in shown(memory):
+        memory[a] = v
+    assert int(memory[symbols["wPartyMon1"][1] + 44]) == ids["BLASTOISE"]
+    assert shown(memory) == ()
+
+
 def test_the_shown_tier_opens_the_party_menu_where_its_cursor_shows():
     # 414,683: the TM's menu opens on IVYSAUR, first after the cut's
     # switches; the emulator's opens on the fifth member, where its saved

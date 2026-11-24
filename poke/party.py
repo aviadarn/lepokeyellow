@@ -285,6 +285,51 @@ def learnset(rom: bytes, symbols, species: int) -> list[tuple[int, int]]:
     return out
 
 
+def evolutions(rom: bytes, symbols, species: int) -> list[int]:
+    """The species `species` evolves to, by level, stone or trade, and on
+    from them: EvosMovesPointerTable's entries (EVOLVE_ITEM four bytes, the
+    others three, the species last)."""
+    bank, table = symbols["EvosMovesPointerTable"]
+    out, todo = [], [species]
+    while todo:
+        at = _offset(bank, table) + 2 * (todo.pop() - 1)
+        at = _offset(bank, rom[at] | rom[at + 1] << 8)
+        while rom[at]:
+            size = 4 if rom[at] == 2 else 3
+            into = rom[at + size - 1]
+            if into not in out:
+                out.append(into)
+                todo.append(into)
+            at += size
+    return out
+
+
+def species_name(rom: bytes, symbols, species: int) -> str:
+    start = _offset(*symbols["MonsterNames"]) + 10 * (species - 1)
+    return _decode(rom[start:start + 10])
+
+
+def evolve_writes(memory, rom: bytes, symbols, slot: int, species: int) -> list[tuple[int, int]]:
+    """[(address, value)] that evolve party member `slot` to `species`, as
+    the game's evolution does where a cut in the video hid it: the species
+    in the party list and the member's data, its types, its name where it
+    was its species' name, and the POKéDEX's seen and owned. Its level and
+    stats are left to `level_writes`."""
+    mon = symbols["wPartyMon1"][1] + slot * MON_BYTES
+    nick = symbols["wPartyMonNicks"][1] + slot * NAME_BYTES
+    base = _base(rom, symbols, species)
+    out = [(symbols["wPartySpecies"][1] + slot, species), (mon, species),
+           (mon + 5, base[6]), (mon + 6, base[7])]
+    if _decode(bytes(int(memory[nick + i]) for i in range(NAME_BYTES))) == species_name(
+            rom, symbols, int(memory[mon])):
+        out += [(nick + i, byte) for i, byte in enumerate(_encode(species_name(rom, symbols, species)))]
+    dex = base[0] - 1
+    for name in ("wPokedexSeen", "wPokedexOwned"):
+        at = symbols[name][1] + dex // 8
+        out.append((at, int(memory[at]) | 1 << dex % 8))
+    return out
+
+
 def _stat(base: int, dv: int, stat_exp: int, level: int, hp: bool = False) -> int:
     """Gen 1's CalcStat: ((base + DV) * 2 + ceil(sqrt(stat exp)) / 4) * level
     / 100, plus 5, or the level plus 10 for HP."""
