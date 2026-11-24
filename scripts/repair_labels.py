@@ -632,8 +632,13 @@ class Search:
     def __init__(self, replayer: Replayer, start: tuple, limit: int, run: int = RUN,
                  judge_from: int = 0, clock=time.process_time):
         self.rep, self.limit, self.run = replayer, limit, run
-        # CPU time, and the time a stuck point's search must end by (None: no limit).
-        self.clock, self.deadline = clock, None
+        # CPU time, and the time a stuck point's search must end by (None: no
+        # limit). The CPU time counts `charged`: what a `ReachPool`'s workers,
+        # which live on, spent playing this search's sets -- as a sweep's
+        # finished workers are counted -- so a phase that sets the deadline
+        # back after it does not give their CPU back too.
+        self.charged = 0.0
+        self.clock, self.deadline = (lambda: clock() + self.charged), None
         # State writes committed so far, and those of the furthest labels.
         self.writes: dict[int, tuple] = {}
         self.best_writes: dict[int, tuple] = {}

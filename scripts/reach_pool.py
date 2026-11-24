@@ -173,8 +173,7 @@ class ReachPool:
         try:
             for i, future in enumerate(futures or ()):
                 got, cpu, played = future.result()
-                if search.deadline is not None:
-                    search.deadline -= cpu
+                search.charged += cpu
                 search.played += played
                 out[i * size:i * size + len(got)] = got
                 if search.out_of_time():

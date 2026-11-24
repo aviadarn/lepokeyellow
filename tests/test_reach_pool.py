@@ -127,4 +127,24 @@ def test_the_workers_cpu_is_charged_to_the_budget():
         search.pool = pool
         played = search.reaches(decoded, tasks)
     assert played[0] is not None and played[-1] is None
-    assert search.deadline < 0
+    assert search.out_of_time()
+
+
+def test_a_phase_that_sets_the_budget_back_keeps_the_workers_cpu():
+    # The search gives a phase part of the budget and sets the whole back
+    # after it (`complete`, `find`): what the workers spent in the phase is
+    # spent, as a sweep's is -- not given back with the deadline. 429,431
+    # took 1,500 s on 12 workers to be called stuck.
+    from scripts.reach_pool import ReachPool
+    from scripts.repair_labels import Search
+
+    decoded = _labels()
+    search = Search(Girl(), 0, N, clock=lambda: 0.0)
+    lost = search.base(decoded, 0)
+    full = 1e-9
+    search.deadline = full / 2
+    with ReachPool(girls, workers=1) as pool:
+        search.pool = pool
+        search.reaches(decoded, _sets(decoded, lost))
+    search.deadline = full
+    assert search.out_of_time()
