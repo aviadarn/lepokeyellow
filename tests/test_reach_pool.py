@@ -130,6 +130,35 @@ def test_the_workers_cpu_is_charged_to_the_budget():
     assert search.out_of_time()
 
 
+def hidden(lo, hi):
+    from tests.test_repair import _HiddenWall
+
+    return _HiddenWall()
+
+
+def test_a_small_tier_is_played_on_the_workers_as_in_process():
+    # 448,048: the small tiers' replays (225 values of D742 D743 at each
+    # lead) took 1,354 s of the wall's 1,500 on one core, the workers idle.
+    from scripts.reach_pool import ReachPool
+    from scripts.repair_labels import TILE_ANIMATION, Search, resync
+    from tests.test_repair import _HiddenWall
+
+    n = 1000
+    found, charged = [], []
+    for workers in (0, 2):
+        search = Search(_HiddenWall(), (0, {0xFFD8: 0, 0xD084: 0}), n)
+        masks = np.zeros(n, np.int64)
+        lost = search.base(masks, 0)
+        with ReachPool(hidden, workers=max(workers, 1)) as pool:
+            search.pool = pool if workers else None
+            got = resync(search, masks, lost, n, (TILE_ANIMATION,), small=True)
+        found.append((got.what, got.reach, got.writes))
+        charged.append(search.charged)
+    assert found[0][0].startswith("write FFD8=7")
+    assert found[1] == found[0]
+    assert charged[0] == 0 and charged[1] > 0
+
+
 def test_a_phase_that_sets_the_budget_back_keeps_the_workers_cpu():
     # The search gives a phase part of the budget and sets the whole back
     # after it (`complete`, `find`): what the workers spent in the phase is

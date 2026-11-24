@@ -978,11 +978,11 @@ class Search:
         out = []
         for change, first, lost, cap, last, writes, cost_from in tasks:
             if self.out_of_time():
-                out.append(None)
-                continue
-            reach = self.reach(patched(base, change), first, lost, cap, last, writes, cost_from)
+                break
+            masks = patched(base, change) if len(change[1]) else base
+            reach = self.reach(masks, first, lost, cap, last, writes, cost_from)
             out.append((reach, self.last_cost, self.last_before, self.last_off))
-        return out
+        return out + [None] * (len(tasks) - len(out))
 
 
 def diverse(children: list, width: int) -> list:
@@ -1325,6 +1325,16 @@ def resync(search: Search, masks: np.ndarray, lost: int, limit: int, tiers,
     def reach_of(at, writes):
         return search.reach(masks, first_of(at), lost, cap, last=max(at, until or at),
                             writes=writes)
+
+    def reaches_of(at, each):
+        # `reach_of` of each of the writes `each`, on the search's workers
+        # where it has them (448,048: a small tier's 225 values at each lead
+        # took 1,354 s of the wall's 1,500 on one core); None from the first
+        # the time ran out before.
+        unchanged = (0, masks[:0])
+        return [None if got is None else got[0] for got in search.reaches(
+            masks, [(unchanged, first_of(at), lost, cap, max(at, until or at), writes, None)
+                    for writes in each])]
 
     def swept(registers, snapshot, at, writes=None):
         # The workers' CPU is not this process's: a sweep is told how long
@@ -1676,12 +1686,14 @@ def resync(search: Search, masks: np.ndarray, lost: int, limit: int, tiers,
                 if (total > IN_PROCESS) != sweeping:
                     continue
                 if total <= IN_PROCESS:
+                    combos = list(itertools.product(*[list(values) for _, values in tier]))
                     ranked = []
-                    for combo in itertools.product(*[list(values) for _, values in tier]):
-                        if search.out_of_time():
+                    for combo, reach in zip(combos, reaches_of(at, [
+                            _with(search.writes, at, ((a, v) for (a, _), v in zip(tier, combo)))
+                            for combo in combos])):
+                        if reach is None:
                             break
-                        ranked.append((reach_of(at, _with(
-                            search.writes, at, ((a, v) for (a, _), v in zip(tier, combo)))), combo))
+                        ranked.append((reach, combo))
                 else:
                     if search.out_of_time():
                         return None
