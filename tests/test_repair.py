@@ -4500,3 +4500,47 @@ def test_writes_tied_short_of_the_margin_each_get_a_round_before_a_deep_beam(mon
                                tiers=(rl.TILE_ANIMATION,))
     assert lost == n
     assert "FFD8=7 D084=3" in edits[0]["edit"] and "add a" in edits[0]["edit"]
+
+
+def test_the_trash_tier_is_the_vermilion_gym_locks_cans():
+    from scripts.repair_labels import TRASH, parse_tiers
+
+    gym = {0xD35D: 92, 0xD742: 0, 0xD743: 0}
+    assert TRASH(gym) == ((0xD742, range(15)), (0xD743, range(15)))
+    assert TRASH({**gym, 0xD35D: 5}) == ()
+    assert TRASH in parse_tiers("trash")
+
+
+class _TrashWall(_HiddenWall):
+    """439,338 in Vermilion's gym: the can the video's player checks has the
+    first switch, which the game hid in a can drawn as the player came in --
+    out of sync from 300 unless wFirstLockTrashCanIndex is 4."""
+
+    def __init__(self):
+        super().__init__()
+        self.memory.update({0xD35D: 92, 0xD742: 0, 0xD743: 0})
+
+    def step(self):
+        from scripts.sync_opening import TEXT_LIMIT
+
+        v = self.e
+        for address, value in self.writes.get(v, ()):
+            self.memory[address] = value
+        self.e += 1
+        return v, 1.0, TEXT_LIMIT if v >= 300 and self.memory[0xD742] != 4 else 0
+
+
+def test_the_can_with_the_first_switch_is_written_where_the_video_finds_it():
+    import scripts.repair_labels as rl
+
+    n = 1000
+    wall = _TrashWall()
+    search = rl.Search(wall, wall.save(), n)
+    masks = np.zeros(n, np.int64)
+    lost = search.base(masks, 0)
+    assert lost == 300
+    _, lost, edits = rl.repair(search, masks, _held(n), np.zeros((n, 8), np.float32), lost, n,
+                               max_edits=5, max_backtracks=1, max_window=300,
+                               tiers=(rl.TRASH,))
+    assert lost == n
+    assert "D742=4" in edits[0]["edit"]

@@ -221,6 +221,24 @@ def NPC_DELAYS(memory) -> tuple:
                  and memory[SPRITE_MOVEMENTS + 16 * k] in RANDOM_MOVEMENTS)
 
 
+VERMILION_GYM = 92
+LOCKS = (0xD742, 0xD743)   # wFirstLockTrashCanIndex, wSecondLockTrashCanIndex
+GYM_CANS = 15
+
+
+def TRASH(memory) -> tuple:
+    """In Vermilion's gym, the cans hiding its two switches: the first is
+    drawn as the player comes in, the second as the first is found
+    (439,338: the video's can has the first switch, the emulator's only
+    trash). No press reaches either. 225 writes, in the gym only."""
+    if memory[CUR_MAP] != VERMILION_GYM:
+        return ()
+    return tuple((address, range(GYM_CANS)) for address in LOCKS)
+
+
+TRASH.small = True
+
+
 PIKACHU_HAPPINESS, PIKACHU_MOOD = 0xD46F, 0xD470      # wPikachuHappiness, wPikachuMood
 # The bands GetPikaPicAnimationScriptIndex reads them in.
 HAPPINESS_BANDS = ((0, 50), (51, 100), (101, 130), (131, 160), (161, 200), (201, 250), (251, 255))
@@ -480,7 +498,7 @@ class _After:
 TIERS = {"tile": TILE_ANIMATION, "menu": MENU_CURSOR, "badges": BADGES, "random": RANDOM,
          "shift": TIMING,
          "dvs": PARTY_DVS, "enemy": ENEMY_STATS, "enemydvs": ENEMY_DVS, "pikachu": PIKACHU,
-         "speed": PLAYER_SPEED,
+         "speed": PLAYER_SPEED, "trash": TRASH,
          "npc": NPC_DELAYS,
          # Made in main, from the video and the ROM's font.
          "shown": Shown}
@@ -1191,7 +1209,7 @@ def beam(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.ndar
 
 def parse_tiers(text: str) -> tuple:
     """`--resync`: tier names, comma separated (tile, menu, badges, random, shift, npc,
-    dvs, enemy, enemydvs, pikachu, shown), or none. `shown` comes back as the class,
+    dvs, enemy, enemydvs, speed, trash, pikachu, shown), or none. `shown` comes back as the class,
     for main to make."""
     if text.strip() in ("", "none"):
         return ()
@@ -2598,7 +2616,7 @@ def main() -> None:
     # The enemy's before the party's DVs: in a battle its values are what the
     # turns show, and with three members the DVs are six registers (82,129).
     parser.add_argument("--resync",
-                        default="tile,random,npc,enemy,enemydvs,speed,dvs,pikachu,shown,shift",
+                        default="tile,random,npc,enemy,enemydvs,speed,trash,dvs,pikachu,shown,shift",
                         help="hidden-state tiers to try where no edit helps: tile, menu, badges, "
                              "random, shift (frames the video's game took longer), "
                              "npc (when each NPC steps next), dvs (the party's), enemy "
