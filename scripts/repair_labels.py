@@ -591,6 +591,25 @@ def latest(snapshots: list[tuple[int, tuple]], frame: int):
     return usable[-1] if usable else snapshots[0]
 
 
+def patch(base: np.ndarray, edited: np.ndarray) -> tuple[tuple[int, np.ndarray], int | None]:
+    """`edited` as a change to `base`: ((first frame it differs on, its
+    frames from there to the last that differs), that last frame -- None
+    where it does not differ). What a set is handed to a worker as: a
+    round's few hundred whole labels would be gigabytes."""
+    differ = np.flatnonzero(edited != base)
+    if not differ.size:
+        return (0, edited[:0].copy()), None
+    lo, hi = int(differ[0]), int(differ[-1])
+    return (lo, edited[lo:hi + 1].copy()), hi
+
+
+def patched(base: np.ndarray, change: tuple[int, np.ndarray]) -> np.ndarray:
+    lo, values = change
+    out = base.copy()
+    out[lo:lo + len(values)] = values
+    return out
+
+
 class Search:
     def __init__(self, replayer: Replayer, start: tuple, limit: int, run: int = RUN,
                  judge_from: int = 0, clock=time.process_time):
@@ -606,6 +625,8 @@ class Search:
         self.judge_from = judge_from
         self.snapshots = [(self._next(), start)]
         self.played = 0
+        # Where `reaches` plays its sets: a `ReachPool`'s workers, or here.
+        self.pool = None
         # The recorded path's state after each frame (`Replayer.state_key`):
         # a candidate whose state equals it again will play exactly as it
         # did, so its reach is the path's.
@@ -889,6 +910,24 @@ class Search:
                          cost_from=lost - COST_SPAN if cost_from is None else cost_from,
                          writes=writes)
 
+    def reaches(self, base: np.ndarray, tasks: list) -> list:
+        """`reach` of each set -- (change to `base` (`patch`), first, lost,
+        cap, last, writes, cost_from) -- in order, as (reach, last_cost,
+        last_before, last_off); None for those not played, the time having
+        run out first. On `pool`'s workers when there is one: a beam round
+        is hundreds of replays, each of them hundreds of frames, on one
+        core (428,326: 873 CPU-s for one edit)."""
+        if self.pool is not None:
+            return self.pool.reaches(self, base, tasks)
+        out = []
+        for change, first, lost, cap, last, writes, cost_from in tasks:
+            if self.out_of_time():
+                out.append(None)
+                continue
+            reach = self.reach(patched(base, change), first, lost, cap, last, writes, cost_from)
+            out.append((reach, self.last_cost, self.last_before, self.last_off))
+        return out
+
 
 def diverse(children: list, width: int) -> list:
     """The `width` of ranked `children` to expand: of those tied furthest,
@@ -1024,7 +1063,7 @@ def beam(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.ndar
         children = []
         for member in frontier:
             base = member.masks
-            kids = []
+            kids, sets, tasks = [], [], []
             for c in screened(base, held_p, onset_p, member.reach, window, also, cap):
                 if search.out_of_time():
                     break
@@ -1039,12 +1078,14 @@ def beam(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.ndar
                 first = min(member.first, c.first)
                 child = Candidate(what, first=first, prior=member.prior + c.prior,
                                   base=base, ops=c.ops)
-                differ = np.flatnonzero(edited != masks)
-                last = int(differ[-1]) if differ.size else None
-                child.reach = search.reach(edited, first, lost, stop, last, cost_from=cost_from)
-                child.cost, child.before = search.last_cost, search.last_before
-                child.off = search.last_off
                 child.button = _group(c)[1]
+                change, last = patch(masks, edited)
+                sets.append(child)
+                tasks.append((change, first, lost, stop, last, None, cost_from))
+            for child, played in zip(sets, search.reaches(masks, tasks)):
+                if played is None:
+                    break
+                child.reach, child.cost, child.before, child.off = played
                 child.gained = (child.reach > member.reach
                                 or child.cost < member.cost - COST_EPS)
                 if child.reach == avoid:
@@ -2574,6 +2615,8 @@ def main() -> None:
     parser.add_argument("--save-every", type=int, default=SAVE_EVERY,
                         help="video frames of further reach between saves of the labels")
     parser.add_argument("--name", default="poweron")
+    parser.add_argument("--workers", type=int, default=4,
+                        help="processes the beam's replays and the sweeps run on")
     parser.add_argument("--dry-run", action="store_true", help="do not write the labels file")
     args = parser.parse_args()
 
@@ -2621,6 +2664,10 @@ def main() -> None:
     search = Search(replayer, replayer.save(), limit,
                     judge_from=first_frame + (0 if args.anchor_state else args.settle))
     search.writes = dict(start_writes)
+    if args.workers > 1 and not args.anchor_state:
+        from scripts.reach_pool import ReachPool, VideoReplayers
+
+        search.pool = ReachPool(VideoReplayers(args.video), args.workers)
     lost = search.base(masks, first_frame)
     print(f"labels as decoded: in sync until video frame {lost}", flush=True)
     tiers = parse_tiers(args.resync)
@@ -2693,8 +2740,11 @@ def main() -> None:
     masks, lost, edits = repair(search, masks, held_p, onset_p, lost, limit, args.max_edits,
                                 args.max_backtracks, args.width, args.depth, args.window,
                                 args.max_window, args.cap, args.stuck_budget, tiers,
+                                workers=args.workers,
                                 progress=lambda *best: save(*best, final=False),
                                 progress_every=args.save_every)
+    if search.pool is not None:
+        search.pool.close()
     writes = search.best_writes
     if env:
         env.close()
