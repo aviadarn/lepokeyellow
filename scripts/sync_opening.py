@@ -463,6 +463,8 @@ class Replayer:
         self.slack, self.patience = slack, patience
         self.e, self.offset, self.streak, self.pending = 0, offset, 0, 0
         self.bars_from = HP_BARS_FROM
+        # The last frame judged was in sync on the text check's slack alone.
+        self.slacked = False
         # Hidden state the video's emulator had and PyBoy did not (tile
         # animation counters, random bytes), written just before the tick
         # that draws that video frame: {video frame: ((address, value), ...)}.
@@ -566,11 +568,20 @@ class Replayer:
                 self.streak = 0
         else:
             self.streak = 0
+        self.slacked = False
         share = match(self.same[frame], self._classes(v))
         if share < SYNC_SHARE:
             return v, share, None
-        text = text_mismatch_near(unsprited(frame, self.pyboy.memory), self.video, v,
-                                  self.classes, tiled=tile_aligned(self.pyboy))
+        shown = unsprited(frame, self.pyboy.memory)
+        text = text_mismatch(shown, self.video[v], self.classes)
+        if text >= TEXT_LIMIT:
+            # In sync on the slack alone (`slacked`): text the video showed
+            # before or after this frame, not on it. 429,431: the move menu's
+            # cursor left on MEGA PUNCH where the video's player pressed UP
+            # to EMBER, its tiles the video's from before the UP until the A.
+            text = text_mismatch_near(shown, self.video, v, self.classes,
+                                      tiled=tile_aligned(self.pyboy))
+            self.slacked = text < TEXT_LIMIT
         if (text < TEXT_LIMIT and v >= self.bars_from
                 and hp_bar_mismatch(frame, self.video, v, self.classes)):
             text = TEXT_LIMIT

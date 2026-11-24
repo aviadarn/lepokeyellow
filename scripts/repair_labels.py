@@ -570,11 +570,16 @@ class Search:
         # ... and which of those on their text alone (a cursor, a letter), the
         # rest of the screen the video's.
         self.text_only: set[int] = set()
+        # ... and which were in sync on the text check's slack alone: text the
+        # video showed some frames before or after, not on the frame.
+        self.slacked: set[int] = set()
         self.last_cost = 0.0
         # ... and the part of it before the loss a replay was measured against.
         self.last_before = 0.0
         # ... and its frames out of sync before it lost sync.
         self.last_off = 0
+        # ... and those in sync on the slack alone (`slacked`).
+        self.last_slack = 0
         # Video frames the recorded path drew a random number on.
         self.draws: set[int] = set()
         # ... and those the wild-encounter check drew on.
@@ -616,13 +621,14 @@ class Search:
         the recorded path's figures standing in for frames not replayed, and
         `last_before` the part of it on frames before `rejoin_reach` (the
         loss): the same frames whatever the replay's reach; `last_off` the
-        frames from there on out of sync before the replay lost sync."""
+        frames from there on out of sync before the replay lost sync, and
+        `last_slack` those in sync on the text check's slack alone."""
         self.rep.load(snapshot)
         self.rep.masks = masks
         self.rep.writes = self.writes if writes is None else writes
         keyed = hasattr(self.rep, "state_key")
         bad, first_bad = self.carried(self._next())
-        cost, before, started, off = 0.0, 0.0, False, 0
+        cost, before, started, off, slack = 0.0, 0.0, False, 0, 0
         until = math.inf if rejoin_reach is None else rejoin_reach
 
         def done(v_end: int, rejoined_at: int | None = None, losing: int = 0) -> int:
@@ -631,6 +637,7 @@ class Search:
                 total += sum(c for u, c in self.base_cost.items() if u > rejoined_at)
                 near += sum(c for u, c in self.base_cost.items() if rejoined_at < u < until)
             self.last_cost, self.last_before, self.last_off = total, near, max(off - losing, 0)
+            self.last_slack = slack
             return v_end
 
         while True:
@@ -683,9 +690,11 @@ class Search:
                     before += sum(self.base_cost.get(u, 0.0)
                                   for u in range(cost_from, int(min(v, until))))
                     off += sum(1 for u in range(cost_from, v) if u in self.unsynced)
+                    slack += sum(1 for u in range(cost_from, v) if u in self.slacked)
                 started = True
                 cost += frame_cost(share, text)
                 off += not in_sync(share, text)
+                slack += in_sync(share, text) and bool(getattr(self.rep, "slacked", False))
                 if v < until:
                     before += frame_cost(share, text)
             if record:
@@ -694,6 +703,8 @@ class Search:
                     self.unsynced.add(v)
                     if share >= SYNC_SHARE:
                         self.text_only.add(v)
+                elif getattr(self.rep, "slacked", False):
+                    self.slacked.add(v)
                 if keyed:
                     self.keys[v] = self.rep.state_key()
             elif (rejoin_after is not None and keyed and rejoin_after < v < rejoin_reach
@@ -739,6 +750,7 @@ class Search:
         self.base_cost = {v: c for v, c in self.base_cost.items() if v < start}
         self.unsynced = {v for v in self.unsynced if v < start}
         self.text_only = {v for v in self.text_only if v < start}
+        self.slacked = {v for v in self.slacked if v < start}
         return self.play(self.snapshots[-1][1], masks, self.limit, record=True)
 
     def missed_steps(self, masks: np.ndarray, lo: int, lost: int) -> list[tuple[int, int]]:
@@ -1872,6 +1884,24 @@ def placed(search: Search, masks: np.ndarray, lost: int, limit: int, window: int
 
 
 MEND_BACK = 600     # frames before a loss whose runs out of sync on their text are mended
+ENDS_RUN = 2        # frames from a slack run's last a press that acted on it starts within
+
+
+def _spans(frames) -> list[list[int]]:
+    """Runs of consecutive frames, first to last: [[first, last], ...]."""
+    spans = []
+    for v in sorted(frames):
+        if spans and v == spans[-1][1] + 1:
+            spans[-1][1] = v
+        else:
+            spans.append([v, v])
+    return spans
+
+
+def _pressed(masks: np.ndarray, lo: int, hi: int) -> bool:
+    """A button press starts on a frame from `lo` to `hi`."""
+    lo, hi = max(lo, 1), min(hi, len(masks) - 1)
+    return any(int(masks[t]) & ~int(masks[t - 1]) for t in range(lo, hi + 1))
 
 
 def mended(search: Search, masks: np.ndarray, lost: int, limit: int, window: int = 300,
@@ -1887,20 +1917,24 @@ def mended(search: Search, masks: np.ndarray, lost: int, limit: int, window: int
     BICYCLE at the bottom of a bag, its hollow cursor 16 frames forgiven
     350 frames before the loss, and SELECT again on the POTION at the top,
     which the IDM read as an A: the A swapped for SELECT there played 16
-    frames on alone, the first SELECT alone none."""
+    frames on alone, the first SELECT alone none.
+    Also a run in sync on the text check's slack alone that a press ends
+    (one starts within ENDS_RUN of its last frame: the press acted on what
+    the emulator showed), a tap mending it when it leaves no more frames out
+    of sync and fewer on the slack. At 429,431 the labels missed the UP that
+    moved a move menu's cursor from MEGA PUNCH to EMBER: the stale cursor's
+    tiles matched the video's from before the UP up to the A, which picked
+    MEGA PUNCH; that showed 380 frames on, past a turn near the video."""
     stop = min(limit, lost + HORIZON)
     since = forgiven(search, lost, window)
     cost_from = lost - COST_SPAN if since is None else min(lost - COST_SPAN, since)
-    frames = sorted(v for v in search.text_only if lost - MEND_BACK <= v < lost)
-    spans = []
-    for v in frames:
-        if spans and v == spans[-1][1] + 1:
-            spans[-1][1] = v
-        else:
-            spans.append([v, v])
-    for s, e in reversed(spans):
+    spans = _spans(v for v in search.text_only if lost - MEND_BACK <= v < lost)
+    spans += [r for r in _spans(v for v in search.slacked if lost - MEND_BACK <= v < lost)
+              if _pressed(masks, r[1] - ENDS_RUN, r[1] + ENDS_RUN)]
+    for s, e in sorted(spans, key=lambda r: r[1], reverse=True):
         lo = max(s - ONSET_BEFORE, search.judge_from)
         off = sum(1 for u in range(lo, e + 1) if u in search.unsynced)
+        slack = sum(1 for u in range(lo, e + 1) if u in search.slacked)
         # Nearness counts from where the tap goes, its run's frames among
         # them: at 372,810 the swap mode the first SELECT starts put 10
         # frames out of sync after the window, its 16 forgiven came back.
@@ -1915,11 +1949,12 @@ def mended(search: Search, masks: np.ndarray, lost: int, limit: int, window: int
                     continue
                 edited = _set(masks, k, t, t + TAP_FRAMES, True)
                 if (search.reach(edited, t, lost, e + 1, cost_from=lo) == e + 1
-                        and search.last_off < off):
-                    mends.append((search.last_off, search.last_cost, k, t, edited))
+                        and (search.last_off, search.last_slack) < (off, slack)):
+                    mends.append((search.last_off, search.last_slack, search.last_cost, k, t,
+                                  edited))
         # Of taps alike, the latest: a press shows within frames (the video's
         # SELECT at 372,441; the earliest that mends, 372,432).
-        for _, _, k, t, edited in sorted(mends, key=lambda m: (m[0], m[1], -m[3])):
+        for _, _, _, k, t, edited in sorted(mends, key=lambda m: (m[0], m[1], m[2], -m[4])):
             what = f"add {BUTTONS[k]} {t}"
             sets = [Candidate(what, masks=edited, first=t)]
             sets += [Candidate(f"{what} + {c.what}", masks=_set(c.masks, k, t, t + TAP_FRAMES, True),

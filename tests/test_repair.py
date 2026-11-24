@@ -4235,3 +4235,69 @@ def test_the_damage_is_written_after_the_draw_that_scales_it():
                             max_edits=5, max_backtracks=1, max_window=300,
                             tiers=(((0xD0D7, range(256)),),))
     assert lost == n and edits[0]["edit"] == "write D0D7=8 @102"
+
+
+def _stale_cursor_search(n, up_from=285, up_to=300, run=range(301, 311), loss=700):
+    """429,431: a move menu opens on MEGA PUNCH (the slot picked last turn);
+    the video's player presses UP (`up_from`..`up_to`) to EMBER, then A at
+    310. The labels miss the UP: the emulator's cursor stays on MEGA PUNCH,
+    and each of the frames `run` passes only on the text check's slack (its
+    tiles match the video's from before the UP). The A picks MEGA PUNCH,
+    which shows only at `loss`, past a turn of frames near the video."""
+    from scripts.repair_labels import RUN, Search
+
+    up = BUTTONS.index("up")
+
+    class Stale(Search):
+        def play(self, snapshot, masks, stop_at, record=False, cost_from=None, **_):
+            presses = sorted((s, k) for k in range(8) for s, _ in runs(masks, k))
+            moved = any(k == up and up_from <= s <= up_to for s, k in presses)
+            reach = stop_at if moved else loss
+            for s, k in presses:
+                if k == up and up_from <= s <= up_to:
+                    continue
+                if not (k == BUTTONS.index("a") and s == 310):
+                    reach = min(reach, s + RUN)   # any other press loses sync
+            reach = min(reach, stop_at)
+            slacked = [] if moved else [v for v in run if v < reach]
+            if record:
+                self.base_cost.update({v: 0.0 for v in range(reach)})
+                self.slacked.update(slacked)
+            counted = [v for v in slacked if cost_from is None or v >= cost_from]
+            self.last_cost = self.last_before = 0.0
+            self.last_off, self.last_slack = 0, len(counted)
+            return reach
+
+    return Stale(_FakeReplayer(), None, n)
+
+
+def test_a_cursor_the_text_slack_forgave_before_a_press_is_mended():
+    # 429,431: the UP the labels missed, 380 frames before the loss and
+    # beyond the beam's window; no frame was out of sync, the slack forgave
+    # the stale cursor on every one, up to the A that picked from it.
+    from scripts.repair_labels import repair
+
+    n = 1200
+    search = _stale_cursor_search(n)
+    decoded = np.zeros(n, np.int64)
+    decoded[310:310 + TAP_FRAMES] = A
+    masks, lost, _ = repair(search, decoded, _held(n), np.zeros((n, 8), np.float32),
+                            search.base(decoded, 0), n, max_edits=10, max_backtracks=1,
+                            depth=1)
+    assert lost == n
+    assert runs(masks, BUTTONS.index("up"))[0][0] in range(285, 301)
+    assert (masks[310:310 + TAP_FRAMES] == A).all()
+
+
+def test_a_slack_run_no_press_ends_is_left_alone():
+    # Text printed a few frames late passes on the slack all the time; only
+    # a run a press ends (the press acted on what the emulator showed) is
+    # a mend's.
+    from scripts.repair_labels import mended
+
+    n = 1200
+    search = _stale_cursor_search(n, run=range(201, 211))
+    decoded = np.zeros(n, np.int64)
+    decoded[310:310 + TAP_FRAMES] = A
+    search.base(decoded, 0)
+    assert mended(search, decoded, 700, n) is None
