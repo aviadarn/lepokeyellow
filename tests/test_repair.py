@@ -4452,3 +4452,51 @@ def test_an_edit_that_ties_the_labels_is_given_the_small_tiers(monkeypatch):
                                tiers=(rl.RANDOM, rl.PLAYER_SPEED), sweep=_playing_sweep(charged))
     assert lost == n
     assert "add a" in edits[0]["edit"] and "write D192+D193+D028+D029=" in edits[0]["edit"]
+
+
+class _TiedWaterWall(_HiddenWall):
+    """438,968 outside Vermilion's gym: the water's turn (FFD8) is off from
+    300 unless it is 7, and the player, stuck behind Pikachu for want of an
+    UP 15 frames sooner (an A from 306 here, past the edits a beam at the
+    first loss tries), from 320 -- which hides the
+    water's direction (D084), off from 325 unless it is 3. Every D084 ties
+    where the player sticks, the emulator's 0 the nearest change."""
+
+    def step(self):
+        from scripts.sync_opening import TEXT_LIMIT
+
+        v = self.e
+        for address, value in self.writes.get(v, ()):
+            self.memory[address] = value
+        self.e += 1
+        turned = bool((self.masks[306:316] & A).any())
+        stuck = ((v >= 300 and self.memory[0xFFD8] != 7) or (v >= 320 and not turned)
+                 or (v >= 325 and self.memory[0xD084] != 3))
+        return v, 1.0, TEXT_LIMIT if stuck else 0
+
+
+def test_writes_tied_short_of_the_margin_each_get_a_round_before_a_deep_beam(monkeypatch):
+    # 438,968: two water writes tie where the player sticks; the first, the
+    # nearer change, was handed the deep beams and half the budget, and the
+    # one whose single press plays on never had a round.
+    import scripts.repair_labels as rl
+
+    n, now = 1000, [0.0]
+    search = rl.Search(_TiedWaterWall(), (0, {0xFFD8: 0, 0xD084: 0}), n, clock=lambda: now[0])
+    masks = np.zeros(n, np.int64)
+    lost = search.base(masks, 0)
+    assert lost == 300
+    narrow = rl.beam
+
+    def beam(search, masks, held_p, onset_p, lost, limit, width=4, depth=12, *args, **kw):
+        found = narrow(search, masks, held_p, onset_p, lost, limit, width, depth, *args, **kw)
+        if depth > 1 and found is None:
+            now[0] += 400       # a deep beam that finds nothing: its rounds take minutes
+        return found
+
+    monkeypatch.setattr(rl, "beam", beam)
+    _, lost, edits = rl.repair(search, masks, _held(n), np.zeros((n, 8), np.float32), lost, n,
+                               max_edits=5, max_backtracks=1, max_window=300, stuck_budget=2400,
+                               tiers=(rl.TILE_ANIMATION,))
+    assert lost == n
+    assert "FFD8=7 D084=3" in edits[0]["edit"] and "add a" in edits[0]["edit"]

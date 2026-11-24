@@ -548,6 +548,7 @@ def onset(search: "Search", lost: int, since: int | None = None) -> int | None:
 PARTIAL_TIES = 32   # writes a tier ties furthest short of MARGIN, played for nearness
 SOONER = 2          # sets that lose sync sooner, more of the frames before in sync, given writes
 TIED = 24           # sets that lose sync where the labels do, given the small tiers' writes
+SHALLOW = 8         # writes short of the margin given one beam round each before the deep beams
 LIKELIER = 6.0      # ... or that the IDM reads this much likelier than the labels (log odds)
 # Video frames of further reach between saves of a run's labels: one the
 # watchdog stops keeps all but these.
@@ -2070,7 +2071,37 @@ def repair(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.nd
         # shows a frame later (a shift of 1, which 40 frames back would land
         # in the HP bar's drain).
         # Given `until`, none goes on past that clock.
+        # Writes tied where they lose differ only after it, so first each of
+        # the first SHALLOW gets one round (438,968: two water writes tie
+        # where the player sticks behind Pikachu; the nearer change's deep
+        # beams took the time, the other's UP 16 frames sooner plays on).
+        def shallow(partials, until):
+            if len(partials) < 2:
+                return None
+            for p in partials[:SHALLOW]:
+                if search.out_of_time() or (until is not None and search.clock() >= until):
+                    return None
+                kept = search.writes
+                search.writes = p.writes
+                start = search.base(m, p.first)
+                prefix = p.what + " + "
+                skip = frozenset(e[len(prefix):] for e in exclude if e.startswith(prefix))
+                found = beam(search, m, held_p, onset_p, start, limit, width, 1, window, cap,
+                             skip, avoid)
+                search.writes = kept
+                search.base(m, p.first)
+                if found is not None and found.reach >= at + MARGIN:
+                    both = Candidate(prefix + found.what, masks=found.masks,
+                                     first=min(p.first, found.first), prior=found.prior,
+                                     reach=found.reach)
+                    both.writes = found.writes if found.writes is not None else p.writes
+                    return both
+            return None
+
         def complete(partials, until=None):
+            found = shallow(partials, until)
+            if found is not None:
+                return found
             for p in partials:
                 if search.out_of_time() or (until is not None and search.clock() >= until):
                     return None
