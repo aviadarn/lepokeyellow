@@ -260,6 +260,25 @@ def REPEL(memory) -> tuple:
 REPEL.small = True
 
 
+ENEMY_SELECTED_MOVE, ENEMY_MOVES = 0xCCDD, 0xCFEC     # wEnemySelectedMove, wEnemyMonMoves
+
+
+def ENEMY_MOVE(memory) -> tuple:
+    """In a battle, the move the enemy picked: shown only once its turn
+    runs, by its name (544,967: the video's VULPIX used EMBER, the
+    emulator's ROAR; no write of the random bytes near the turn's start
+    played further). Each of its other moves: 3 writes at most."""
+    if not memory[IN_BATTLE]:
+        return ()
+    now = memory[ENEMY_SELECTED_MOVE]
+    moves = tuple(dict.fromkeys(m for m in (memory[ENEMY_MOVES + k] for k in range(4))
+                                if m and m != now))
+    return ((ENEMY_SELECTED_MOVE, moves),) if moves else ()
+
+
+ENEMY_MOVE.small = True
+
+
 PIKACHU_HAPPINESS, PIKACHU_MOOD = 0xD46F, 0xD470      # wPikachuHappiness, wPikachuMood
 # The bands GetPikaPicAnimationScriptIndex reads them in.
 HAPPINESS_BANDS = ((0, 50), (51, 100), (101, 130), (131, 160), (161, 200), (201, 250), (251, 255))
@@ -538,6 +557,7 @@ TIERS = {"tile": TILE_ANIMATION, "menu": MENU_CURSOR, "badges": BADGES, "random"
          "shift": TIMING,
          "dvs": PARTY_DVS, "enemy": ENEMY_STATS, "enemydvs": ENEMY_DVS, "pikachu": PIKACHU,
          "speed": PLAYER_SPEED, "trash": TRASH, "repel": REPEL,
+         "enemymove": ENEMY_MOVE,
          "npc": NPC_DELAYS,
          # Made in main, from the video and the ROM's font.
          "shown": Shown}
@@ -2805,7 +2825,7 @@ def main() -> None:
     # The enemy's before the party's DVs: in a battle its values are what the
     # turns show, and with three members the DVs are six registers (82,129).
     parser.add_argument("--resync",
-                        default="tile,random,npc,enemy,enemydvs,speed,trash,repel,dvs,pikachu,shown,shift",
+                        default="tile,random,npc,enemy,enemydvs,speed,trash,repel,enemymove,dvs,pikachu,shown,shift",
                         help="hidden-state tiers to try where no edit helps: tile, menu, badges, "
                              "random, shift (frames the video's game took longer), "
                              "npc (when each NPC steps next), dvs (the party's), enemy "

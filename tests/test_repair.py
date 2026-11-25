@@ -4884,3 +4884,54 @@ def test_a_write_after_an_edit_that_ties_is_completed_by_the_beam():
     assert lost == n
     assert len(edits) == 1                      # the beam's LEFT kept in the labels
     assert "start" in edits[0]["edit"] and "FFD8=7" in edits[0]["edit"] and "left" in edits[0]["edit"]
+
+
+def test_the_enemy_move_tier_is_its_other_moves_in_a_battle():
+    # 544,967: the video's VULPIX used EMBER, the emulator's ROAR. No write
+    # of the random bytes near the turn's start played further; the move
+    # the enemy picked, written before its turn runs, does.
+    from scripts.repair_labels import ENEMY_MOVE, parse_tiers
+
+    battle = {0xD056: 2, 0xCCDD: 46, 0xCFEC: 52, 0xCFED: 39, 0xCFEE: 98, 0xCFEF: 46}
+    assert ENEMY_MOVE(battle) == ((0xCCDD, (52, 39, 98)),)
+    assert ENEMY_MOVE({**battle, 0xCFEE: 0, 0xCFEF: 0}) == ((0xCCDD, (52, 39)),)
+    assert ENEMY_MOVE({**battle, 0xD056: 0}) == ()
+    assert ENEMY_MOVE.small and ENEMY_MOVE in parse_tiers("enemymove")
+
+
+class _PickedMoveWall(_HiddenWall):
+    """The enemy picks its move at 100 (wEnemySelectedMove) and uses it at
+    250; its name shows from 300: the video's is the second of its moves."""
+
+    def __init__(self):
+        super().__init__()
+        self.memory.update({0xD056: 2, 0xCCDD: 0, 0xCFEC: 10, 0xCFED: 20, 0xCFEE: 0, 0xCFEF: 0})
+
+    def step(self):
+        from scripts.sync_opening import TEXT_LIMIT
+
+        v = self.e
+        for address, value in self.writes.get(v, ()):
+            self.memory[address] = value
+        if v == 100:
+            self.memory[0xCCDD] = 10
+        if v == 250:
+            self.memory["used"] = self.memory[0xCCDD]
+        self.e += 1
+        return v, 1.0, TEXT_LIMIT if v >= 300 and self.memory.get("used") != 20 else 0
+
+
+def test_the_enemy_move_is_written_before_its_turn_runs():
+    import scripts.repair_labels as rl
+
+    n = 1000
+    wall = _PickedMoveWall()
+    search = rl.Search(wall, wall.save(), n)
+    masks = np.zeros(n, np.int64)
+    lost = search.base(masks, 0)
+    assert lost == 300
+    _, lost, edits = rl.repair(search, masks, _held(n), np.zeros((n, 8), np.float32), lost, n,
+                               max_edits=5, max_backtracks=1, max_window=300,
+                               tiers=(rl.ENEMY_MOVE,))
+    assert lost == n
+    assert "CCDD=20" in edits[0]["edit"]
