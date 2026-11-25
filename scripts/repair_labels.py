@@ -243,6 +243,23 @@ def TRASH(memory) -> tuple:
 TRASH.small = True
 
 
+REPEL_STEPS, REPEL_SPAN = 0xD0DA, 3     # wRepelRemainingSteps
+
+
+def REPEL(memory) -> tuple:
+    """While a REPEL works, the steps it has left: shown only as "REPEL's
+    effect wore off." (534,152: a step sooner in the emulator than in the
+    video, a step the replay took differently long before). Up to
+    REPEL_SPAN either side of the emulator's, never 0: at most 7 writes."""
+    now = int(memory[REPEL_STEPS])
+    if not now:
+        return ()
+    return ((REPEL_STEPS, range(max(1, now - REPEL_SPAN), now + REPEL_SPAN + 1)),)
+
+
+REPEL.small = True
+
+
 PIKACHU_HAPPINESS, PIKACHU_MOOD = 0xD46F, 0xD470      # wPikachuHappiness, wPikachuMood
 # The bands GetPikaPicAnimationScriptIndex reads them in.
 HAPPINESS_BANDS = ((0, 50), (51, 100), (101, 130), (131, 160), (161, 200), (201, 250), (251, 255))
@@ -520,7 +537,7 @@ class _After:
 TIERS = {"tile": TILE_ANIMATION, "menu": MENU_CURSOR, "badges": BADGES, "random": RANDOM,
          "shift": TIMING,
          "dvs": PARTY_DVS, "enemy": ENEMY_STATS, "enemydvs": ENEMY_DVS, "pikachu": PIKACHU,
-         "speed": PLAYER_SPEED, "trash": TRASH,
+         "speed": PLAYER_SPEED, "trash": TRASH, "repel": REPEL,
          "npc": NPC_DELAYS,
          # Made in main, from the video and the ROM's font.
          "shown": Shown}
@@ -2788,7 +2805,7 @@ def main() -> None:
     # The enemy's before the party's DVs: in a battle its values are what the
     # turns show, and with three members the DVs are six registers (82,129).
     parser.add_argument("--resync",
-                        default="tile,random,npc,enemy,enemydvs,speed,trash,dvs,pikachu,shown,shift",
+                        default="tile,random,npc,enemy,enemydvs,speed,trash,repel,dvs,pikachu,shown,shift",
                         help="hidden-state tiers to try where no edit helps: tile, menu, badges, "
                              "random, shift (frames the video's game took longer), "
                              "npc (when each NPC steps next), dvs (the party's), enemy "

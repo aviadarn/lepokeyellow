@@ -4788,6 +4788,53 @@ def test_the_can_with_the_first_switch_is_written_where_the_video_finds_it():
     assert "D742=4" in edits[0]["edit"]
 
 
+def test_the_repel_tier_is_the_steps_left_near_the_emulators():
+    from scripts.repair_labels import REPEL, REPEL_SPAN, parse_tiers
+
+    assert REPEL({0xD0DA: 0}) == ()
+    assert REPEL({0xD0DA: 30}) == ((0xD0DA, range(30 - REPEL_SPAN, 30 + REPEL_SPAN + 1)),)
+    assert REPEL({0xD0DA: 1}) == ((0xD0DA, range(1, 1 + REPEL_SPAN + 1)),)
+    assert REPEL.small and REPEL in parse_tiers("repel")
+
+
+class _RepelWall(_HiddenWall):
+    """534,152 in Cerulean: "REPEL's effect wore off." one step sooner in
+    the emulator than in the video. A step every 50 frames; the video's
+    REPEL wears off at 350, the emulator's at 300."""
+
+    def __init__(self):
+        super().__init__()
+        self.memory.update({0xD0DA: 6})
+
+    def step(self):
+        from scripts.sync_opening import TEXT_LIMIT
+
+        v = self.e
+        for address, value in self.writes.get(v, ()):
+            self.memory[address] = value
+        if v and v % 50 == 0 and self.memory[0xD0DA]:
+            self.memory[0xD0DA] -= 1
+        self.e += 1
+        off = (self.memory[0xD0DA] == 0) != (v >= 350)
+        return v, 1.0, TEXT_LIMIT if v >= 300 and off else 0
+
+
+def test_the_repel_steps_are_written_where_the_video_wears_it_off_later():
+    import scripts.repair_labels as rl
+
+    n = 1000
+    wall = _RepelWall()
+    search = rl.Search(wall, wall.save(), n)
+    masks = np.zeros(n, np.int64)
+    lost = search.base(masks, 0)
+    assert lost == 300
+    _, lost, edits = rl.repair(search, masks, _held(n), np.zeros((n, 8), np.float32), lost, n,
+                               max_edits=5, max_backtracks=1, max_window=300,
+                               tiers=(rl.REPEL,))
+    assert lost == n
+    assert "D0DA=" in edits[0]["edit"]
+
+
 def test_where_the_replay_went_off_is_the_last_forgiven_runs_first_frame():
     from scripts.repair_labels import went_off
 
