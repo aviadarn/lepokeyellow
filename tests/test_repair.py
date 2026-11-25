@@ -398,6 +398,41 @@ def test_an_npc_step_the_emulator_missed_is_started_where_the_video_shows_it():
                for t, ps in search.writes.items() if 143 <= t <= 148)
 
 
+def test_an_npc_that_turns_the_video_shows_turned_is_turned_where_it_does():
+    # 477,454 on Route 6: a trainer who turns at random faced down in the
+    # video from about 477,437, his patch off the emulator's from 477,435;
+    # the emulator's turned left at 477,440 and spotted the player. Its
+    # facing, written a few frames after the patch is off (his delay held
+    # or not), plays on; his delay and the random bytes before it do not
+    # -- the turn draws its next delay too.
+    from scripts.repair_labels import SPRITE_MOVEMENTS, SPRITE_PLACE, Search, repair
+
+    k, facing = 6, SPRITE_PLACE[2] + 16 * 6
+
+    class Replayer(_FakeReplayer):
+        memory = {SPRITE_MOVEMENTS + 16 * k: 0xFF}
+
+    class Turner(Search):
+        def missed_steps(self, masks, lo, lost):
+            return [(435, k)] if lo <= 435 < lost else []
+
+        def play(self, snapshot, masks, stop_at, record=False, writes=None, **_):
+            self.last_cost = self.last_before = 0.0
+            pairs = [(t, p) for t, ps in (self.writes if writes is None else writes).items()
+                     for p in ps]
+            ok = any(437 <= t <= 440 and p == (facing, 0) for t, p in pairs)
+            return stop_at if ok else min(454, stop_at)
+
+    n = 1200
+    decoded = np.zeros(n, np.int64)
+    search = Turner(Replayer(), None, n)
+    masks, lost, _ = repair(search, decoded, _held(n), np.zeros((n, 8), np.float32),
+                            search.base(decoded, 0), n, max_edits=10, max_backtracks=1,
+                            depth=1)
+    assert lost == n
+    assert any((facing, 0) in ps for t, ps in search.writes.items() if 437 <= t <= 440)
+
+
 def test_an_npc_coming_into_view_off_the_videos_place_is_moved_while_hidden():
     # 384,838: walking west in the Game Corner, a gambler who walks at random
     # came into view a tile below the video's -- the video's had stepped up
@@ -460,6 +495,36 @@ def test_an_npc_coming_into_view_off_the_videos_place_that_then_stands_is_held_t
                             depth=1)
     assert lost == n
     assert moved <= set(search.writes.get(258, ())) and held in search.writes[258]
+
+
+def test_an_npc_that_turns_is_turned_the_frame_after_it_comes_into_view():
+    # 477,454 on Route 6: a trainer who turns at random came into view at
+    # 477,415 facing left, and spotted the player; the video's faced up.
+    # Coming into view the game draws his facing and delay afresh, so what
+    # was written while he was hidden is gone: he is turned, his delay held,
+    # the frame after he shows.
+    from scripts.repair_labels import SPRITE_DELAYS, SPRITE_PLACE, Search, repair
+
+    k = 6
+    turned = {(SPRITE_PLACE[2] + 16 * k, 4), (SPRITE_DELAYS + 16 * k, 0x7F)}
+
+    class Turning(Search):
+        def arrivals(self, masks, lo, lost):
+            return [(415, k, 376, 0xFF, (28, 212, 0, 8, 8, 30, 23))] if lo <= 415 < lost else []
+
+        def play(self, snapshot, masks, stop_at, record=False, writes=None, **_):
+            self.last_cost = self.last_before = 0.0
+            at = set((self.writes if writes is None else writes).get(416, ()))
+            return stop_at if turned <= at else min(454, stop_at)
+
+    n = 1200
+    decoded = np.zeros(n, np.int64)
+    search = Turning(_FakeReplayer(), None, n)
+    masks, lost, _ = repair(search, decoded, _held(n), np.zeros((n, 8), np.float32),
+                            search.base(decoded, 0), n, max_edits=10, max_backtracks=1,
+                            depth=1)
+    assert lost == n
+    assert turned <= set(search.writes.get(416, ()))
 
 
 def test_an_npc_coming_into_view_is_placed_before_missed_steps_are_swept():

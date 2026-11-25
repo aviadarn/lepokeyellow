@@ -1954,6 +1954,7 @@ def scrolled(search: Search, masks: np.ndarray, lost: int, limit: int, window: i
 
 STEP_BACK = 600     # frames before a loss an NPC's step the emulator missed is looked for in
 STEP_LEADS = (3, 2, 4, 1, 6, 8)   # frames before its patch is off a missed step starts
+TURN_LAGS = (2, 4, 1, 6, 8, 12)   # frames after it a missed turn is written
 NPC_PATCH = 20      # pixels of an NPC's 16x16 patch off the video's: not where the video's is
 
 
@@ -1975,6 +1976,32 @@ def stepped(search: Search, masks: np.ndarray, lost: int, limit: int, window: in
     before = sum(c for u, c in search.base_cost.items() if cost_from <= u < lost)
     for first, k in search.missed_steps(masks, max(lost - STEP_BACK, search.judge_from), lost):
         delay = SPRITE_DELAYS + 16 * k
+        # One that turns (STAY): the way it faces written TURN_LAGS frames
+        # after its patch is off, its delay held or not -- a turn draws the
+        # next delay as well, so one made to come with a random byte comes
+        # again (477,454: a Route 6 trainer the video's faced down from
+        # 477,437; the emulator's turned left at 477,440 and spotted the
+        # player).
+        if search._byte(SPRITE_MOVEMENTS + 16 * k) == RANDOM_MOVEMENTS[1]:
+            for lag in TURN_LAGS:
+                at, best = first + lag, None
+                for (name, _, _, face), held in itertools.product(PLACES, (True, False)):
+                    if search.out_of_time():
+                        return best
+                    what = f"turn sprite {k} {name}{' held' if held else ''} @{at}"
+                    if what in exclude:
+                        continue
+                    pairs = ((SPRITE_PLACE[2] + 16 * k, face),)
+                    pairs += ((delay, HELD_DELAY),) if held else ()
+                    writes = _with(search.writes, at, pairs)
+                    reach = search.reach(masks, at, lost, stop, writes=writes, cost_from=cost_from)
+                    if (reach >= lost + MARGIN and search.last_before <= before + LUCKY
+                            and (best is None or reach > best.reach)):
+                        best = Candidate(what, masks=masks, first=at, reach=reach)
+                        best.cost, best.before, best.writes = (search.last_cost, search.last_before,
+                                                               writes)
+                if best is not None:
+                    return best
         for lead in STEP_LEADS:
             at, best = first - lead, None
             for r in range(256):
@@ -2032,17 +2059,28 @@ def placed(search: Search, masks: np.ndarray, lost: int, limit: int, window: int
     since = forgiven(search, lost, window)
     cost_from = lost - COST_SPAN if since is None else min(lost - COST_SPAN, since)
     before = sum(c for u, c in search.base_cost.items() if cost_from <= u < lost)
-    for _, k, at, movement, place in search.arrivals(masks, max(lost - ARRIVE_BACK, search.judge_from),
-                                                     lost):
+    for shown, k, at, movement, place in search.arrivals(masks, max(lost - ARRIVE_BACK, search.judge_from),
+                                                         lost):
         best = None
-        for (name, values), held in itertools.product(_places(movement, place), (False, True)):
+        tries = [(f"place sprite {k} {name}{' held' if held else ''} @{at}", at,
+                  tuple((a + 16 * k, value) for a, value in zip(SPRITE_PLACE, values))
+                  + (((SPRITE_DELAYS + 16 * k, HELD_DELAY),) if held else ()))
+                 for (name, values), held in itertools.product(_places(movement, place), (False, True))]
+        # One that turns (STAY): coming into view the game draws its facing
+        # and delay afresh, what was written while it was hidden gone -- so
+        # it is turned the frame after it shows (477,454: a Route 6 trainer
+        # came into view facing left and spotted the player, the video's
+        # facing up).
+        if movement == RANDOM_MOVEMENTS[1]:
+            tries += [(f"face sprite {k} {name}{' held' if held else ''} @{shown + 1}", shown + 1,
+                       ((SPRITE_PLACE[2] + 16 * k, face),)
+                       + (((SPRITE_DELAYS + 16 * k, HELD_DELAY),) if held else ()))
+                      for (name, _, _, face), held in itertools.product(PLACES, (False, True))]
+        for what, at, pairs in tries:
             if search.out_of_time():
                 return best
-            what = f"place sprite {k} {name}{' held' if held else ''} @{at}"
             if what in exclude:
                 continue
-            pairs = tuple((a + 16 * k, value) for a, value in zip(SPRITE_PLACE, values))
-            pairs += ((SPRITE_DELAYS + 16 * k, HELD_DELAY),) if held else ()
             writes = _with(search.writes, at, pairs)
             reach = search.reach(masks, at, lost, stop, writes=writes, cost_from=cost_from)
             if (reach >= lost + MARGIN and search.last_before <= before + LUCKY
