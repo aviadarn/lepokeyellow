@@ -381,3 +381,27 @@ def test_a_direction_the_idm_reads_held_in_a_menu_is_tapped_in_a_rhythm():
     # Where the labels hold it as the IDM reads it -- walking -- no train.
     masks[700:960] = 1 << UP
     assert not [c for c in candidates(masks, held_p, onset_p, lost, 300) if c.what.startswith("taps ")]
+
+
+def test_a_gap_between_two_holds_of_a_direction_is_bridged():
+    # 478,516 in the Underground Path, walking up a corridor whose floor
+    # repeats: the labels' UP broke off for 22 frames (478,271-478,293), a
+    # DOWN in the gap, and the emulator fell a tile behind, which showed
+    # only at the stairs 220 frames on. UP held through it, the DOWN
+    # dropped, plays on.
+    from scripts.edits import screened
+
+    n, lost = 1200, 1000
+    masks = np.zeros(n, np.int64)
+    masks[600:771] |= 1 << UP
+    masks[773:777] |= 1 << DOWN
+    masks[793:1100] |= 1 << UP
+    held_p, onset_p = _probs(n, 0.1)
+    found = {c.what: c for c in candidates(masks, held_p, onset_p, lost, 300)}
+    bridge = found["bridge up 771-793"]
+    assert (bridge.masks[771:793] == 1 << UP).all()
+    assert (bridge.masks[:771] == masks[:771]).all() and (bridge.masks[793:] == masks[793:]).all()
+    assert "bridge up 771-793" in {c.what for c in screened(masks, held_p, onset_p, lost, 300, None, 40)}
+    masks[793:1100] &= ~(1 << UP)
+    masks[850:900] |= 1 << UP                          # a gap of 79: two walks, not one
+    assert not [c for c in candidates(masks, held_p, onset_p, lost, 300) if c.what.startswith("bridge ")]

@@ -40,6 +40,7 @@ QUIET = (8, 16, 32, 64, 128, 256)   # spans whose presses all go at once
 # the bag's cursor up a row every 16-26 frames).
 TAP_PERIODS = (16, 20, 24)
 TAP_SPANS = (64, 128)
+BRIDGE = 32   # frames between two holds of a direction held through as one
 
 
 class Candidate:
@@ -207,6 +208,18 @@ def candidates(masks: np.ndarray, held_p: np.ndarray, onset_p: np.ndarray, lost:
                         if e - s < TAP_FRAMES:
                             add(f"swap {name}->{other} {s}-{e}x{TAP_FRAMES}", s,
                                 ((k, s, e, False), (j, s, min(s + TAP_FRAMES, n), True)))
+        # A gap between two holds of a direction, held through, the other
+        # directions in it released (478,516: walking up the Underground
+        # Path, the labels' UP broke off for 22 frames, a DOWN in the gap;
+        # the floor repeats, and the tile the emulator lost showed only at
+        # the stairs 220 frames on).
+        for k in PAD:
+            held = runs(masks, k)
+            for (_, e1), (s2, _) in zip(held, held[1:]):
+                if 0 < s2 - e1 <= BRIDGE and e1 < hi and s2 > lo:
+                    ops = [(k, e1, s2, True)] + [(j, e1, s2, False) for j in PAD
+                                                 if j != k and (masks[e1:s2] >> j & 1).any()]
+                    add(f"bridge {BUTTONS[k]} {e1}-{s2}", e1, tuple(ops))
         # A direction the IDM reads held where the labels mostly do not:
         # a menu's cursor moved by taps, which the IDM reads as a hold
         # (474,881: the bag's UP at 0.8-0.97 for 200 frames, the labels
@@ -271,10 +284,11 @@ def screened(masks: np.ndarray, held_p: np.ndarray, onset_p: np.ndarray, lost: i
         names = {c.what for c in kept}
         kept += [c for c in screen(candidates(masks, held_p, onset_p, lost, window, also), cap,
                                    lost=lost) if c.what not in names]
-    # Every tap train: few, and each the whole of a menu's moves at once,
-    # which no edit of a press finds one by one (474,881).
+    # Every tap train and bridge: few, and each the whole of a menu's moves
+    # or a walk's at once, which no edit of a press finds one by one
+    # (474,881; 478,516).
     names = {c.what for c in kept}
-    kept += [c for c in every if c.what.startswith("taps ") and c.what not in names]
+    kept += [c for c in every if c.what.startswith(("taps ", "bridge ")) and c.what not in names]
     if went_off is not None:
         names = {c.what for c in kept}
         kept += [c for c in every if c.what not in names and c.what.split(" ", 1)[0] in ("start", "end")
