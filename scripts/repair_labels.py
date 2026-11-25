@@ -2382,6 +2382,22 @@ def repair(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.nd
         found = scrolled(search, m, at, limit, window, exclude)
         if found is not None and found.reach != avoid:
             return found
+        # The damage alone, right after the game last worked it out: a few
+        # hundred replays, where the narrow beam and the other tiers used the
+        # whole budget before the full resync reached it (507,265: SLOWPOKE's
+        # HP after THUNDERSHOCK, 39 in the video, 47 in the emulator). Only
+        # the last: a turn's further back replays the most frames (128,356).
+        if tiers:
+            deepest = at - RESYNC_LEADS[-1]
+            ends = sorted((d + 1 for d in search.worked
+                           if d + 1 not in search.worked and deepest <= d + 1 < at),
+                          reverse=True)[:1]
+            if ends:
+                found = resync(search, m, at, limit, (((DAMAGE, range(256)),),), exclude,
+                               avoid, workers, sweep, None, small=True, later=[],
+                               leads=tuple(at - e for e in ends))
+                if found is not None or search.out_of_time():
+                    return found
         while True:
             # The narrow beam gets half of what is left while resyncs wait,
             # NARROW_FIRST at most: in a battle's text it can take a whole

@@ -3165,6 +3165,30 @@ def test_the_damage_is_written_right_after_the_game_works_it_out():
     assert lost == n and edits[0]["edit"] == "write D0D7=8 @101"
 
 
+def test_the_damage_alone_is_written_before_the_narrow_beam(monkeypatch):
+    """507,265: SLOWPOKE's HP bar after THUNDERSHOCK, 39 in the video, 47
+    in the emulator. The damage tier came last, after the narrow beam and the
+    other tiers had used the budget. Writing the damage alone takes a few
+    replays, so it goes before the narrow beam."""
+    import scripts.repair_labels as rl
+
+    n = 1000
+    wall = _DamageWall()
+    search = rl.Search(wall, (0, {0xFFD8: 0, 0xD084: 0, 0xD0D7: 0, 0xCFF2: 0}), n)
+    masks = np.zeros(n, np.int64)
+    lost = search.base(masks, 0)
+    assert lost == 300 and 100 in search.worked
+    beams = []
+    real = rl.beam
+    monkeypatch.setattr(rl, "beam", lambda *a, **k: beams.append(a[4]) or real(*a, **k))
+    _, lost, edits = rl.repair(search, masks, _held(n), np.zeros((n, 8), np.float32), lost, n,
+                               max_edits=5, max_backtracks=1, max_window=300,
+                               tiers=(((0xD0D7, range(256)), (0xCFF2, range(256))),),
+                               sweep=lambda *a, **k: [])
+    assert lost == n and edits[0]["edit"] == "write D0D7=8 @101"
+    assert beams == []
+
+
 class _MovePickWall(_HiddenWall):
     """129,568: the BUG CATCHER's CATERPIE picks its move on a draw at 50, as
     the turn starts; the turn's damage is worked out from 70; the move it
