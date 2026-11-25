@@ -405,3 +405,27 @@ def test_a_gap_between_two_holds_of_a_direction_is_bridged():
     masks[793:1100] &= ~(1 << UP)
     masks[850:900] |= 1 << UP                          # a gap of 79: two walks, not one
     assert not [c for c in candidates(masks, held_p, onset_p, lost, 300) if c.what.startswith("bridge ")]
+
+
+def test_a_turn_and_an_a_where_the_player_stands_are_one_edit():
+    # 536,717 in a house: the video's player turns LEFT to the POKéMON
+    # beside them and talks to it; the labels have neither. The turn alone
+    # changes a sprite, the A alone talks to nothing: neither plays on
+    # alone. The tap and the A after it, as one edit, where no direction
+    # and no A is held up to the loss.
+    from scripts.edits import TALK_BEFORE, TALK_GAPS, screened
+
+    left = BUTTONS.index("left")
+    n, lost = 1200, 1000
+    masks = np.zeros(n, np.int64)
+    masks[900:960] |= 1 << UP
+    held_p, onset_p = _probs(n, 0.1)
+    found = {c.what: c for c in candidates(masks, held_p, onset_p, lost, 300)}
+    gap = TALK_GAPS[0]
+    talk = found[f"talk left 970/{gap}"]
+    assert (talk.masks[970:970 + TAP_FRAMES] == 1 << left).all()
+    assert (talk.masks[970 + gap:970 + gap + TAP_FRAMES] == 1 << A).all()
+    assert (talk.masks[:970] == masks[:970]).all()
+    assert not [w for w in found if w.startswith("talk ") and int(w.split()[2].split("/")[0]) < 960]
+    assert all(lost - TALK_BEFORE <= int(w.split()[2].split("/")[0]) for w in found if w.startswith("talk "))
+    assert f"talk left 970/{gap}" in {c.what for c in screened(masks, held_p, onset_p, lost, 300, None, 40)}

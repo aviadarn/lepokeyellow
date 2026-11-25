@@ -41,6 +41,12 @@ QUIET = (8, 16, 32, 64, 128, 256)   # spans whose presses all go at once
 TAP_PERIODS = (16, 20, 24)
 TAP_SPANS = (64, 128)
 BRIDGE = 32   # frames between two holds of a direction held through as one
+# A turn and an A after it, where the player stands: talking to what is
+# beside them (536,717: the video's player turns LEFT to a POKéMON and
+# talks to it). TALK_BEFORE frames before the loss at most; the A
+# TALK_GAPS frames after the tap.
+TALK_BEFORE = 60
+TALK_GAPS = (8, 16)
 
 
 class Candidate:
@@ -248,6 +254,23 @@ def candidates(masks: np.ndarray, held_p: np.ndarray, onset_p: np.ndarray, lost:
                             if x + TAP_FRAMES < stop:
                                 ops.append((k, x + TAP_FRAMES, stop, False))
                         add(f"taps {name} {t}x{span}/{period}", t, tuple(ops))
+        # A tap of a direction and an A after it, as one edit, where no
+        # direction and no A is held from there to the loss: the turn alone
+        # changes a sprite, the A alone talks to nothing (536,717).
+        quiet_pad = 0
+        for k in (*PAD, BUTTONS.index("a")):
+            quiet_pad |= 1 << k
+        a = BUTTONS.index("a")
+        for k in PAD:
+            for t in range(max(lo, lost - TALK_BEFORE), min(hi, lost)):
+                if t % GRID or (masks[t:lost] & quiet_pad).any():
+                    continue
+                for gap in TALK_GAPS:
+                    if t + gap >= lost:
+                        continue
+                    ops = ((k, t, min(t + TAP_FRAMES, n), True),
+                           (a, t + gap, min(t + gap + TAP_FRAMES, n), True))
+                    add(f"talk {BUTTONS[k]} {t}/{gap}", t, ops)
         # Every press starting in a span, of any button: 181,914 in Mt.
         # Moon, after the Super Nerd's battle, the IDM read A and START at
         # 0.8 for 100 frames, and 3 UPs and 5 STARTs the video's player
@@ -284,11 +307,11 @@ def screened(masks: np.ndarray, held_p: np.ndarray, onset_p: np.ndarray, lost: i
         names = {c.what for c in kept}
         kept += [c for c in screen(candidates(masks, held_p, onset_p, lost, window, also), cap,
                                    lost=lost) if c.what not in names]
-    # Every tap train and bridge: few, and each the whole of a menu's moves
-    # or a walk's at once, which no edit of a press finds one by one
-    # (474,881; 478,516).
+    # Every tap train, bridge and talk: few, and each the whole of a menu's
+    # moves, a walk's or a turn and its A at once, which no edit of a press
+    # finds one by one (474,881; 478,516; 536,717).
     names = {c.what for c in kept}
-    kept += [c for c in every if c.what.startswith(("taps ", "bridge ")) and c.what not in names]
+    kept += [c for c in every if c.what.startswith(("taps ", "bridge ", "talk ")) and c.what not in names]
     if went_off is not None:
         names = {c.what for c in kept}
         kept += [c for c in every if c.what not in names and c.what.split(" ", 1)[0] in ("start", "end")
