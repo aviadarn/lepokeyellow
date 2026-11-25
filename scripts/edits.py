@@ -36,6 +36,10 @@ SPLITS = 3
 CUT_SLACK = 2
 FLOOR = 0.01
 QUIET = (8, 16, 32, 64, 128, 256)   # spans whose presses all go at once
+# A direction tapped in a rhythm: every PERIOD frames for a SPAN (474,881:
+# the bag's cursor up a row every 16-26 frames).
+TAP_PERIODS = (16, 20, 24)
+TAP_SPANS = (64, 128)
 
 
 class Candidate:
@@ -203,6 +207,34 @@ def candidates(masks: np.ndarray, held_p: np.ndarray, onset_p: np.ndarray, lost:
                         if e - s < TAP_FRAMES:
                             add(f"swap {name}->{other} {s}-{e}x{TAP_FRAMES}", s,
                                 ((k, s, e, False), (j, s, min(s + TAP_FRAMES, n), True)))
+        # A direction the IDM reads held where the labels mostly do not:
+        # a menu's cursor moved by taps, which the IDM reads as a hold
+        # (474,881: the bag's UP at 0.8-0.97 for 200 frames, the labels
+        # holding DOWN, LEFT and SELECT). Everything released and the
+        # direction tapped every PERIOD frames, from each grid frame up to
+        # BANDS[1] before the loss.
+        for k in PAD:
+            name = BUTTONS[k]
+            for t in range(max(lo, lost - BANDS[1]), min(hi, lost)):
+                if t % GRID:
+                    continue
+                for span in TAP_SPANS:
+                    e = min(t + span, n)
+                    # Read held, likelier than not, where the train starts
+                    # (its first TAP_SPANS[0] frames: 0.61 from 474,835).
+                    if (held_p[t:min(t + TAP_SPANS[0], n), k].mean() <= 0.5
+                            or (masks[t:e] >> k & 1).mean() >= 0.5):
+                        continue
+                    for period in TAP_PERIODS:
+                        taps = list(range(t, e, period))
+                        ops = [(j, t, e, False) for j in range(8)
+                               if j != k and (masks[t:e] >> j & 1).any()]
+                        for i, x in enumerate(taps):
+                            stop = taps[i + 1] if i + 1 < len(taps) else e
+                            ops.append((k, x, min(x + TAP_FRAMES, stop), True))
+                            if x + TAP_FRAMES < stop:
+                                ops.append((k, x + TAP_FRAMES, stop, False))
+                        add(f"taps {name} {t}x{span}/{period}", t, tuple(ops))
         # Every press starting in a span, of any button: 181,914 in Mt.
         # Moon, after the Super Nerd's battle, the IDM read A and START at
         # 0.8 for 100 frames, and 3 UPs and 5 STARTs the video's player
@@ -239,6 +271,10 @@ def screened(masks: np.ndarray, held_p: np.ndarray, onset_p: np.ndarray, lost: i
         names = {c.what for c in kept}
         kept += [c for c in screen(candidates(masks, held_p, onset_p, lost, window, also), cap,
                                    lost=lost) if c.what not in names]
+    # Every tap train: few, and each the whole of a menu's moves at once,
+    # which no edit of a press finds one by one (474,881).
+    names = {c.what for c in kept}
+    kept += [c for c in every if c.what.startswith("taps ") and c.what not in names]
     if went_off is not None:
         names = {c.what for c in kept}
         kept += [c for c in every if c.what not in names and c.what.split(" ", 1)[0] in ("start", "end")

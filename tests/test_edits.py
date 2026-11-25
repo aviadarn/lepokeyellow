@@ -355,3 +355,29 @@ def test_every_move_of_a_press_where_the_replay_first_went_off_is_screened():
     for d in (1, 2, 4, 8, 16, 32):
         assert f"start a 850->{850 - d}" in kept and f"end a 855->{855 + d}" in kept
     assert without <= kept
+
+
+def test_a_direction_the_idm_reads_held_in_a_menu_is_tapped_in_a_rhythm():
+    # 474,881 in Diglett's Cave: the bag's cursor goes up a row every 16-26
+    # frames, and the IDM reads UP held at 0.8-0.97 for 200 frames; the
+    # labels held DOWN, LEFT and SELECT there. All released and UP tapped
+    # every 24 frames from 474,835 plays to 474,957.
+    from scripts.edits import screened
+
+    n, lost = 1200, 900
+    masks = np.zeros(n, np.int64)
+    masks[700:960] |= 1 << DOWN
+    held_p, onset_p = _probs(n, 0.1)
+    held_p[700:1000, UP] = 0.9
+    found = {c.what: c for c in candidates(masks, held_p, onset_p, lost, 300)}
+    train = found["taps up 835x128/24"]
+    edited = train.masks
+    ups = [t for t in range(835, 835 + 128) if edited[t] >> UP & 1]
+    assert ups[0] == 835 and ups[TAP_FRAMES] == 835 + 24 and len(ups) == 6 * TAP_FRAMES
+    assert not (edited[835:835 + 128] & ~(1 << UP)).any()            # all else released
+    assert (edited[:835] == masks[:835]).all() and (edited[963:] == masks[963:]).all()
+    kept = {c.what for c in screened(masks, held_p, onset_p, lost, 300, None, 40)}
+    assert "taps up 835x128/24" in kept
+    # Where the labels hold it as the IDM reads it -- walking -- no train.
+    masks[700:960] = 1 << UP
+    assert not [c for c in candidates(masks, held_p, onset_p, lost, 300) if c.what.startswith("taps ")]
