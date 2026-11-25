@@ -3230,6 +3230,32 @@ def test_the_random_bytes_are_written_where_a_turn_drew_before_its_damage():
     assert lost == n and edits[0]["edit"] == "write FFD3=128 @50"
 
 
+def test_the_draw_that_picked_the_move_is_written_before_the_narrow_beam(monkeypatch):
+    """527,314: MEOWTH's GROWL in the video, SCRATCH in the emulator, picked
+    on a draw 327 frames before the loss as the turn began. The budget went
+    on the small tiers and the tied sets before the full resync reached it.
+    hRandomAdd alone at the draws just before the last turn's damage takes a
+    few hundred replays, so it goes before the narrow beam."""
+    import scripts.repair_labels as rl
+
+    n = 1000
+    wall = _MovePickWall()
+    wall.drawn = []
+    search = rl.Search(wall, (0, {0xFFD8: 0, 0xD084: 0, 0xFFD3: 0, 0xD0D7: 0}), n)
+    masks = np.zeros(n, np.int64)
+    lost = search.base(masks, 0)
+    assert lost == 380 and 50 in search.draws and 70 in search.worked
+    beams = []
+    real = rl.beam
+    monkeypatch.setattr(rl, "beam", lambda *a, **k: beams.append(a[4]) or real(*a, **k))
+    _, lost, edits = rl.repair(search, masks, _held(n), np.zeros((n, 8), np.float32), lost, n,
+                               max_edits=5, max_backtracks=1, max_window=300,
+                               tiers=(((0xFFD3, range(256)), (0xFFD4, range(256))),),
+                               sweep=lambda *a, **k: [])
+    assert lost == n and edits[0]["edit"].startswith("write FFD3=128") and "@50" in edits[0]["edit"]
+    assert beams == []
+
+
 class _TwoTurnWall(_MovePickWall):
     """... with a turn before, its damage worked out at 20: a write there
     replays the most frames, and the search's budget went on it (574 s at

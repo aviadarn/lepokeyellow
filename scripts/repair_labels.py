@@ -2398,6 +2398,22 @@ def repair(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.nd
                                leads=tuple(at - e for e in ends))
                 if found is not None or search.out_of_time():
                     return found
+            # ... then hRandomAdd alone at the draws just before that turn's
+            # damage, where the enemy picked its move as the turn began
+            # (527,314: MEOWTH's GROWL, drawn 327 frames before the loss; the
+            # small tiers and the tied sets used the budget first).
+            adds = [values for tier in tiers if not callable(tier)
+                    for a, values in tier if a == RANDOM_BYTES[0]]
+            starts = sorted((d for d in search.worked
+                             if d - 1 not in search.worked and deepest <= d < at), reverse=True)[:1]
+            drew = sorted({d for s in starts for d in search.draws
+                           if s - DRAW_SPAN <= d <= s and deepest <= d}, reverse=True)[:DRAWS]
+            if adds and drew:
+                found = resync(search, m, at, limit, (((RANDOM_BYTES[0], adds[0]),),), exclude,
+                               avoid, workers, sweep, None, small=True, later=[],
+                               leads=tuple(at - d for d in drew))
+                if found is not None or search.out_of_time():
+                    return found
         while True:
             # The narrow beam gets half of what is left while resyncs wait,
             # NARROW_FIRST at most: in a battle's text it can take a whole
