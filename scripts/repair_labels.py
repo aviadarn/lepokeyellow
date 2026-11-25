@@ -589,6 +589,7 @@ PARTIAL_TIES = 32   # writes a tier ties furthest short of MARGIN, played for ne
 SOONER = 2          # sets that lose sync sooner, more of the frames before in sync, given writes
 TIED = 24           # sets that lose sync where the labels do, given the small tiers' writes
 SHALLOW = 8         # writes short of the margin given one beam round each before the deep beams
+SCROLL_AFTER = 8    # edits nearer the video the d-pad as the video scrolls is tried after
 LIKELIER = 6.0      # ... or that the IDM reads this much likelier than the labels (log odds)
 # Video frames of further reach between saves of a run's labels: one the
 # watchdog stops keeps all but these.
@@ -722,6 +723,8 @@ class Search:
         self.sooner: list = []
         # ... and those that lost sync where the labels did, no nearer.
         self.tied: list = []
+        # ... and the nearest of all that got nearer the video, nearest first.
+        self.closer: list = []
         # ... and those that lost sync sooner the IDM reads far likelier
         # than the labels, furthest first.
         self.likelier: list = []
@@ -1116,6 +1119,7 @@ def beam(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.ndar
     best, lucky, waited, seen = None, None, 0, set()
     nearest, neutral = root.cost, 0
     search.nearer, search.sooner, search.likelier, search.tied = [], [], [], []
+    search.closer = []
     for _ in range(depth):
         children = []
         for member in frontier:
@@ -1180,6 +1184,14 @@ def beam(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.ndar
                 if c.reach > lost or (c.reach == lost and c.cost < root.cost - COST_EPS):
                     buttons.setdefault(_group(c)[1], c)
             search.nearer = list(buttons.values())
+            # ... and the SCROLL_AFTER of them all fewest frames out of sync,
+            # then the SCROLL_AFTER nearest (479,128: the A 4 frames sooner,
+            # 1 frame off where an UP held on is 5, which it is less near).
+            got = [c for c in children if c.reach > lost or
+                   (c.reach == lost and c.cost < root.cost - COST_EPS)]
+            fewest = sorted(got, key=lambda c: (getattr(c, "off", 0), c.cost))[:SCROLL_AFTER]
+            search.closer = fewest + [c for c in sorted(got, key=lambda c: c.cost)[:SCROLL_AFTER]
+                                      if c not in fewest]
             # ... and the nearest that lost sync where the labels do, no
             # nearer, of each kind: what a hidden value decides may show
             # only after the loss (433,342: the A that picks DOUBLE KICK,
@@ -2383,6 +2395,24 @@ def repair(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.nd
             if found is not None or search.out_of_time():
                 return found
             if w == window:
+                # The d-pad as the video scrolls after each edit that got
+                # nearer the video (479,128: the A that closes "RED got on
+                # the BICYCLE!" 4 frames sooner loses where the labels do;
+                # the ride north is the scroll's).
+                for p in list(search.closer):
+                    if search.out_of_time():
+                        return None
+                    start = search.base(p.masks, p.first)
+                    rode = scrolled(search, p.masks, start, limit, window,
+                                    frozenset(e[len(p.what) + 3:] for e in exclude
+                                              if e.startswith(p.what + " + ")))
+                    search.base(m, p.first)
+                    if rode is not None and rode.reach >= at + MARGIN and rode.reach != avoid:
+                        both = Candidate(f"{p.what} + {rode.what}", masks=rode.masks,
+                                         first=min(p.first, rode.first), prior=p.prior,
+                                         reach=rode.reach)
+                        both.writes = p.writes
+                        return both
                 # A run of taps the IDM read as a hold of another button, before
                 # the resyncs: a replay a frame tried, where a sweep is thousands
                 # (372,194: DOWN down a bag's list, read as UP held).
