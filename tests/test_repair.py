@@ -4626,3 +4626,13 @@ def test_the_can_with_the_first_switch_is_written_where_the_video_finds_it():
                                tiers=(rl.TRASH,))
     assert lost == n
     assert "D742=4" in edits[0]["edit"]
+
+
+def test_where_the_replay_went_off_is_the_last_forgiven_runs_first_frame():
+    from scripts.repair_labels import went_off
+
+    class S:
+        unsynced = {700, 701, 850, 851, 852, 853}
+    assert went_off(S, 900, 300) == 850
+    assert went_off(S, 900, 49) == 851            # only the window
+    assert went_off(S, 900, 10) is None

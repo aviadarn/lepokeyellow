@@ -219,18 +219,30 @@ def candidates(masks: np.ndarray, held_p: np.ndarray, onset_p: np.ndarray, lost:
 
 
 def screened(masks: np.ndarray, held_p: np.ndarray, onset_p: np.ndarray, lost: int,
-             window: int, also: tuple[int, int] | None, cap: int) -> list[Candidate]:
+             window: int, also: tuple[int, int] | None, cap: int,
+             went_off: int | None = None) -> list[Candidate]:
     """The `screen`ed `candidates` of the window and, given `also`, those of
     the window and `also` together on top: the edits where a difference
     began come in addition to the window's, never in their place (263,750:
     the A on DOUBLE KICK's "It's super effective!" 125 frames before the
     loss, crowded out by 800 likelier edits where the difference began, 850
-    frames back). Likelier first."""
-    kept = screen(candidates(masks, held_p, onset_p, lost, window), cap, lost=lost)
+    frames back). And, given `went_off` -- where the replay went out of
+    sync in a run the judge forgave before the loss -- every move of each
+    start and end up to BANDS[0] frames from it, either side: what the
+    replay played there first differed (474,053:
+    "IVYSAUR hacked away with CUT!" stays 17 frames past the A that closes
+    it; the A 16 frames sooner, 66 frames before the loss, was screened
+    out). Likelier first."""
+    every = candidates(masks, held_p, onset_p, lost, window)
+    kept = screen(every, cap, lost=lost)
     if also is not None:
         names = {c.what for c in kept}
         kept += [c for c in screen(candidates(masks, held_p, onset_p, lost, window, also), cap,
                                    lost=lost) if c.what not in names]
+    if went_off is not None:
+        names = {c.what for c in kept}
+        kept += [c for c in every if c.what not in names and c.what.split(" ", 1)[0] in ("start", "end")
+                 and abs(int(c.what.split(" ")[2].split("->")[0]) - went_off) <= BANDS[0]]
     return sorted(kept, key=lambda c: (-c.prior, abs(lost - c.first)))
 
 

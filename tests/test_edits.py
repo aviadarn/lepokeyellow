@@ -330,3 +330,28 @@ def test_a_late_swap_is_screened_as_its_own_kind_where_its_press_starts():
     assert _place(late) == 448016
     assert _band(late, 448048) == 1 and _band(Candidate("late up->down 448000-448055@448032",
                                                         first=448000), 448048) == 0
+
+
+def test_every_move_of_a_press_where_the_replay_first_went_off_is_screened():
+    # 474,053 on Route 2: "IVYSAUR hacked away with CUT!" stays 17 frames
+    # past the A that closes it, the video's box gone at 474,004 -- the
+    # judge forgave the 17 frames, and sync was lost 50 frames later where
+    # the player walked. The A pressed 16 frames sooner plays on, but its
+    # start was 66 frames before the loss and the screen kept that group's
+    # likeliest one or two there.
+    from scripts.edits import screened
+
+    n, lost, went_off = 1200, 900, 851
+    masks = np.zeros(n, np.int64)
+    masks[850:855] |= 1 << A
+    for t in range(600, 840, 12):                       # other presses: many edits
+        masks[t:t + 4] |= 1 << UP
+        masks[t + 6:t + 8] |= 1 << A
+    held_p, onset_p = _probs(n)
+    held_p[800:850, A] = 0.05                           # the IDM read no A there
+    without = {c.what for c in screened(masks, held_p, onset_p, lost, 300, None, 60)}
+    assert "start a 850->834" not in without
+    kept = {c.what for c in screened(masks, held_p, onset_p, lost, 300, None, 60, went_off=went_off)}
+    for d in (1, 2, 4, 8, 16, 32):
+        assert f"start a 850->{850 - d}" in kept and f"end a 855->{855 + d}" in kept
+    assert without <= kept

@@ -619,6 +619,17 @@ def forgiven(search: "Search", lost: int, back: int) -> int | None:
     return min((v for v in search.unsynced if lost - back <= v < lost), default=None)
 
 
+def went_off(search: "Search", lost: int, back: int) -> int | None:
+    """Where the recorded path's last run out of sync within `back` frames
+    before `lost` began -- a run the judge forgave; None if there is none.
+    The last, not the first: the one nearest the loss (474,004, the CUT
+    text 17 frames too long, 49 frames before the loss)."""
+    v = max((u for u in search.unsynced if lost - back <= u < lost), default=None)
+    while v is not None and v - 1 in search.unsynced and v - 1 >= lost - back:
+        v -= 1
+    return v
+
+
 def children_cpu() -> float:
     """CPU-s used by this process's finished children: a sweep's workers."""
     used = resource.getrusage(resource.RUSAGE_CHILDREN)
@@ -1097,6 +1108,7 @@ def beam(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.ndar
     # cancelled -- the DOWN that puts it on PIDGEY gains nothing alone.
     since = forgiven(search, lost, window)
     cost_from = lost - COST_SPAN if since is None else min(lost - COST_SPAN, since)
+    off_at = went_off(search, lost, window)
     root = Candidate("", masks=masks, first=lost, prior=0.0, reach=lost)
     root.cost = sum(c for u, c in search.base_cost.items() if u >= cost_from)
     root.before = sum(c for u, c in search.base_cost.items() if cost_from <= u < lost)
@@ -1109,7 +1121,7 @@ def beam(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.ndar
         for member in frontier:
             base = member.masks
             kids, sets, tasks = [], [], []
-            for c in screened(base, held_p, onset_p, member.reach, window, also, cap):
+            for c in screened(base, held_p, onset_p, member.reach, window, also, cap, off_at):
                 if search.out_of_time():
                     break
                 what = f"{member.what} + {c.what}" if member.what else c.what
