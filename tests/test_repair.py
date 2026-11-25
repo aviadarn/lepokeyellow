@@ -4636,3 +4636,44 @@ def test_where_the_replay_went_off_is_the_last_forgiven_runs_first_frame():
     assert went_off(S, 900, 300) == 850
     assert went_off(S, 900, 49) == 851            # only the window
     assert went_off(S, 900, 10) is None
+
+
+class _StartWaterWall(_HiddenWall):
+    """476,855 on Route 11, by bike into Vermilion: the labels' START (290)
+    opens the menu where the video's player rides on, and the water's turn
+    is off unless FFD8 is 7 -- each alone out of sync from 300. With both
+    right, the ride stops at 315 for want of LEFT held on (the labels' run
+    ends at 316; the IDM read RIGHT there)."""
+
+    def step(self):
+        from scripts.sync_opening import TEXT_LIMIT
+
+        v = self.e
+        for address, value in self.writes.get(v, ()):
+            self.memory[address] = value
+        self.e += 1
+        start, left = 1 << BUTTONS.index("start"), 1 << BUTTONS.index("left")
+        stuck = ((v >= 300 and ((self.masks[285:300] & start).any() or self.memory[0xFFD8] != 7))
+                 or (v >= 315 and not (self.masks[316:345] & left).all()))
+        return v, 1.0, TEXT_LIMIT if stuck else 0
+
+
+def test_a_write_after_an_edit_that_ties_is_completed_by_the_beam():
+    # 476,855: dropping the START ties, the water write ties; the two gain 15
+    # frames, under MARGIN, and LEFT held on plays past. A tied set got only
+    # the tiers made from memory, and a write short of MARGIN was dropped.
+    import scripts.repair_labels as rl
+
+    n = 1000
+    search = rl.Search(_StartWaterWall(), (0, {0xFFD8: 0, 0xD084: 0}), n)
+    masks = np.zeros(n, np.int64)
+    masks[290:295] |= 1 << BUTTONS.index("start")
+    masks[200:316] |= 1 << BUTTONS.index("left")
+    lost = search.base(masks, 0)
+    assert lost == 300
+    _, lost, edits = rl.repair(search, masks, _held(n), np.zeros((n, 8), np.float32), lost, n,
+                               max_edits=5, max_backtracks=1, max_window=300, stuck_budget=2400,
+                               tiers=(rl.TILE_ANIMATION,))
+    assert lost == n
+    assert len(edits) == 1                      # the beam's LEFT kept in the labels
+    assert "start" in edits[0]["edit"] and "FFD8=7" in edits[0]["edit"] and "left" in edits[0]["edit"]

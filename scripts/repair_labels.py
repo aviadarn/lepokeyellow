@@ -1185,10 +1185,12 @@ def beam(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.ndar
             # only after the loss (433,342: the A that picks DOUBLE KICK,
             # where the labels' B backs out, loses where VOLTORB moves
             # first, the B's FIGHT menu as far from the video).
+            # Of each kind of edit of each button (476,855: the START
+            # dropped, where its end moved a frame took the START's place).
             level = {}
             for c in children:
                 if c.reach == lost and c not in search.nearer:
-                    level.setdefault(_group(c)[1], c)
+                    level.setdefault(_group(c), c)
             search.tied = list(level.values())[:TIED]
             # ... and that lost sync sooner, with fewer frames out of sync
             # before it than the labels had there, the most fewer first: at
@@ -2242,7 +2244,7 @@ def repair(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.nd
             return None
         return complete
 
-    def written(m, at, nearer, exclude, avoid, which=None, large=False):
+    def written(m, at, nearer, exclude, avoid, which=None, large=False, complete=False):
         # An edit that got nearer the video but no further, then a write of
         # a small tier (of `which`, or of all): at 52,257 an A 7 frames
         # earlier starts the talk to Pikachu, and only then does its
@@ -2258,13 +2260,18 @@ def repair(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.nd
             differ = np.flatnonzero(p.masks != m)
             if not differ.size:
                 return None
-            found = resync(search, p.masks, at, limit, tiers_here,
-                           frozenset(e[len(prefix):] for e in exclude if e.startswith(prefix)),
+            skip = frozenset(e[len(prefix):] for e in exclude if e.startswith(prefix))
+            # With `complete`, a write short of MARGIN is completed on the
+            # edit's own labels.
+            found = resync(search, p.masks, at, limit, tiers_here, skip,
                            avoid, workers, sweep, small=not large, later=[],
-                           edited=(int(differ[0]), int(differ[-1])), **how)
+                           edited=(int(differ[0]), int(differ[-1])),
+                           complete=completed(p.masks, at, skip, avoid) if complete else None, **how)
             if found is None:
                 return None
-            both = Candidate(prefix + found.what, masks=p.masks,
+            # A completed write's beam edits its labels too.
+            masks = found.masks if getattr(found, "masks", None) is not None else p.masks
+            both = Candidate(prefix + found.what, masks=masks,
                              first=min(p.first, found.first), prior=p.prior,
                              reach=found.reach)
             both.writes = found.writes
@@ -2370,7 +2377,7 @@ def repair(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.nd
                 if search.out_of_time():
                     return None
             if w == window and tiers:
-                nearer, sooner = list(search.nearer), list(search.sooner)
+                nearer, sooner, tied = list(search.nearer), list(search.sooner), list(search.tied)
                 # Tiers read from the video near the loss (the party a
                 # battle's box shows) are shown this one.
                 for tier in tiers:
@@ -2390,6 +2397,20 @@ def repair(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.nd
                 few = tuple(t for t in tiers if callable(t) and getattr(t, "small", False))
                 if few and search.tied:
                     found = written(m, at, list(search.tied), exclude, avoid, few)
+                    if found is not None or search.out_of_time():
+                        return found
+                # ... and with a write of a small tier of values, after that
+                # write alone (and completed), what plays on but short of MARGIN completed by
+                # the beam (476,855: the START dropped, then the water's
+                # turn, 15 frames on; then LEFT held on -- each of the three
+                # alone gains nothing). Before the sweeps use the budget.
+                small_values = tuple(t for t in cheap if not callable(t))
+                if small_values and tied:
+                    found = resync(search, m, at, limit, small_values, exclude, avoid, workers,
+                                   sweep, completed(m, at, exclude, avoid), small=True, later=[])
+                    if found is not None or search.out_of_time():
+                        return found
+                    found = written(m, at, tied, exclude, avoid, small_values, complete=True)
                     if found is not None or search.out_of_time():
                         return found
                 # Then each edit that plays past the loss, with a write of
