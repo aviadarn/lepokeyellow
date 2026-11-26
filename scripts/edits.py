@@ -21,7 +21,10 @@ import numpy as np
 from poke.synth import BUTTONS
 from scripts.label_video import TAP_FRAMES
 
-OFFSETS = (1, 2, 4, 8, 16, 32, 64, 128, 256)
+# ... and 3: the game's text runs on a 3-frame beat, and an A that closes a
+# box can matter by the beat it lands on (604,845: the video's 3 frames
+# sooner; 2 or 4 sooner close it on another).
+OFFSETS = (1, 2, 3, 4, 8, 16, 32, 64, 128, 256)
 PAD = tuple(BUTTONS.index(b) for b in ("up", "down", "left", "right"))
 LENGTHS = (TAP_FRAMES, 20, 60)
 # Prime to 2 and 3: a tap's start can matter by its phase in a 3-frame

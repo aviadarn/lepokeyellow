@@ -481,6 +481,101 @@ def test_an_npc_that_turns_the_video_shows_turned_is_turned_where_it_does():
     assert any((facing, 0) in ps for t, ps in search.writes.items() if 437 <= t <= 440)
 
 
+def test_an_npc_turn_that_shows_him_as_the_video_does_is_completed_short_of_the_margin():
+    # 604,845 on Route 24's grass: a boy who turns at random faced down in
+    # the video, the emulator's right; turned down where his patch went
+    # off, he plays 20 frames on, where the player's LEFT, held on, ends
+    # sooner -- each alone short of MARGIN.
+    from scripts.repair_labels import COST_SPAN, SPRITE_MOVEMENTS, SPRITE_PLACE, Search, repair
+
+    k, facing = 2, SPRITE_PLACE[2] + 16 * 2
+    left = BUTTONS.index("left")
+
+    class Replayer(_FakeReplayer):
+        memory = {SPRITE_MOVEMENTS + 16 * k: 0xFF}
+
+    class Boy(Search):
+        def missed_steps(self, masks, lo, lost):
+            return [(435, k)] if lo <= 435 < lost else []
+
+        def play(self, snapshot, masks, stop_at, record=False, writes=None, **_):
+            pairs = [(t, p) for t, ps in (self.writes if writes is None else writes).items()
+                     for p in ps]
+            turned = any(437 <= t <= 440 and p == (facing, 0) for t, p in pairs)
+            ends = [e for s, e in runs(masks, left) if s <= 460 < e]
+            if turned:
+                loss = stop_at if ends and ends[0] < 486 else 470
+            else:
+                loss = 454
+            loss = min(loss, stop_at)
+            off = 0.0 if turned else 0.8 / COST_SPAN
+            if record:
+                self.base_cost.update({v: off for v in range(loss)})
+            self.last_cost = self.last_before = off * COST_SPAN
+            return loss
+
+    n = 1200
+    decoded = np.zeros(n, np.int64)
+    decoded[440:486] = 1 << left
+    search = Boy(Replayer(), None, n)
+    masks, lost, _ = repair(search, decoded, _held(n), np.zeros((n, 8), np.float32),
+                            search.base(decoded, 0), n, max_edits=10, max_backtracks=0,
+                            depth=1)
+    assert lost == n
+    assert any((facing, 0) in ps for t, ps in search.writes.items() if 437 <= t <= 440)
+
+
+def test_a_completed_npc_turn_gets_a_small_tiers_write_after_the_beams_edit():
+    # 604,845: the boy turned down, then the A that closes the girl's talk
+    # 3 frames sooner (8 frames on), then the flowers' animation phase.
+    from scripts.repair_labels import COST_SPAN, SPRITE_MOVEMENTS, SPRITE_PLACE, Search, repair
+
+    k, facing = 2, SPRITE_PLACE[2] + 16 * 2
+    left = BUTTONS.index("left")
+    flowers = ((0xFFD8, range(4)),)
+
+    class Replayer(_FakeReplayer):
+        memory = {SPRITE_MOVEMENTS + 16 * k: 0xFF, 0xFFD8: 0}
+
+        def load(self, snapshot):
+            pass
+
+    class Boy(Search):
+        def missed_steps(self, masks, lo, lost):
+            return [(435, k)] if lo <= 435 < lost else []
+
+        def play(self, snapshot, masks, stop_at, record=False, writes=None, **_):
+            pairs = [(t, p) for t, ps in (self.writes if writes is None else writes).items()
+                     for p in ps]
+            turned = any(437 <= t <= 440 and p == (facing, 0) for t, p in pairs)
+            phased = any(420 <= t <= 480 and p == (0xFFD8, 2) for t, p in pairs)
+            ends = [e for s, e in runs(masks, left) if s <= 460 < e]
+            ended = bool(ends) and ends[0] < 486
+            if turned and ended:
+                loss = stop_at if phased else 478
+            elif turned:
+                loss = 470
+            else:
+                loss = 454
+            loss = min(loss, stop_at)
+            off = 0.0 if turned else 0.8 / COST_SPAN
+            if record:
+                self.base_cost.update({v: off for v in range(loss)})
+            self.last_cost = self.last_before = off * COST_SPAN
+            return loss
+
+    n = 1200
+    decoded = np.zeros(n, np.int64)
+    decoded[440:486] = 1 << left
+    search = Boy(Replayer(), None, n)
+    masks, lost, _ = repair(search, decoded, _held(n), np.zeros((n, 8), np.float32),
+                            search.base(decoded, 0), n, max_edits=10, max_backtracks=0,
+                            depth=1, tiers=(flowers,))
+    assert lost == n
+    assert any((facing, 0) in ps for t, ps in search.writes.items() if 437 <= t <= 440)
+    assert any((0xFFD8, 2) in ps for ps in search.writes.values())
+
+
 def test_an_npc_coming_into_view_off_the_videos_place_is_moved_while_hidden():
     # 384,838: walking west in the Game Corner, a gambler who walks at random
     # came into view a tile below the video's -- the video's had stepped up

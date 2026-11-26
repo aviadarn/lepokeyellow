@@ -429,3 +429,18 @@ def test_a_turn_and_an_a_where_the_player_stands_are_one_edit():
     assert not [w for w in found if w.startswith("talk ") and int(w.split()[2].split("/")[0]) < 960]
     assert all(lost - TALK_BEFORE <= int(w.split()[2].split("/")[0]) for w in found if w.startswith("talk "))
     assert f"talk left 970/{gap}" in {c.what for c in screened(masks, held_p, onset_p, lost, 300, None, 40)}
+
+
+def test_a_press_start_and_end_move_by_three_frames_too():
+    # 604,845: the A that closes a talk on Route 24 came 3 frames sooner in
+    # the video; 2 or 4 sooner the box closes on another beat of the game's
+    # 3-frame text cadence.
+    from scripts.edits import candidates
+
+    n = 400
+    masks = np.zeros(n, np.int64)
+    a = BUTTONS.index("a")
+    masks[300:305] = 1 << a
+    names = {c.what for c in candidates(masks, np.zeros((n, 8), np.float32),
+                                        np.zeros((n, 8), np.float32), 320, 100)}
+    assert {"start a 300->297", "start a 300->303", "end a 305->302", "end a 305->308"} <= names

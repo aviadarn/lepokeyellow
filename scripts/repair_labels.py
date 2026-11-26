@@ -2071,6 +2071,15 @@ NPC_PATCH = 20      # pixels of an NPC's 16x16 patch off the video's: not where 
 STEP_NEAR = 4       # writes nearer the video than the labels, short of MARGIN, completed
 
 
+def _completed_near(search: Search, near: list, complete) -> Candidate | None:
+    """The STEP_NEAR of `near` nearest the video before the loss (then
+    furthest), completed by `complete`: the first that passes, or None."""
+    if complete is None or not near or search.out_of_time():
+        return None
+    near.sort(key=lambda p: (p.before, -p.reach))
+    return complete(near[:STEP_NEAR])
+
+
 def stepped(search: Search, masks: np.ndarray, lost: int, limit: int, window: int = 300,
             exclude: frozenset = frozenset(), complete=None) -> Candidate | None:
     """A step of an NPC that moves at random the emulator's did not take:
@@ -2090,7 +2099,8 @@ def stepped(search: Search, masks: np.ndarray, lost: int, limit: int, window: in
     played 59 frames on, off the video's all along under the share's
     slack, into the player's way 300 frames later; written to face the
     counter, as the video's, he played 17 on, where the player's LEFT,
-    held on into him, ends sooner."""
+    held on into him, ends sooner. Turns too (604,845: a Route 24 boy
+    turned down, as the video's, played 20 frames on)."""
     stop = min(limit, lost + HORIZON)
     since = forgiven(search, lost, window)
     cost_from = lost - COST_SPAN if since is None else min(lost - COST_SPAN, since)
@@ -2105,7 +2115,7 @@ def stepped(search: Search, masks: np.ndarray, lost: int, limit: int, window: in
         # player).
         if search._byte(SPRITE_MOVEMENTS + 16 * k) == RANDOM_MOVEMENTS[1]:
             for lag in TURN_LAGS:
-                at, best = first + lag, None
+                at, best, near = first + lag, None, []
                 for (name, _, _, face), held in itertools.product(PLACES, (True, False)):
                     if search.out_of_time():
                         return best
@@ -2121,6 +2131,13 @@ def stepped(search: Search, masks: np.ndarray, lost: int, limit: int, window: in
                         best = Candidate(what, masks=masks, first=at, reach=reach)
                         best.cost, best.before, best.writes = (search.last_cost, search.last_before,
                                                                writes)
+                    elif lost < reach < lost + MARGIN and search.last_before + LUCKY < before:
+                        p = Candidate(what, masks=masks, first=at, reach=reach)
+                        p.cost, p.before, p.writes = search.last_cost, search.last_before, writes
+                        near.append(p)
+                found = _completed_near(search, near, complete)
+                if found is not None:
+                    return found
                 if best is not None:
                     return best
         for lead in STEP_LEADS:
@@ -2141,11 +2158,9 @@ def stepped(search: Search, masks: np.ndarray, lost: int, limit: int, window: in
                     p = Candidate(what, masks=masks, first=at, reach=reach)
                     p.cost, p.before, p.writes = search.last_cost, search.last_before, writes
                     near.append(p)
-            if complete is not None and near and not search.out_of_time():
-                near.sort(key=lambda p: (p.before, -p.reach))
-                found = complete(near[:STEP_NEAR])
-                if found is not None:
-                    return found
+            found = _completed_near(search, near, complete)
+            if found is not None:
+                return found
             if best is not None:
                 return best
     return None
@@ -2401,6 +2416,22 @@ def repair(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.nd
                 if found is None:
                     found = beam(search, m, held_p, onset_p, start, limit, width, depth, window,
                                  cap, skip, avoid)
+                # ... and the small tiers after each edit the beam got nearer
+                # the video but short of MARGIN (604,845: the boy turned
+                # down, the A closing the girl's talk 3 frames sooner, 8
+                # frames on, then the flowers' animation phase).
+                # Each at its own loss: the write shows past it. The closer
+                # too, furthest first: the nearer keep one edit a button
+                # (604,845: the A's end 2 frames sooner, no further, took
+                # the place of its start 3 frames sooner).
+                these = {c.what: c for c in search.nearer + search.closer if c.reach > start}
+                for q in (sorted(these.values(), key=lambda c: -c.reach)[:SHALLOW]
+                          if found is None and cheap else ()):
+                    if search.out_of_time():
+                        break
+                    found = written(m, max(start, q.reach), [q], skip, avoid, cheap)
+                    if found is not None:
+                        break
                 search.deadline, search.writes = full, kept
                 search.base(m, p.first)
                 if found is not None and found.reach >= at + MARGIN:
