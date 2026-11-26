@@ -32,6 +32,11 @@ class _FakeReplayer:
     def save(self):
         return None
 
+    def step(self):
+        # A frame played and not judged, as a real one's going into a write.
+        self.e += 1
+        return None
+
 
 def _fake_search(truth, limit):
     """A Search whose 'emulator' loses sync RUN frames after the first frame
@@ -1449,6 +1454,40 @@ def test_a_write_can_go_in_80_frames_before_the_loss():
     assert found is not None and found.what == "write FFD8=9 @220"
 
 
+class _GainWall(_HiddenWall):
+    """629,851: the game changes a byte at 265 (WARTORTLE's EXP and stat
+    exp, "gained 775 EXP. Points!"), between the snapshot at 260 and the
+    write at 270; out of sync from 310 unless 0xFFD8 then holds 6 plus that
+    byte -- what a tier reading the memory gives, read where it goes in."""
+
+    def step(self):
+        from scripts.sync_opening import TEXT_LIMIT
+
+        v = self.e
+        for address, value in self.writes.get(v, ()):
+            self.memory[address] = value
+        if v == 265:
+            self.memory[0xD084] = 1
+        self.e += 1
+        stuck = v >= 310 and self.memory[0xFFD8] != 7
+        return v, 1.0, TEXT_LIMIT if stuck else 0
+
+
+def test_a_tier_reads_the_memory_its_write_goes_into_not_the_snapshots():
+    from scripts.repair_labels import Search, resync
+
+    def tier(memory):
+        return ((0xFFD8, (6 + memory[0xD084],)),)
+
+    n = 1000
+    search = Search(_GainWall(), (0, {0xFFD8: 0, 0xD084: 0}), n)
+    masks = np.zeros(n, np.int64)
+    lost = search.base(masks, 0)
+    assert lost == 310
+    found = resync(search, masks, lost, n, (tier,))
+    assert found is not None and found.what == "write FFD8=7 @270"
+
+
 class _LateNpc(_HiddenWall):
     """22,760 in Oak's lab: the girl steps away 120 frames before the player
     talks to her, unless the random byte holds a `still` value at frame 200
@@ -2558,6 +2597,50 @@ def test_a_write_read_from_the_video_is_tried_before_the_sweeps_after_an_edit(mo
                                tiers=(rl.RANDOM, _Grown()), sweep=_playing_sweep(charged))
     assert lost == n
     assert " a " in edits[0]["edit"] and "write D228=1" in edits[0]["edit"]
+
+
+class _GrownAloneWall(_HiddenWall):
+    """629,851: WARTORTLE's level-up needs the stat exp its box shows
+    (0xD228 at 1); the labels as they are do the rest. Out of sync from 300
+    without it; an A from 280 to 300 plays 5 frames on, nearer, and with
+    the write loses there too."""
+
+    def step(self):
+        from scripts.sync_opening import TEXT_LIMIT
+
+        v = self.e
+        for address, value in self.writes.get(v, ()):
+            self.memory[address] = value
+        if 280 <= v < 300 and int(self.masks[v]) & A:
+            self.memory["pressed"] = 1
+        self.e += 1
+        if self.memory.get("pressed"):
+            stuck = v >= 305
+        else:
+            stuck = v >= 300 and self.memory.get(0xD228) != 1
+        return v, 1.0, TEXT_LIMIT if stuck else 0
+
+
+def test_a_write_read_from_the_video_is_tried_alone_before_after_each_edit(monkeypatch):
+    # 629,851: the shown tier's write alone plays on; after each of the
+    # edits the beam got nearer it lost, and the random bytes' sweeps after
+    # them took the budget before it was tried alone.
+    import scripts.repair_labels as rl
+
+    charged = [0.0]
+    monkeypatch.setattr(rl, "children_cpu", lambda: charged[0])
+    n = 1000
+    start = (0, {0xFFD8: 0, 0xD084: 0, 0xFFD3: 0, 0xFFD4: 0})
+    # Each frame played costs, as the emulator's do: 50 frames a CPU-s.
+    search = rl.Search(_GrownAloneWall(), start, n, clock=lambda: search.played / 50)
+    masks = np.zeros(n, np.int64)
+    lost = search.base(masks, 0)
+    assert lost == 300
+    _, lost, edits = rl.repair(search, masks, _held(n), np.zeros((n, 8), np.float32), lost, n,
+                               max_edits=5, max_backtracks=1, max_window=300, stuck_budget=600,
+                               tiers=(rl.RANDOM, rl.TILE_ANIMATION, _Grown()), sweep=_playing_sweep(charged))
+    assert lost == n
+    assert edits[0]["edit"].startswith("write D228=1")
 
 
 class _EarlyLevelUpWall(_HiddenWall):

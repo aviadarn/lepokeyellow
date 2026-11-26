@@ -1733,8 +1733,17 @@ def resync(search: Search, masks: np.ndarray, lost: int, limit: int, tiers,
         # Before the edits too: the workers play from here.
         snapshot = latest(search.snapshots, first_of(at))
         search.rep.load(snapshot[1])
+        # The memory the write goes into, not the snapshot's up to
+        # SNAPSHOT_EVERY frames before or more (629,851: WARTORTLE's EXP and
+        # stat exp grow 36 frames before the write at lead 40; the shown
+        # tier's level-up made from the snapshot's played 24 frames on, the
+        # one made from the write's own memory 384).
+        rep = search.rep
+        rep.masks, rep.writes = masks, search.writes
+        while rep.e + rep.offset < at:
+            rep.step()
         memory = getattr(search.rep, "pyboy", search.rep).memory
-        # Read before anything is replayed: a replay leaves the emulator elsewhere.
+        # Read before anything else is replayed: a replay leaves the emulator elsewhere.
         resolved = [tier(memory) if callable(tier) else tier for tier in tiers]
         if only:
             resolved = [tuple((a, values) for a, values in tier if a in only) for tier in resolved]
@@ -2637,6 +2646,17 @@ def repair(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.nd
                 # use the budget: a write a lead (112,740: an A on ITEM opens
                 # the bag, whose POTIONs the video's player has 7 of).
                 read = tuple(t for t in tiers if hasattr(t, "look"))
+                # ... and first alone, the labels as they are, what plays on
+                # but short of MARGIN completed: a value a lead (629,851:
+                # WARTORTLE's level-up made with the stat exp its box shows
+                # played 384 frames on; after each of the 8 edits nearer it
+                # lost, and the tied edits' small tiers took the budget
+                # before the resync of every tier wrote it alone).
+                if read:
+                    found = resync(search, m, at, limit, read, exclude, avoid, workers, sweep,
+                                   completed(m, at, exclude, avoid), small=True, later=[])
+                    if found is not None or search.out_of_time():
+                        return found
                 if read and nearer:
                     found = written(m, at, nearer, exclude, avoid, read)
                     if found is not None or search.out_of_time():
