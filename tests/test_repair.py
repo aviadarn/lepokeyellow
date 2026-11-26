@@ -4983,3 +4983,65 @@ def test_the_enemy_move_is_written_before_its_turn_runs():
                                tiers=(rl.ENEMY_MOVE,))
     assert lost == n
     assert "CCDD=20" in edits[0]["edit"]
+
+
+def test_the_enemy_hp_tier_is_its_hp_near_the_emulators_in_a_battle():
+    from scripts.repair_labels import ENEMY_HP_NOW, HP_SPAN, parse_tiers
+
+    battle = {0xD056: 1, 0xCFE5: 0, 0xCFE6: 33, 0xCFF3: 0, 0xCFF4: 35}
+    assert ENEMY_HP_NOW({**battle, 0xD056: 0}) == ()
+    assert ENEMY_HP_NOW({**battle, 0xCFE6: 0}) == ()                  # fainted
+    assert ENEMY_HP_NOW(battle) == ((0xCFE6, tuple(v for v in range(33 - HP_SPAN, 36) if v != 33)),)
+    assert ENEMY_HP_NOW({**battle, 0xCFE6: 1}) == ((0xCFE6, tuple(range(2, 2 + HP_SPAN))),)
+    assert ENEMY_HP_NOW.small and ENEMY_HP_NOW in parse_tiers("enemyhp")
+
+
+def test_the_sleep_tier_is_each_sleeping_sides_turns_left():
+    from scripts.repair_labels import SLEEP, parse_tiers
+
+    assert SLEEP({0xD056: 1, 0xD017: 0, 0xCFE8: 16}) == ()           # burned, awake
+    assert SLEEP({0xD056: 0, 0xD017: 3, 0xCFE8: 0}) == ()
+    assert SLEEP({0xD056: 1, 0xD017: 3, 0xCFE8: 0}) == ((0xD017, (1, 2, 4, 5, 6, 7)),)
+    assert SLEEP.small and SLEEP in parse_tiers("sleep")
+
+
+class _BurnSleepWall(_HiddenWall):
+    """594,942: WEEPINBELL hurt by the burn to 32 HP in the video, 33 in
+    the emulator (EMBER's damage, 850 frames back, 30 not 29); then
+    "CHARMELEON woke up!" in the video at 595,033, its sleep a turn
+    longer in the emulator. HP shown from 300, the wake at 400; a turn
+    every 100 frames."""
+
+    def __init__(self):
+        super().__init__()
+        self.memory.update({0xD056: 1, 0xCFE5: 0, 0xCFE6: 33, 0xCFF3: 0, 0xCFF4: 66,
+                            0xD017: 7, 0xCFE8: 16})
+
+    def step(self):
+        from scripts.sync_opening import TEXT_LIMIT
+
+        v = self.e
+        for address, value in self.writes.get(v, ()):
+            self.memory[address] = value
+        if v and v % 100 == 0 and self.memory[0xD017] & 7:
+            self.memory[0xD017] -= 1
+        self.e += 1
+        off = ((v >= 300 and self.memory[0xCFE6] != 32)
+               or (v >= 400 and (self.memory[0xD017] & 7) != 0))
+        return v, 1.0, TEXT_LIMIT if off else 0
+
+
+def test_the_enemy_hp_and_the_sleep_are_written_where_the_video_shows_them():
+    import scripts.repair_labels as rl
+
+    n = 1000
+    wall = _BurnSleepWall()
+    search = rl.Search(wall, wall.save(), n)
+    masks = np.zeros(n, np.int64)
+    lost = search.base(masks, 0)
+    assert lost == 300
+    _, lost, edits = rl.repair(search, masks, _held(n), np.zeros((n, 8), np.float32), lost, n,
+                               max_edits=5, max_backtracks=1, max_window=300,
+                               tiers=(rl.ENEMY_HP_NOW, rl.SLEEP))
+    assert lost == n
+    assert "CFE6=32" in edits[0]["edit"] and "D017=" in edits[1]["edit"]

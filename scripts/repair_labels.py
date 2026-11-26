@@ -279,6 +279,47 @@ def ENEMY_MOVE(memory) -> tuple:
 ENEMY_MOVE.small = True
 
 
+HP_SPAN = 3
+
+
+def ENEMY_HP_NOW(memory) -> tuple:
+    """In a battle, the enemy's HP (its low byte, the high kept) HP_SPAN
+    either side of the emulator's, from 1 to its max: a damage the game
+    worked out further back than the leads reach shows only as the HP
+    (594,942: WEEPINBELL hurt by the burn to 32 in the video, 33 in the
+    emulator -- EMBER's 29, 850 frames back, was 30)."""
+    if not memory[IN_BATTLE]:
+        return ()
+    hp = memory[ENEMY_HP] << 8 | memory[ENEMY_HP + 1]
+    top = memory[ENEMY_MAX_HP] << 8 | memory[ENEMY_MAX_HP + 1]
+    if not hp:
+        return ()
+    values = tuple(v & 0xFF for v in range(max(1, hp - HP_SPAN), min(top, hp + HP_SPAN) + 1)
+                   if v != hp and v >> 8 == hp >> 8)
+    return ((ENEMY_HP + 1, values),) if values else ()
+ENEMY_HP_NOW.small = True
+
+
+SLEEP_TURNS = 7    # a status's low 3 bits: the turns of sleep left
+
+
+def SLEEP(memory) -> tuple:
+    """In a battle, the turns of sleep left of each side asleep
+    (wBattleMonStatus, wEnemyMonStatus), every other count: drawn as it
+    fell asleep, it shows only as it wakes (594,942: "CHARMELEON woke
+    up!" in the video at 595,033, a turn later in the emulator)."""
+    if not memory[IN_BATTLE]:
+        return ()
+    out = []
+    for address in (BATTLE_MON_STATUS, STATUSES[0]):
+        status = memory[address]
+        if status & SLEEP_TURNS:
+            out.append((address, tuple((status & ~SLEEP_TURNS) | n for n in range(1, SLEEP_TURNS + 1)
+                                       if n != status & SLEEP_TURNS)))
+    return tuple(out)
+SLEEP.small = True
+
+
 PIKACHU_HAPPINESS, PIKACHU_MOOD = 0xD46F, 0xD470      # wPikachuHappiness, wPikachuMood
 # The bands GetPikaPicAnimationScriptIndex reads them in.
 HAPPINESS_BANDS = ((0, 50), (51, 100), (101, 130), (131, 160), (161, 200), (201, 250), (251, 255))
@@ -557,7 +598,7 @@ TIERS = {"tile": TILE_ANIMATION, "menu": MENU_CURSOR, "badges": BADGES, "random"
          "shift": TIMING,
          "dvs": PARTY_DVS, "enemy": ENEMY_STATS, "enemydvs": ENEMY_DVS, "pikachu": PIKACHU,
          "speed": PLAYER_SPEED, "trash": TRASH, "repel": REPEL,
-         "enemymove": ENEMY_MOVE,
+         "enemymove": ENEMY_MOVE, "enemyhp": ENEMY_HP_NOW, "sleep": SLEEP,
          "npc": NPC_DELAYS,
          # Made in main, from the video and the ROM's font.
          "shown": Shown}
@@ -2846,7 +2887,7 @@ def main() -> None:
     # The enemy's before the party's DVs: in a battle its values are what the
     # turns show, and with three members the DVs are six registers (82,129).
     parser.add_argument("--resync",
-                        default="tile,random,npc,enemy,enemydvs,speed,trash,repel,enemymove,dvs,pikachu,shown,shift",
+                        default="tile,random,npc,enemy,enemydvs,speed,trash,repel,enemymove,enemyhp,sleep,dvs,pikachu,shown,shift",
                         help="hidden-state tiers to try where no edit helps: tile, menu, badges, "
                              "random, shift (frames the video's game took longer), "
                              "npc (when each NPC steps next), dvs (the party's), enemy "
