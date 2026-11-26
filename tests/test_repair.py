@@ -262,6 +262,27 @@ def test_a_run_of_taps_read_as_a_hold_of_another_button_is_tapped_again():
     assert lost == n and np.array_equal(masks, truth)
 
 
+def test_a_run_of_taps_read_as_a_hold_begun_by_a_real_press_keeps_that_press():
+    # 636,509: the start menu's UP to ITEM, then DOWN tapped down the bag's
+    # list every 15 frames, the IDM reading UP held from that first press on;
+    # the pad cleared 40 frames before the loss lost the UP the menu needed.
+    from scripts.repair_labels import MARGIN, Search, tapped
+
+    down = 1 << BUTTONS.index("down")
+    n = 1200
+    truth = np.zeros(n, np.int64)
+    truth[290:290 + TAP_FRAMES] = UP
+    for t in range(300, 590, 16):
+        truth[t:t + TAP_FRAMES] = down
+    decoded = np.zeros(n, np.int64)
+    decoded[290:620] = UP
+    search = _fake_search(truth, n)
+    lost = search.base(decoded, 0)
+    found = tapped(search, decoded, lost, n)
+    assert found is not None and found.reach >= lost + MARGIN
+    assert found.what.startswith(f"pad cleared {290 + TAP_FRAMES}-")
+
+
 def test_a_run_of_taps_is_tapped_where_each_is_nearest_the_video():
     # 372,194: a DOWN up to 20 frames before the video's player's still plays
     # as far, the judge forgiving the cursor; the earliest of those taps put

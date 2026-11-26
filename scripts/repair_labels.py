@@ -1936,7 +1936,18 @@ def tapped(search: Search, masks: np.ndarray, lost: int, limit: int, window: int
     before = sum(c for u, c in search.base_cost.items() if cost_from <= u < lost)
     starts = sorted({s for s in (lost - COST_SPAN, onset(search, lost), since)
                      if s is not None and s < lost}, reverse=True)
+    # ... and a hold begun after a start kept for its first tap: the press
+    # was real, the IDM read the taps after it as more of it (636,509: the
+    # start menu's UP to ITEM, then DOWN tapped down the bag every 15 frames;
+    # cleared 40 frames before the loss, the menu lost that UP first).
+    kept = []
     for start in starts:
+        kept.append(start)
+        for k in PAD:
+            for s, _ in runs(masks[start:lost], k):
+                if s > 0 and start + s + TAP_FRAMES < lost and start + s + TAP_FRAMES not in kept:
+                    kept.append(start + s + TAP_FRAMES)
+    for start in kept:
         clear = masks.copy()
         for k in PAD:
             clear[start:stop] &= ~(1 << k)
