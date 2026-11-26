@@ -320,6 +320,25 @@ def SLEEP(memory) -> tuple:
 SLEEP.small = True
 
 
+ATTACKS_LEFT = 4   # a multi-turn move's further turns the game draws at most
+# (w(Player|Enemy)BattleStatus1, w(Player|Enemy)NumAttacksLeft); THRASHING_ABOUT, USING_TRAPPING_MOVE
+MULTI_TURN = ((0xD061, 0xD069), (0xD066, 0xD06E))
+MULTI_TURN_BITS = 1 << 1 | 1 << 5
+
+
+def TRAPPING(memory) -> tuple:
+    """In a battle, the attacks left of each side using a multi-turn move
+    (THRASH, WRAP ...), every other count to ATTACKS_LEFT: drawn as the
+    move began, it shows only as the move ends (595,976: "Enemy
+    WEEPINBELL's attack continues!" in the video, the emulator's player
+    back at the move menu)."""
+    if not memory[IN_BATTLE]:
+        return ()
+    return tuple((left, tuple(n for n in range(ATTACKS_LEFT + 1) if n != memory[left]))
+                 for status, left in MULTI_TURN if memory[status] & MULTI_TURN_BITS)
+TRAPPING.small = True
+
+
 PIKACHU_HAPPINESS, PIKACHU_MOOD = 0xD46F, 0xD470      # wPikachuHappiness, wPikachuMood
 # The bands GetPikaPicAnimationScriptIndex reads them in.
 HAPPINESS_BANDS = ((0, 50), (51, 100), (101, 130), (131, 160), (161, 200), (201, 250), (251, 255))
@@ -599,6 +618,7 @@ TIERS = {"tile": TILE_ANIMATION, "menu": MENU_CURSOR, "badges": BADGES, "random"
          "dvs": PARTY_DVS, "enemy": ENEMY_STATS, "enemydvs": ENEMY_DVS, "pikachu": PIKACHU,
          "speed": PLAYER_SPEED, "trash": TRASH, "repel": REPEL,
          "enemymove": ENEMY_MOVE, "enemyhp": ENEMY_HP_NOW, "sleep": SLEEP,
+         "trapping": TRAPPING,
          "npc": NPC_DELAYS,
          # Made in main, from the video and the ROM's font.
          "shown": Shown}
@@ -2887,7 +2907,7 @@ def main() -> None:
     # The enemy's before the party's DVs: in a battle its values are what the
     # turns show, and with three members the DVs are six registers (82,129).
     parser.add_argument("--resync",
-                        default="tile,random,npc,enemy,enemydvs,speed,trash,repel,enemymove,enemyhp,sleep,dvs,pikachu,shown,shift",
+                        default="tile,random,npc,enemy,enemydvs,speed,trash,repel,enemymove,enemyhp,sleep,trapping,dvs,pikachu,shown,shift",
                         help="hidden-state tiers to try where no edit helps: tile, menu, badges, "
                              "random, shift (frames the video's game took longer), "
                              "npc (when each NPC steps next), dvs (the party's), enemy "

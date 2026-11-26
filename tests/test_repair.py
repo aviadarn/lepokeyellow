@@ -5045,3 +5045,55 @@ def test_the_enemy_hp_and_the_sleep_are_written_where_the_video_shows_them():
                                tiers=(rl.ENEMY_HP_NOW, rl.SLEEP))
     assert lost == n
     assert "CFE6=32" in edits[0]["edit"] and "D017=" in edits[1]["edit"]
+
+
+def test_the_trapping_tier_is_the_attacks_left_of_a_side_using_a_multi_turn_move():
+    from scripts.repair_labels import TRAPPING, parse_tiers
+
+    calm = {0xD056: 1, 0xD061: 0, 0xD069: 0, 0xD066: 0, 0xD06E: 0}
+    assert TRAPPING(calm) == ()
+    assert TRAPPING({**calm, 0xD056: 0, 0xD066: 32}) == ()
+    assert TRAPPING({**calm, 0xD066: 32, 0xD06E: 1}) == ((0xD06E, (0, 2, 3, 4)),)   # WRAP
+    assert TRAPPING({**calm, 0xD061: 2, 0xD069: 2}) == ((0xD069, (0, 1, 3, 4)),)   # THRASH
+    assert TRAPPING.small and TRAPPING in parse_tiers("trapping")
+
+
+class _WrapWall(_HiddenWall):
+    """595,976: "Enemy WEEPINBELL's attack continues!" in the video, WRAP
+    a turn longer than the emulator's, whose player is back at the move
+    menu. A turn every 100 frames; the video's WRAP ends at 500, the
+    emulator's at 300, shown from 320."""
+
+    def __init__(self):
+        super().__init__()
+        self.memory.update({0xD056: 1, 0xD061: 0, 0xD069: 0, 0xD066: 32, 0xD06E: 2})
+
+    def step(self):
+        from scripts.sync_opening import TEXT_LIMIT
+
+        v = self.e
+        for address, value in self.writes.get(v, ()):
+            self.memory[address] = value
+        if v and v % 100 == 0 and self.memory[0xD06E]:
+            self.memory[0xD06E] -= 1
+            if not self.memory[0xD06E]:
+                self.memory["ended"] = v
+        self.e += 1
+        off = v >= 320 and ("ended" in self.memory) != (v >= 500)
+        return v, 1.0, TEXT_LIMIT if off else 0
+
+
+def test_the_attacks_left_are_written_where_the_videos_wrap_goes_on():
+    import scripts.repair_labels as rl
+
+    n = 1000
+    wall = _WrapWall()
+    search = rl.Search(wall, wall.save(), n)
+    masks = np.zeros(n, np.int64)
+    lost = search.base(masks, 0)
+    assert lost == 320
+    _, lost, edits = rl.repair(search, masks, _held(n), np.zeros((n, 8), np.float32), lost, n,
+                               max_edits=5, max_backtracks=1, max_window=300,
+                               tiers=(rl.TRAPPING,))
+    assert lost == n
+    assert "D06E=" in edits[0]["edit"]
