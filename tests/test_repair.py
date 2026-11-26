@@ -398,6 +398,54 @@ def test_an_npc_step_the_emulator_missed_is_started_where_the_video_shows_it():
                for t, ps in search.writes.items() if 143 <= t <= 148)
 
 
+def test_an_npc_step_that_keeps_him_where_the_video_shows_is_completed_before_one_that_plays_further():
+    # 585,935: a boy who walks at random in a Pokemon Center stood by the
+    # counter in the video, facing it; the emulator's stepped down, then
+    # left into the player's way. Written to step down sooner (hRandomAdd
+    # 106) he played 59 frames on -- off the video's all along, unseen
+    # under the share's slack -- and blocked the player 300 frames later.
+    # Written to face the counter (101) he stays where the video's does,
+    # 17 frames on: the player's LEFT, held on into the boy, ends sooner.
+    from scripts.repair_labels import COST_SPAN, RANDOM_BYTES, SPRITE_DELAYS, Search, repair
+
+    left = BUTTONS.index("left")
+    delay = SPRITE_DELAYS + 16 * 2
+
+    class Boy(Search):
+        def missed_steps(self, masks, lo, lost):
+            return [(149, 2)] if lo <= 149 < lost else []
+
+        def play(self, snapshot, masks, stop_at, record=False, writes=None, **_):
+            pairs = [(t, p) for t, ps in (self.writes if writes is None else writes).items()
+                     for p in ps]
+            wrote = {p[1] for t, p in pairs if 143 <= t <= 148 and p[0] == RANDOM_BYTES[0]
+                     and any(q == (delay, 1) for u, q in pairs if u == t)}
+            ends = [e for s, e in runs(masks, left) if s <= 200 < e]
+            stays, down = 101 in wrote, 106 in wrote
+            if stays:
+                loss = stop_at if ends and ends[0] < 236 else 235
+            elif down:
+                loss = 260
+            else:
+                loss = 221
+            loss = min(loss, stop_at)
+            off = 0.0 if stays else 0.8 / COST_SPAN
+            if record:
+                self.base_cost.update({v: off for v in range(loss)})
+            self.last_cost = self.last_before = off * COST_SPAN
+            return loss
+
+    n = 1200
+    decoded = np.zeros(n, np.int64)
+    decoded[190:236] = 1 << left
+    search = Boy(_FakeReplayer(), None, n)
+    masks, lost, _ = repair(search, decoded, _held(n), np.zeros((n, 8), np.float32),
+                            search.base(decoded, 0), n, max_edits=10, max_backtracks=0,
+                            depth=1)
+    assert lost == n
+    assert any((RANDOM_BYTES[0], 101) in ps for t, ps in search.writes.items() if 143 <= t <= 148)
+
+
 def test_an_npc_that_turns_the_video_shows_turned_is_turned_where_it_does():
     # 477,454 on Route 6: a trainer who turns at random faced down in the
     # video from about 477,437, his patch off the emulator's from 477,435;

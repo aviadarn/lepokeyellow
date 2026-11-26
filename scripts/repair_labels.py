@@ -2007,8 +2007,11 @@ TURN_LAGS = (2, 4, 1, 6, 8, 12)   # frames after it a missed turn is written
 NPC_PATCH = 20      # pixels of an NPC's 16x16 patch off the video's: not where the video's is
 
 
+STEP_NEAR = 4       # writes nearer the video than the labels, short of MARGIN, completed
+
+
 def stepped(search: Search, masks: np.ndarray, lost: int, limit: int, window: int = 300,
-            exclude: frozenset = frozenset()) -> Candidate | None:
+            exclude: frozenset = frozenset(), complete=None) -> Candidate | None:
     """A step of an NPC that moves at random the emulator's did not take:
     its patch off the video's into the loss (`Search.missed_steps`), its
     movement delay written 1 and hRandomAdd -- which way it goes, read the
@@ -2018,7 +2021,15 @@ def stepped(search: Search, masks: np.ndarray, lost: int, limit: int, window: in
     383,221 a Game Corner gambler stepped down in the video at 383,149; the
     emulator's stayed, in the player's way, 72 frames on. Neither his delay
     alone (when) nor the random bytes alone (which way) at the leads
-    before the loss does it."""
+    before the loss does it.
+    Given `complete`, the STEP_NEAR writes of a lead nearest the video
+    before the loss -- nearer than the labels by LUCKY, past the loss but
+    short of MARGIN -- are completed first, before the write that plays
+    furthest: at 585,935 a Pokemon Center boy written to step down sooner
+    played 59 frames on, off the video's all along under the share's
+    slack, into the player's way 300 frames later; written to face the
+    counter, as the video's, he played 17 on, where the player's LEFT,
+    held on into him, ends sooner."""
     stop = min(limit, lost + HORIZON)
     since = forgiven(search, lost, window)
     cost_from = lost - COST_SPAN if since is None else min(lost - COST_SPAN, since)
@@ -2052,7 +2063,7 @@ def stepped(search: Search, masks: np.ndarray, lost: int, limit: int, window: in
                 if best is not None:
                     return best
         for lead in STEP_LEADS:
-            at, best = first - lead, None
+            at, best, near = first - lead, None, []
             for r in range(256):
                 if search.out_of_time():
                     return best
@@ -2065,6 +2076,15 @@ def stepped(search: Search, masks: np.ndarray, lost: int, limit: int, window: in
                         and (best is None or reach > best.reach)):
                     best = Candidate(what, masks=masks, first=at, reach=reach)
                     best.cost, best.before, best.writes = search.last_cost, search.last_before, writes
+                elif lost < reach < lost + MARGIN and search.last_before + LUCKY < before:
+                    p = Candidate(what, masks=masks, first=at, reach=reach)
+                    p.cost, p.before, p.writes = search.last_cost, search.last_before, writes
+                    near.append(p)
+            if complete is not None and near and not search.out_of_time():
+                near.sort(key=lambda p: (p.before, -p.reach))
+                found = complete(near[:STEP_NEAR])
+                if found is not None:
+                    return found
             if best is not None:
                 return best
     return None
@@ -2508,7 +2528,8 @@ def repair(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.nd
                     return None
                 # An NPC's step the emulator's did not take, started where the
                 # video's patch shows it (383,221: a Game Corner gambler).
-                found = stepped(search, m, at, limit, window, exclude)
+                found = stepped(search, m, at, limit, window, exclude,
+                                complete=completed(m, at, exclude, avoid))
                 if found is not None and found.reach != avoid:
                     return found
                 if search.out_of_time():
