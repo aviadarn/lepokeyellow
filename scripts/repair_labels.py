@@ -879,11 +879,20 @@ class Search:
         self.rep.writes = self.writes if writes is None else writes
         keyed = hasattr(self.rep, "state_key")
         bad, first_bad = self.carried(self._next())
-        cost, before, started, off, slack = 0.0, 0.0, False, 0, 0
+        cost, before, started = 0.0, 0.0, False
+        carried_off = carried_slack = 0
         until = math.inf if rejoin_reach is None else rejoin_reach
+        # Each video frame once, as judged last, as the recorded path's
+        # `base_cost` keeps it: where the offset tracker steps back, frames
+        # are judged twice (698,562: two steps of 2 frames put 0.3 on the
+        # elevator DOWN that picks B4F, and LUCKY turned it down).
+        judged: dict[int, tuple[float, bool, bool]] = {}
 
         def done(v_end: int, rejoined_at: int | None = None, losing: int = 0) -> int:
-            total, near = cost, before
+            total = cost + sum(c for c, _, _ in judged.values())
+            near = before + sum(c for u, (c, _, _) in judged.items() if u < until)
+            off = sum(o for _, o, _ in judged.values()) + carried_off
+            slack = sum(k for _, _, k in judged.values()) + carried_slack
             if rejoined_at is not None:
                 total += sum(c for u, c in self.base_cost.items() if u > rejoined_at)
                 near += sum(c for u, c in self.base_cost.items() if rejoined_at < u < until)
@@ -940,14 +949,11 @@ class Search:
                     cost += sum(self.base_cost.get(u, 0.0) for u in range(cost_from, v))
                     before += sum(self.base_cost.get(u, 0.0)
                                   for u in range(cost_from, int(min(v, until))))
-                    off += sum(1 for u in range(cost_from, v) if u in self.unsynced)
-                    slack += sum(1 for u in range(cost_from, v) if u in self.slacked)
+                    carried_off += sum(1 for u in range(cost_from, v) if u in self.unsynced)
+                    carried_slack += sum(1 for u in range(cost_from, v) if u in self.slacked)
                 started = True
-                cost += frame_cost(share, text)
-                off += not in_sync(share, text)
-                slack += in_sync(share, text) and bool(getattr(self.rep, "slacked", False))
-                if v < until:
-                    before += frame_cost(share, text)
+                judged[v] = (frame_cost(share, text), not in_sync(share, text),
+                             in_sync(share, text) and bool(getattr(self.rep, "slacked", False)))
             if record:
                 self.base_cost[v] = frame_cost(share, text)
                 if not in_sync(share, text):

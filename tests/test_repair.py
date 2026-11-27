@@ -185,6 +185,50 @@ def test_an_edit_after_the_loss_is_still_judged_from_the_loss():
     assert search.reach(late, 150, lost, 1000) == 105
 
 
+class _SteppedBack:
+    """An 'emulator' whose video offset steps back 2 frames at 104, as the
+    offset tracker's does: video frames 102 and 103, half out of sync, are
+    judged twice. Out of sync for good from 300."""
+
+    def __init__(self):
+        self.e, self.offset, self.masks = 0, 0, None
+
+    def save(self):
+        return self.e
+
+    def load(self, snapshot):
+        self.e = snapshot
+
+    def step(self):
+        from scripts.sync_opening import TEXT_LIMIT
+
+        v = self.e - 2 * (self.e >= 104)
+        self.e += 1
+        if 100 <= v < 104:
+            return v, 0.85, None
+        return v, 1.0, TEXT_LIMIT if v >= 300 else 0
+
+
+def test_a_video_frame_judged_twice_costs_once():
+    # 698,562: the offset tracker stepped back 2 frames at 698,441 and
+    # 698,483, the frames there judged twice on a replay and counted twice,
+    # once on the recorded path's: the DOWN that picks the video's B4F in an
+    # elevator came out 0.12 farther from the video than the labels, its
+    # every frame as near or nearer, and LUCKY turned it down.
+    from scripts.repair_labels import Search
+
+    search = Search(_SteppedBack(), 0, 1000)
+    masks = np.zeros(1000, np.int64)
+    lost = search.base(masks, 0)
+    assert lost == 300
+    before = sum(c for u, c in search.base_cost.items() if 50 <= u < lost)
+    same = masks.copy()
+    same[60:65] = A
+    assert search.reach(same, 60, lost, 1000, cost_from=50) == lost
+    assert search.last_before == pytest.approx(before)
+    assert search.last_off == sum(1 for u in search.unsynced if 50 <= u < lost)
+
+
 def test_children_replay_from_before_the_original_loss():
     # Review focus: every replay starts at or before the first frame where
     # its buttons differ from the recorded path, however deep in the beam.
