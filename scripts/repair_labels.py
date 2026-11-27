@@ -1971,6 +1971,7 @@ def resync(search: Search, masks: np.ndarray, lost: int, limit: int, tiers,
 
 
 PAD = tuple(BUTTONS.index(b) for b in ("up", "down", "left", "right"))
+A_B = tuple(BUTTONS.index(b) for b in ("a", "b"))
 TAPS_BACK = 40      # frames before a loss a run's next tap is tried at
 
 
@@ -2005,11 +2006,15 @@ def tapped(search: Search, masks: np.ndarray, lost: int, limit: int, window: int
             for s, _ in runs(masks[start:lost], k):
                 if s > 0 and start + s + TAP_FRAMES < lost and start + s + TAP_FRAMES not in kept:
                     kept.append(start + s + TAP_FRAMES)
-    for start in kept:
+    # The pad's alone first, then A and B's too: the IDM may read some taps
+    # as an A (776,632: a shop's quantity tapped UP to 10, read as three UPs,
+    # then A and DOWN; the first A bought 4).
+    for start, cleared in itertools.product(kept, (PAD, PAD + A_B)):
         clear = masks.copy()
-        for k in PAD:
-            clear[start:stop] &= ~(1 << k)
-        if np.array_equal(clear, masks):
+        clear[start:stop] &= ~sum(1 << k for k in cleared)
+        # (A and B: only where there are any to clear.)
+        if np.array_equal(clear, masks) or (cleared != PAD and not (
+                masks[start:stop] & sum(1 << k for k in A_B)).any()):
             continue
         for k in PAD:
             m, taps = clear, []
@@ -2035,8 +2040,8 @@ def tapped(search: Search, masks: np.ndarray, lost: int, limit: int, window: int
             end = max(cur, taps[-1] + TAP_FRAMES)
             out = m.copy()
             out[end:] = masks[end:]
-            what = (f"pad cleared {start}-{end} + {len(taps)} taps of {BUTTONS[k]} "
-                    f"{taps[0]}..{taps[-1]}")
+            what = (f"pad{'' if cleared == PAD else ', a and b'} cleared {start}-{end} + "
+                    f"{len(taps)} taps of {BUTTONS[k]} {taps[0]}..{taps[-1]}")
             if what in exclude:
                 continue
             reach = search.reach(out, start, lost, stop, cost_from=cost_from)

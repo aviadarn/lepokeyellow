@@ -327,6 +327,29 @@ def test_a_run_of_taps_read_as_a_hold_begun_by_a_real_press_keeps_that_press():
     assert found.what.startswith(f"pad cleared {290 + TAP_FRAMES}-")
 
 
+def test_a_run_of_taps_read_partly_as_a_is_tapped_with_the_a_cleared():
+    # 776,632: a shop's quantity counted up to 10 by UP taps 15 frames
+    # apart; the IDM read three, then A and DOWN where the rest are. The
+    # pad cleared kept the first A, which bought 4.
+    from scripts.repair_labels import MARGIN, tapped
+
+    n = 1200
+    truth = np.zeros(n, np.int64)
+    for t in range(300, 450, 15):
+        truth[t:t + TAP_FRAMES] = UP
+    decoded = truth.copy()
+    decoded[330:450] = 0
+    decoded[333:338] = A
+    decoded[344:356] = A
+    decoded[347:372] |= 1 << BUTTONS.index("down")
+    decoded[397:402] = A
+    search = _fake_search(truth, n)
+    lost = search.base(decoded, 0)
+    found = tapped(search, decoded, lost, n)
+    assert found is not None and found.reach >= lost + MARGIN
+    assert "a and b" in found.what
+
+
 def test_a_run_of_taps_is_tapped_where_each_is_nearest_the_video():
     # 372,194: a DOWN up to 20 frames before the video's player's still plays
     # as far, the judge forgiving the cursor; the earliest of those taps put
