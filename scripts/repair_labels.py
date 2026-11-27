@@ -111,6 +111,22 @@ def ENEMY_STATS(memory) -> tuple:
             *((ENEMY_STATS_AT + 2 * k + 1, range(256)) for k in range(4)))
 
 
+CRITICAL = 0xD05D                       # wCriticalHitOrOHKO: 1 a critical hit
+
+
+def CRITICAL_DAMAGE(memory) -> tuple:
+    """The damage of the move in flight with the critical hit the emulator
+    did not roll (or did): rolled with the damage and shown only by it and
+    "Critical hit!". At 723,725 the video's WATER GUN on VULPIX was one,
+    the emulator's not: the damage alone matched the HP bar and lost at the
+    text."""
+    flipped = 0 if _read(memory, CRITICAL) == 1 else 1
+    return (((DAMAGE, CRITICAL), tuple((d, flipped) for d in range(256))),)
+
+
+CRITICAL_DAMAGE.small = True
+
+
 ENEMY_HP, ENEMY_DVS_AT, ENEMY_MAX_HP, ENEMY_BASE_STATS = 0xCFE5, 0xCFF0, 0xCFF3, 0xD001
 # wEnemyMonHP, wEnemyMonDVs, wEnemyMonMaxHP, wEnemyMonBaseStats
 ENEMY_UNMODIFIED_MAX_HP, ENEMY_STAT_MODS = 0xCD24, 0xCD2E
@@ -2609,6 +2625,12 @@ def repair(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.nd
                           reverse=True)[:1]
             if ends:
                 found = resync(search, m, at, limit, (((DAMAGE, range(256)),),), exclude,
+                               avoid, workers, sweep, None, small=True, later=[],
+                               leads=tuple(at - e for e in ends))
+                if found is not None or search.out_of_time():
+                    return found
+                # ... then with the critical hit the other way (723,725).
+                found = resync(search, m, at, limit, (CRITICAL_DAMAGE,), exclude,
                                avoid, workers, sweep, None, small=True, later=[],
                                leads=tuple(at - e for e in ends))
                 if found is not None or search.out_of_time():

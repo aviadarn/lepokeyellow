@@ -3607,6 +3607,43 @@ def test_the_damage_alone_is_written_before_the_narrow_beam(monkeypatch):
     assert beams == []
 
 
+class _CritWall(_DamageWall):
+    """723,725: WARTORTLE's WATER GUN on VULPIX, a critical hit in the video
+    ("Critical hit!" before "It's super effective!"), none in the emulator.
+    The game rolls the hit at 100 with the damage; from 300 the video shows
+    both, the HP and the text: the damage alone plays no further."""
+
+    def step(self):
+        from scripts.sync_opening import TEXT_LIMIT
+
+        v = self.e
+        for address, value in self.writes.get(v, ()):
+            self.memory[address] = value
+        if v == 100:
+            self.memory[0xD0D7], self.memory[0xD05D] = 6, 0
+        if v == 120:
+            self.memory["hp"] = 10 - self.memory[0xD0D7]
+        self.e += 1
+        stuck = v >= 300 and (self.memory.get("hp") != 2 or self.memory[0xD05D] != 1)
+        return v, 1.0, TEXT_LIMIT if stuck else 0
+
+
+def test_the_damage_is_written_with_the_critical_hit_the_video_shows():
+    import scripts.repair_labels as rl
+
+    n = 1000
+    wall = _CritWall()
+    search = rl.Search(wall, (0, {0xFFD8: 0, 0xD084: 0, 0xD0D7: 0, 0xD05D: 0, 0xCFF2: 0}), n)
+    masks = np.zeros(n, np.int64)
+    lost = search.base(masks, 0)
+    assert lost == 300 and 100 in search.worked
+    _, lost, edits = rl.repair(search, masks, _held(n), np.zeros((n, 8), np.float32), lost, n,
+                               max_edits=5, max_backtracks=1, max_window=300,
+                               tiers=(((0xD0D7, range(256)), (0xCFF2, range(256))),),
+                               sweep=lambda *a, **k: [])
+    assert lost == n and edits[0]["edit"].startswith("write D0D7+D05D=") and "@101" in edits[0]["edit"]
+
+
 class _MovePickWall(_HiddenWall):
     """129,568: the BUG CATCHER's CATERPIE picks its move on a draw at 50, as
     the turn starts; the turn's damage is worked out from 70; the move it
