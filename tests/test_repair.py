@@ -2694,6 +2694,79 @@ class _MenuThenPartyWall(_HiddenWall):
         return v, share, TEXT_LIMIT if stuck else 0
 
 
+class _ScrolledCutWall(_HiddenWall):
+    """665,911: the video's player tapped DOWN down the bag every 16 frames,
+    the IDM reading UP held; two screens down the list shows what a cut put
+    in the bag (0xD228 at 1). Out of sync 3 frames after the first press
+    off the video's, and from `wall` (320) without the write."""
+
+    def __init__(self, wall=320):
+        super().__init__()
+        self.wall = wall
+
+    TRUTH = np.zeros(1000, np.int64)
+    TRUTH[285:285 + TAP_FRAMES] = UP          # the start menu's UP to ITEM
+    for t in range(296, 590, 16):
+        TRUTH[t:t + TAP_FRAMES] = 1 << BUTTONS.index("down")
+
+    def step(self):
+        from scripts.sync_opening import TEXT_LIMIT
+
+        v = self.e
+        for address, value in self.writes.get(v, ()):
+            self.memory[address] = value
+        held = int(self.masks[v]) if v < len(self.masks) else 0
+        if "bad" not in self.memory and v < len(self.TRUTH) and held != int(self.TRUTH[v]):
+            self.memory["bad"] = v
+        self.e += 1
+        stuck = (v >= self.memory.get("bad", 10 ** 9) + 3
+                 or (v >= self.wall and self.memory.get(0xD228) != 1))
+        return v, 1.0, TEXT_LIMIT if stuck else 0
+
+
+def test_a_write_read_from_the_video_no_further_alone_is_given_taps(monkeypatch):
+    # 665,911: the bag's DOWN taps, read as UP held, match only two screens
+    # without the bag the cut changed; its write alone plays no further.
+    # Each needs the other: the write is completed by the taps.
+    import scripts.repair_labels as rl
+
+    charged = [0.0]
+    monkeypatch.setattr(rl, "children_cpu", lambda: charged[0])
+    n = 1000
+    start = (0, {0xFFD8: 0, 0xD084: 0, 0xFFD3: 0, 0xFFD4: 0})
+    search = rl.Search(_ScrolledCutWall(), start, n, clock=lambda: 0.0)
+    masks = np.zeros(n, np.int64)
+    masks[285:620] = UP
+    lost = search.base(masks, 0)
+    assert lost == 293
+    _, lost, edits = rl.repair(search, masks, _held(n), np.zeros((n, 8), np.float32), lost, n,
+                               max_edits=6, max_backtracks=1, max_window=300, stuck_budget=600,
+                               tiers=(_Grown(),), sweep=_playing_sweep(charged))
+    assert lost == n
+    assert "write D228=1" in edits[0]["edit"] and "taps of down" in edits[0]["edit"]
+
+
+def test_a_write_read_from_the_video_that_plays_no_further_alone_is_completed(monkeypatch):
+    # 665,911: the bag the cut changed shows where the labels lose sync: no
+    # edit plays further without its write, nor the write without the taps.
+    import scripts.repair_labels as rl
+
+    charged = [0.0]
+    monkeypatch.setattr(rl, "children_cpu", lambda: charged[0])
+    n = 1000
+    start = (0, {0xFFD8: 0, 0xD084: 0, 0xFFD3: 0, 0xFFD4: 0})
+    search = rl.Search(_ScrolledCutWall(wall=293), start, n, clock=lambda: 0.0)
+    masks = np.zeros(n, np.int64)
+    masks[285:620] = UP
+    lost = search.base(masks, 0)
+    assert lost == 293
+    _, lost, edits = rl.repair(search, masks, _held(n), np.zeros((n, 8), np.float32), lost, n,
+                               max_edits=6, max_backtracks=1, max_window=300, stuck_budget=600,
+                               tiers=(_Grown(),), sweep=_playing_sweep(charged))
+    assert lost == n
+    assert edits[0]["edit"].startswith("write D228=1") and "taps of down" in edits[0]["edit"]
+
+
 def test_a_write_read_from_the_video_is_given_the_beams_furthest_set_short_of_margin(monkeypatch):
     # 663,605: UP then A on the start menu (each alone gains nothing) open
     # the party menu 28 frames on, short of MARGIN; there the shown tier's
@@ -3808,6 +3881,42 @@ def test_the_shown_tier_writes_the_bag_a_list_shows():
     assert writes[count] == 3 and writes[at + 5] == 10
     for a, v in writes.items():
         memory[a] = v
+    assert shown(memory) == ()
+
+
+def test_the_shown_tier_writes_the_bag_its_list_shows_scrolled_screen_by_screen():
+    # 665,911: the video's bag, after a cut, scrolled down a screen of four
+    # at a time: its first screen as the emulator's, then OLD AMBER where
+    # the emulator's has a POKé BALL. The screens overlapping, one list.
+    from pathlib import Path
+
+    from poke.party import items_by_name
+    from poke.symbols import load
+    from scripts.repair_labels import Shown
+
+    rom_path = Path("pokeyellow.gbc")
+    if not rom_path.exists():
+        pytest.skip("needs the ROM")
+    rom, symbols = rom_path.read_bytes(), load()
+    ids = items_by_name(rom, symbols)
+    items = [("BICYCLE", 1), ("TOWN MAP", 1), ("REPEL", 1), ("HELIX FOSSIL", 3),
+             ("OLD AMBER", 1), ("REVIVE", 5)]
+    screens = {"a": items[0:4], "b": items[1:5], "c": items[2:6]}
+    video = [None] * 50 + ["a"] * 10 + ["b"] * 10 + ["c"] * 10 + ["b"] * 10 + [None] * 10
+    shown = Shown(video, lambda f: None, rom, symbols, bag=lambda f: screens.get(f))
+    count, at = symbols["wNumBagItems"][1], symbols["wBagItems"][1]
+    memory = np.zeros(0x10000, np.uint8)
+    held = [("BICYCLE", 1), ("TOWN MAP", 1), ("REPEL", 1), ("HELIX FOSSIL", 3), ("POKé BALL", 4)]
+    memory[count] = len(held)
+    for i, (name, q) in enumerate(held):
+        memory[at + 2 * i:at + 2 * i + 2] = (ids[name], q)
+    memory[at + 2 * len(held)] = 0xFF
+    shown.look(60)
+    writes = dict((a, v) for a, (v,) in shown(memory))
+    for a, v in writes.items():
+        memory[a] = v
+    bag = [(int(memory[at + 2 * i]), int(memory[at + 2 * i + 1])) for i in range(int(memory[count]))]
+    assert bag[:6] == [(ids[n], q) for n, q in items]
     assert shown(memory) == ()
 
 

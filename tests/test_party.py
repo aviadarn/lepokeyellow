@@ -43,6 +43,20 @@ def test_a_written_party_shows_in_the_party_menu():
     assert shown == party
 
 
+def test_items_by_name_knows_the_tms_and_hms():
+    # 665,911: the video's bag lists HM01, HM05 and TM18 between the other
+    # items; dropped as no items, the list's screens joined out of order.
+    from poke.party import items_by_name
+    from poke.symbols import load
+
+    if not ROM.exists():
+        pytest.skip("needs the ROM")
+    ids = items_by_name(ROM.read_bytes(), load())
+    assert ids["HM01"] == 0xC4 and ids["HM05"] == 0xC8
+    assert ids["TM01"] == 0xC9 and ids["TM18"] == 0xC9 + 17 and ids["TM50"] == 0xFA
+    assert ids["POTION"] == 0x14
+
+
 def test_a_written_bag_lists_its_items():
     from poke.env import PokeEnv
     from poke.party import items_by_name, set_bag

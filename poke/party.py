@@ -59,9 +59,17 @@ def _names(rom: bytes, start: int, count: int) -> dict[str, int]:
     return out
 
 
+HM01, TM01 = 0xC4, 0xC9      # the machines' item ids: HM01-HM05, then TM01-TM50
+
+
 def items_by_name(rom: bytes, symbols) -> dict[str, int]:
-    """Item name -> item id, from ItemNames."""
-    return _names(rom, _offset(*symbols["ItemNames"]), 97)
+    """Item name -> item id, from ItemNames; and the machines, which the
+    game names by number, not from ItemNames (665,911: HM01, HM05 and TM18
+    in a bag's list)."""
+    names = _names(rom, _offset(*symbols["ItemNames"]), 97)
+    names.update({f"HM{k + 1:02d}": HM01 + k for k in range(5)})
+    names.update({f"TM{k + 1:02d}": TM01 + k for k in range(50)})
+    return names
 
 
 def moves_by_name(rom: bytes, symbols) -> dict[str, int]:

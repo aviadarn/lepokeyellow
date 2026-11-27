@@ -455,8 +455,7 @@ class Shown:
         if self.cursors and int(memory[saved]) != self.cursors[0]:
             writes += [(saved, self.cursors[0])]
         if self.bags:
-            # The fullest list: one is drawn top to bottom over a few frames.
-            writes += bag_writes(memory, self.rom, self.symbols, max(self.bags, key=len))
+            writes += bag_writes(memory, self.rom, self.symbols, self._bag())
         return tuple((a, (v,)) for a, v in writes)
 
     def _menu(self, memory) -> list:
@@ -526,6 +525,27 @@ class Shown:
                 out += level_writes(memory, self.rom, self.symbols, k, shown["level"],
                                     shown["hp"], shown["max_hp"])
         return list(dict(switched + out).items())
+
+    def _bag(self) -> list:
+        # The fullest list: one is drawn top to bottom over a few frames.
+        # And the screens a list scrolled down after it, each joined where
+        # it overlaps what came before (665,911: after a cut, the first
+        # screen as the emulator's bag, OLD AMBER three screens down where
+        # the emulator's has a POKé BALL).
+        first = max(range(len(self.bags)), key=lambda i: len(self.bags[i]))
+        joined = list(self.bags[first])
+        for screen in self.bags[first + 1:]:
+            if not screen or len(screen) > len(joined):
+                break
+            overlap = next((o for o in range(len(screen) - 1, 0, -1)
+                            if joined[-o:] == list(screen[:o])), 0)
+            if not overlap:
+                if any(joined[i:i + len(screen)] == list(screen)
+                       for i in range(len(joined) - len(screen) + 1)):
+                    continue        # scrolled back up
+                break
+            joined += screen[overlap:]
+        return joined
 
     def _nicks(self, memory) -> list[str]:
         from poke.party import NAME_BYTES, _decode
@@ -1513,9 +1533,14 @@ def resync(search: Search, masks: np.ndarray, lost: int, limit: int, tiers,
         # here for how near the video they keep: of the girl's many values
         # that hold her a few frames longer, only the steady ones let the A
         # reach her.
+        # A write read from the video too where it plays no further alone:
+        # an edit may need it (665,911: the bag a cut changed, shown where
+        # the labels lose sync down a list the video's player tapped DOWN
+        # through, the IDM reading UP held).
+        floor = lost - 1 if id(tier) in shown else lost
         top = max((r for r, _ in ranked), default=lost)
         out, tried = [], set()
-        for combo in sorted({c for r, c in ranked if r == top > lost}, key=lambda c: change(c, now)):
+        for combo in sorted({c for r, c in ranked if r == top > floor}, key=lambda c: change(c, now)):
             what = write(tier, combo, at)
             if len(tried) >= PARTIAL_TIES or search.out_of_time():
                 break
@@ -1524,7 +1549,7 @@ def resync(search: Search, masks: np.ndarray, lost: int, limit: int, tiers,
             tried.add(what)
             writes = _with(search.writes, at, ((a, v) for (a, _), v in zip(tier, combo)))
             reach = reach_of(at, writes)
-            if reach > lost and reach != avoid:
+            if reach > floor and reach != avoid:
                 found = Candidate(what, masks=masks, first=first_of(at), prior=0.0, reach=reach)
                 found.cost, found.writes = search.last_cost, writes
                 out.append(found)
@@ -2444,6 +2469,10 @@ def repair(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.nd
                 if cheap:
                     found = resync(search, m, start, limit, cheap, skip, avoid, small=True,
                                    later=[], leads=(start - at, RESYNC_LEADS[0]))
+                # A run of taps read as a hold, before the beam: a replay a
+                # frame tried (665,911: DOWN down the bag a cut changed).
+                if found is None:
+                    found = tapped(search, m, start, limit, window, skip)
                 if found is None:
                     found = beam(search, m, held_p, onset_p, start, limit, width, depth, window,
                                  cap, skip, avoid)
