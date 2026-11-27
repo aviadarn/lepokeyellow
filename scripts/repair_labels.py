@@ -60,6 +60,7 @@ REJOIN = 120        # frames after an edit to look for the recorded path again
 REJOIN_EVERY = 4    # ... every this many frames: a state digest costs 0.2 ms
 COST_SPAN = 40      # frames before a loss over which sets that lose there are compared
 COST_EPS = 0.005    # a closer match than this counts as getting nearer the video
+FURTHER = 3         # rounds' furthest sets short of MARGIN the read tiers are given
 NEUTRAL = 2         # rounds a beam may go on getting nearer without getting further
 LUCKY = 0.1         # a set this much farther from the video before the loss than the
                     # labels plays on by luck: taken only if no nearer one does ...
@@ -823,6 +824,9 @@ class Search:
         self.tied: list = []
         # ... and the nearest of all that got nearer the video, nearest first.
         self.closer: list = []
+        # ... and each round's furthest past the loss, short of MARGIN: the
+        # furthest first.
+        self.further: list = []
         # ... and those that lost sync sooner the IDM reads far likelier
         # than the labels, furthest first.
         self.likelier: list = []
@@ -1217,7 +1221,7 @@ def beam(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.ndar
     best, lucky, waited, seen = None, None, 0, set()
     nearest, neutral = root.cost, 0
     search.nearer, search.sooner, search.likelier, search.tied = [], [], [], []
-    search.closer = []
+    search.closer, search.further = [], []
     for _ in range(depth):
         children = []
         for member in frontier:
@@ -1273,6 +1277,13 @@ def beam(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.ndar
             return near
         if children[0].reach >= lost + MARGIN and (lucky is None or children[0].reach > lucky.reach):
             lucky = children[0]
+        # The round's furthest that plays past the loss, short of MARGIN: a
+        # later round's set a write may complete (663,605: UP then A on the
+        # start menu, each alone no further, open the party menu 28 frames
+        # on, where the party a cut in the video changed shows).
+        if lost < children[0].reach < lost + MARGIN:
+            search.further = sorted(search.further + [children[0]],
+                                    key=lambda c: -c.reach)[:FURTHER]
         if frontier == [root]:
             # The best single edit of each button that got nearer the video,
             # or a little further: at 52,257 START menus got nearest, and
@@ -2670,6 +2681,15 @@ def repair(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.nd
                         return found
                 if read and nearer:
                     found = written(m, at, nearer, exclude, avoid, read)
+                    if found is not None or search.out_of_time():
+                        return found
+                # ... and after the beam's furthest sets of more edits than
+                # one, short of MARGIN, completed (663,605: UP and A open the
+                # party menu, where the party a cut changed shows; then the
+                # labels' A on it is the video's DOWN to IVYSAUR).
+                further = [c for c in search.further if " + " in c.what]
+                if read and further:
+                    found = written(m, at, further, exclude, avoid, read, complete=True)
                     if found is not None or search.out_of_time():
                         return found
                 # The tiers made from memory that are a few values, after

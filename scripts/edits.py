@@ -258,21 +258,27 @@ def candidates(masks: np.ndarray, held_p: np.ndarray, onset_p: np.ndarray, lost:
                                 ops.append((k, x + TAP_FRAMES, stop, False))
                         add(f"taps {name} {t}x{span}/{period}", t, tuple(ops))
         # A tap of a direction and an A after it, as one edit, where no
-        # direction and no A is held from there to the loss: the turn alone
-        # changes a sprite, the A alone talks to nothing (536,717).
-        quiet_pad = 0
-        for k in (*PAD, BUTTONS.index("a")):
-            quiet_pad |= 1 << k
+        # direction is held from there to the loss: the turn alone changes
+        # a sprite, the A alone talks to nothing (536,717). An A held there
+        # is let go first (663,672: DOWN to IVYSAUR and A on it in the party
+        # menu, where the edit before held A on through the loss).
+        pad = 0
+        for k in PAD:
+            pad |= 1 << k
         a = BUTTONS.index("a")
         for k in PAD:
             for t in range(max(lo, lost - TALK_BEFORE), min(hi, lost)):
-                if t % GRID or (masks[t:lost] & quiet_pad).any():
+                if t % GRID or (masks[t:lost] & pad).any():
                     continue
+                held_a = (masks[t:lost] >> a & 1).any()
                 for gap in TALK_GAPS:
                     if t + gap >= lost:
                         continue
-                    ops = ((k, t, min(t + TAP_FRAMES, n), True),
-                           (a, t + gap, min(t + gap + TAP_FRAMES, n), True))
+                    # (The ops of an edit touch a frame's button once.)
+                    let_go = ((a, t, t + gap, False),
+                              (a, t + gap + TAP_FRAMES, lost, False)) if held_a else ()
+                    ops = let_go + ((k, t, min(t + TAP_FRAMES, n), True),
+                                    (a, t + gap, min(t + gap + TAP_FRAMES, n), True))
                     add(f"talk {BUTTONS[k]} {t}/{gap}", t, ops)
         # Every press starting in a span, of any button: 181,914 in Mt.
         # Moon, after the Super Nerd's battle, the IDM read A and START at

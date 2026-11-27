@@ -431,6 +431,27 @@ def test_a_turn_and_an_a_where_the_player_stands_are_one_edit():
     assert f"talk left 970/{gap}" in {c.what for c in screened(masks, held_p, onset_p, lost, 300, None, 40)}
 
 
+def test_a_turn_and_an_a_where_an_a_is_held_let_it_go_first():
+    # 663,672 in the party menu: the video's player tapped DOWN to IVYSAUR
+    # and A on it; the edit before held A on through the loss. The tap and
+    # the A after it, the A held from the tap to the loss let go.
+    from scripts.edits import TALK_GAPS
+
+    down = BUTTONS.index("down")
+    n, lost = 1200, 1000
+    masks = np.zeros(n, np.int64)
+    masks[900:1100] |= 1 << A
+    held_p, onset_p = _probs(n, 0.1)
+    found = {c.what: c for c in candidates(masks, held_p, onset_p, lost, 300)}
+    gap = TALK_GAPS[1]
+    talk = found[f"talk down 980/{gap}"]
+    assert (talk.masks[980:980 + TAP_FRAMES] == 1 << down).all()
+    assert (talk.masks[980 + TAP_FRAMES:980 + gap] == 0).all()
+    assert (talk.masks[980 + gap:980 + gap + TAP_FRAMES] == 1 << A).all()
+    assert (talk.masks[:980] == masks[:980]).all()
+    assert (talk.masks[lost:] == masks[lost:]).all()
+
+
 def test_a_press_start_and_end_move_by_three_frames_too():
     # 604,845: the A that closes a talk on Route 24 came 3 frames sooner in
     # the video; 2 or 4 sooner the box closes on another beat of the game's

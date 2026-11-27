@@ -2448,7 +2448,7 @@ class _LuckyPickWall(_HiddenWall):
         for address, value in self.writes.get(v, ()):
             self.memory[address] = value
         if 270 <= v < 290 and "pick" not in self.memory:
-            held = int(self.masks[v])
+            held = int(self.masks[v]) if v < len(self.masks) else 0
             if held & UP:
                 self.memory["growl"] = 1
             if held & A and v >= 274 and not int(self.masks[v - 1]) & A:
@@ -2662,6 +2662,60 @@ def test_a_write_read_from_the_video_is_tried_alone_before_after_each_edit(monke
                                tiers=(rl.RANDOM, rl.TILE_ANIMATION, _Grown()), sweep=_playing_sweep(charged))
     assert lost == n
     assert edits[0]["edit"].startswith("write D228=1")
+
+
+class _MenuThenPartyWall(_HiddenWall):
+    """663,605: the video's player put the start menu's cursor UP on
+    POKéMON and pressed A; the party menu it opens shows the party a cut
+    in the video changed (0xD228 at 1). Out of sync from 300 without both
+    presses: the UP alone only nearer, the cursor matching from it; with
+    them the menu plays to 310, where the party shows."""
+
+    def step(self):
+        from scripts.sync_opening import TEXT_LIMIT
+
+        v = self.e
+        for address, value in self.writes.get(v, ()):
+            self.memory[address] = value
+        held = int(self.masks[v]) if v < len(self.masks) else 0
+        if 280 <= v < 293 and held & UP:
+            self.memory["up"] = 1
+        if 280 <= v < 300 and held & A and not self.memory.get("opened"):
+            # An A before the cursor is on POKéMON opens ITEM's bag.
+            self.memory["opened" if self.memory.get("up") and v >= 294 else "bag"] = 1
+        self.e += 1
+        if self.memory.get("bag"):
+            stuck = v >= 300
+        elif self.memory.get("opened"):
+            stuck = v >= 310 and self.memory.get(0xD228) != 1
+        else:
+            stuck = v >= 300
+        share = 1.0 if self.memory.get("up") or not 285 <= v < 300 else 0.985
+        return v, share, TEXT_LIMIT if stuck else 0
+
+
+def test_a_write_read_from_the_video_is_given_the_beams_furthest_set_short_of_margin(monkeypatch):
+    # 663,605: UP then A on the start menu (each alone gains nothing) open
+    # the party menu 28 frames on, short of MARGIN; there the shown tier's
+    # write of the party a cut changed plays on. The beam's furthest set
+    # was given no write: only its first round's edits were.
+    import scripts.repair_labels as rl
+
+    charged = [0.0]
+    monkeypatch.setattr(rl, "children_cpu", lambda: charged[0])
+    n = 1000
+    start = (0, {0xFFD8: 0, 0xD084: 0, 0xFFD3: 0, 0xFFD4: 0})
+    search = rl.Search(_MenuThenPartyWall(), start, n, clock=lambda: 0.0)
+    masks = np.zeros(n, np.int64)
+    masks[288:288 + TAP_FRAMES] = 1 << BUTTONS.index("right")   # the labels' RIGHT taps
+    lost = search.base(masks, 0)
+    assert lost == 300
+    _, lost, edits = rl.repair(search, masks, _held(n), np.zeros((n, 8), np.float32), lost, n,
+                               max_edits=5, max_backtracks=1, max_window=300, stuck_budget=600,
+                               tiers=(_Grown(),), sweep=_playing_sweep(charged))
+    assert lost == n
+    assert "up" in edits[0]["edit"] and " a " in edits[0]["edit"]
+    assert "write D228=1" in edits[0]["edit"]
 
 
 class _EarlyLevelUpWall(_HiddenWall):
