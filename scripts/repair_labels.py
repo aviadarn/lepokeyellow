@@ -2651,6 +2651,23 @@ def repair(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.nd
                                leads=tuple(at - d for d in drew))
                 if found is not None or search.out_of_time():
                     return found
+            # ... then hRandomSub alone at the draw that met the last wild
+            # POKéMON, which picked its slot: species and level (736,202: a
+            # GASTLY at L25 in the video, L23 in the emulator, met 440
+            # frames before the loss). The full resync sweeps it only after
+            # widening.
+            subs = [values for tier in tiers if not callable(tier)
+                    for a, values in tier if a == RANDOM_BYTES[1]]
+            met = sorted((b for b in search.met if deepest <= b < at), reverse=True)[:1]
+            drew = [max([d for d in near if d in search.checks] or near)
+                    for b in met
+                    for near in [[d for d in search.draws if b - ONSET_BEFORE <= d <= b]] if near]
+            if subs and drew:
+                found = resync(search, m, at, limit, (((RANDOM_BYTES[1], subs[0]),),), exclude,
+                               avoid, workers, sweep, None, small=True, later=[],
+                               leads=tuple(at - d for d in drew))
+                if found is not None or search.out_of_time():
+                    return found
         while True:
             # The narrow beam gets half of what is left while resyncs wait,
             # NARROW_FIRST at most: in a battle's text it can take a whole

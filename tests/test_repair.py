@@ -3711,6 +3711,54 @@ def test_the_draw_that_picked_the_move_is_written_before_the_narrow_beam(monkeyp
     assert beams == []
 
 
+class _WildSlotWall(_HiddenWall):
+    """736,202: a wild GASTLY at L25 in the video, L23 in the emulator.
+    The step's draw at 50 met it (hRandomAdd) and picked its slot, the level
+    (hRandomSub); the battle starts at 60, and the level shows from 380."""
+
+    def step(self):
+        from scripts.sync_opening import TEXT_LIMIT
+
+        v = self.e
+        for address, value in self.writes.get(v, ()):
+            self.memory[address] = value
+        if v == 50:
+            self.drawn.append(v)
+            self.memory["level"] = 25 if self.memory[0xFFD4] >= 200 else 23
+        if v == 60:
+            self.memory[0xD056] = 1
+        if v == 70:
+            self.memory[0xD0D7] = 18
+        self.e += 1
+        stuck = v >= 380 and self.memory.get("level") != 25
+        return v, 1.0, TEXT_LIMIT if stuck else 0
+
+
+def test_the_slot_of_a_wild_pokemon_is_written_before_the_narrow_beam(monkeypatch):
+    """hRandomSub alone at the draw that met the wild POKéMON: the full
+    resync sweeps it only after widening, and at 736,202 the budget went
+    on the beams and the small tiers first."""
+    import scripts.repair_labels as rl
+
+    n = 1000
+    wall = _WildSlotWall()
+    wall.drawn = []
+    search = rl.Search(wall, (0, {0xFFD8: 0, 0xD084: 0, 0xFFD3: 0, 0xFFD4: 0, 0xD056: 0,
+                                  0xD0D7: 0}), n)
+    masks = np.zeros(n, np.int64)
+    lost = search.base(masks, 0)
+    assert lost == 380 and 50 in search.draws and 60 in search.met
+    beams = []
+    real = rl.beam
+    monkeypatch.setattr(rl, "beam", lambda *a, **k: beams.append(a[4]) or real(*a, **k))
+    _, lost, edits = rl.repair(search, masks, _held(n), np.zeros((n, 8), np.float32), lost, n,
+                               max_edits=5, max_backtracks=1, max_window=300,
+                               tiers=(((0xFFD3, range(256)), (0xFFD4, range(256))),),
+                               sweep=lambda *a, **k: [])
+    assert lost == n and edits[0]["edit"].startswith("write FFD4=") and "@50" in edits[0]["edit"]
+    assert beams == []
+
+
 class _TwoTurnWall(_MovePickWall):
     """... with a turn before, its damage worked out at 20: a write there
     replays the most frames, and the search's budget went on it (574 s at
