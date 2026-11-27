@@ -46,6 +46,17 @@ SYNC_SHARE = 0.98
 # the judge forgives is not judged: the first wild battle's flash and wipe
 # (23,952) starved the encoder, up to 39 % of a frame.
 SNAP_BAD_MAX = 1 - SYNC_SHARE
+# ... unless it is one of a run of LONG_UNJUDGED or more: a screen of the
+# game's colours the palette lacks, not the capture's flash or wipe (a few
+# frames), judged on the emulator's pixels the palette has. 671,743: the
+# Game Corner's slot machine, its yellow and reds 8.5 % of the frame,
+# unjudged for 780 frames while the emulator, a few frames behind on the
+# bet, spun other reels -- and a B that left the machine at once played on
+# unjudged. From OFF_PALETTE_FROM: the frames before were verified without
+# (the title screen's, 1,891 to 3,082).
+OFF_PALETTE_DISTANCE = 40      # as video_ingest's BAD_DISTANCE: L1, corrected
+LONG_UNJUDGED = 120
+OFF_PALETTE_FROM = 660_000
 # Colours of the table this close (largest channel difference) are one
 # colour to the judge: the video's colour correction and codec put the same
 # pixel either side of a step (the Town Map at 44,414: the emulator's
@@ -121,10 +132,16 @@ class VideoWindow:
         self.refs = (refs - low).astype(np.int32)
         self.bad = (np.asarray(h5["snap_bad"][first:first + len(self.refs)], np.float32)
                     if "snap_bad" in h5 else np.zeros(len(self.refs), np.float32))
+        self.long = _long_unjudged(h5, first, len(self.refs))
 
     def unjudged(self, v: int) -> bool:
         """Whether video frame `v` snapped too badly to judge (`SNAP_BAD_MAX`)."""
         return bool(self.bad[v - self.first] > SNAP_BAD_MAX)
+
+    def off_palette(self, v: int) -> bool:
+        """Whether unjudged video frame `v` is one of a run of LONG_UNJUDGED,
+        from OFF_PALETTE_FROM: judged on the emulator's palette pixels."""
+        return bool(self.long[v - self.first])
 
     def rebased(self, first: int, last: int) -> "VideoWindow":
         """Frames [first, last) as a window of their own, from frame 0: what a
@@ -133,6 +150,7 @@ class VideoWindow:
         out.first, out.unique = 0, self[first:last]
         out.refs = np.arange(len(out.unique), dtype=np.int32)
         out.bad = self.bad[first - self.first:last - self.first]
+        out.long = self.long[first - self.first:last - self.first]
         return out
 
     def __len__(self) -> int:
@@ -409,6 +427,34 @@ def emulator_lut(snapper: Snapper) -> np.ndarray:
     return snapper.table[(corrected[:, 0] << 10) | (corrected[:, 1] << 5) | corrected[:, 2]].astype(np.uint8)
 
 
+def _long_unjudged(h5, first: int, count: int) -> np.ndarray:
+    """(count,) per video frame from `first`: one of a run of LONG_UNJUDGED
+    or more unjudged frames, at or after OFF_PALETTE_FROM -- the run measured
+    past the window's ends."""
+    if "snap_bad" not in h5:
+        return np.zeros(count, bool)
+    total = len(h5["snap_bad"])
+    lo, hi = max(first - LONG_UNJUDGED, 0), min(first + count + LONG_UNJUDGED, total)
+    bad = np.asarray(h5["snap_bad"][lo:hi], np.float32) > SNAP_BAD_MAX
+    edges = np.diff(np.concatenate([[0], bad.astype(np.int8), [0]]))
+    long = np.zeros(len(bad), bool)
+    for s, e in zip(np.flatnonzero(edges == 1), np.flatnonzero(edges == -1)):
+        if e - s >= LONG_UNJUDGED:
+            long[s:e] = True
+    long[:max(OFF_PALETTE_FROM - lo, 0)] = False
+    out = long[first - lo:first - lo + count]
+    return np.concatenate([out, np.zeros(count - len(out), bool)])
+
+
+def emulator_off_palette(snapper: Snapper) -> np.ndarray:
+    """15-bit PyBoy colour key -> whether its corrected colour is further
+    than OFF_PALETTE_DISTANCE from every palette colour."""
+    five = np.stack(np.meshgrid(*[np.arange(32)] * 3, indexing="ij"), -1).reshape(-1, 3)
+    corrected = correct((five * 8).astype(np.uint8)).astype(np.int32) >> 3
+    keys = (corrected[:, 0] << 10) | (corrected[:, 1] << 5) | corrected[:, 2]
+    return snapper.table_distance[keys] > OFF_PALETTE_DISTANCE
+
+
 def writes_from_rows(rows: np.ndarray) -> dict:
     """State writes as stored ((M, 3): video frame, address, value) -> the
     Replayer's {video frame: ((address, value), ...)}."""
@@ -454,6 +500,7 @@ class Replayer:
                  offset: int, slack: int = 2, patience: int = 3):
         self.pyboy, self.video, self.masks, self.snapper = pyboy, video, masks, snapper
         self.lut = emulator_lut(snapper)
+        self.off_palette = emulator_off_palette(snapper)
         # The judge's colours (`colour_classes`); the offset tracker keeps to
         # exact ones, which the labels were repaired along.
         self.same = colour_classes(snapper.colours)
@@ -555,8 +602,11 @@ class Replayer:
         self.e += 1
         if not self.slack <= v < len(self.video) - self.slack:
             return None
+        keep = None
         if hasattr(self.video, "unjudged") and self.video.unjudged(v):
-            return v, None, None
+            if not (hasattr(self.video, "off_palette") and self.video.off_palette(v)):
+                return v, None, None
+            keep = ~self._off_palette()
         frame = self.frame()
         scores = {j: match(frame, self.video[v + j]) for j in range(-self.slack, self.slack + 1)}
         best = max(scores, key=lambda j: (scores[j], -abs(j)))
@@ -569,7 +619,8 @@ class Replayer:
         else:
             self.streak = 0
         self.slacked = False
-        share = match(self.same[frame], self._classes(v))
+        share = (match(self.same[frame], self._classes(v)) if keep is None
+                 else float((self.same[frame] == self._classes(v))[keep].mean()))
         if share < SYNC_SHARE:
             return v, share, None
         shown = unsprited(frame, self.pyboy.memory)
@@ -586,6 +637,12 @@ class Replayer:
                 and hp_bar_mismatch(frame, self.video, v, self.classes)):
             text = TEXT_LIMIT
         return v, share, text
+
+    def _off_palette(self) -> np.ndarray:
+        """(144, 160) whether each of the emulator's pixels is far from every
+        palette colour."""
+        q = np.asarray(self.pyboy.screen.ndarray[:, :, :3]).astype(np.int32) >> 3
+        return self.off_palette[(q[..., 0] << 10) | (q[..., 1] << 5) | q[..., 2]]
 
     def _classes(self, v: int) -> np.ndarray:
         frame = self._seen.get(v)

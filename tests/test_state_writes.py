@@ -221,6 +221,40 @@ def test_a_frame_whose_video_did_not_snap_is_not_judged():
     assert out[7][:2] == (7, 1.0) and out[9][:2] == (9, 1.0)
 
 
+def test_a_long_run_of_frames_the_palette_lacks_is_judged_on_the_rest():
+    # 671,743: the Game Corner's slot machine, its yellow and reds in no
+    # palette colour, 8.5 % of 780 video frames far from them. Judged on the
+    # emulator's pixels the palette has: the emulator's lag on the bet
+    # shows, and so does an emulator that left the machine (a B played on
+    # unjudged). A flash, a few frames, is not judged, nor a run before
+    # OFF_PALETTE_FROM.
+    from scripts.sync_opening import LONG_UNJUDGED, OFF_PALETTE_FROM, VideoWindow
+
+    def played(first, run, magenta_rows, grey=False):
+        n = 40
+        bad = np.zeros(first + n + LONG_UNJUDGED, np.float32)
+        bad[first + 8 - run + 1:first + 9] = 0.2       # a run ending at frame first + 8
+        window = VideoWindow({"frame_ref": np.zeros(len(bad), np.int32),
+                              "uframes": np.full((1, 144, 160), 3, np.uint8),
+                              "snap_bad": bad}, first - 4, n + 4)
+        assert window.unjudged(first + 8)
+        pyboy = _FakePyBoy()
+        screen = np.full((144, 160, 4), 0 if grey else 248, np.uint8)
+        screen[:magenta_rows, :, :3] = (248, 0, 248)     # far from every palette colour
+        pyboy.screen = type("S", (), {"ndarray": screen})()
+        replayer = Replayer(pyboy, Snapper(COLOURS), window, np.zeros(len(bad), np.int64), first)
+        out = [replayer.step() for _ in range(12)]
+        return next(o for o in out if o is not None and o[0] == first + 8)
+
+    first = OFF_PALETTE_FROM + 2 * LONG_UNJUDGED
+    judged = played(first, LONG_UNJUDGED, 30)           # in sync, but for the magenta
+    assert judged[1] == 1.0 and judged[2] is not None
+    assert played(first, LONG_UNJUDGED, 0, grey=True)[1] == 0.0   # off the machine
+    assert played(first, 5, 30) == (first + 8, None, None)        # a flash
+    early = OFF_PALETTE_FROM - 4 * LONG_UNJUDGED
+    assert played(early, LONG_UNJUDGED, 30) == (early + 8, None, None)
+
+
 def test_a_rebased_video_window_keeps_which_frames_are_not_judged():
     window = _noisy_window(5, 15)
     part = window.rebased(6, 14)
