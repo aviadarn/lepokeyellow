@@ -77,6 +77,19 @@ def test_a_bag_list_over_the_start_menu_parses_with_its_quantities():
     assert bag_screen(frame, CLASSES, font) == [("BICYCLE", 1), ("POTION", 3)]
 
 
+def test_a_bags_end_is_read_where_asked():
+    # 666,054: the video's bag ends at HM02, then CANCEL; the emulator's
+    # had a POKé BALL after it. Asked, CANCEL ends the list as a marker.
+    from poke.screens import bag_screen
+
+    font = _font()
+    frame = _screen(font, {(4, 6): "POTION", (5, 14): "× 5", (6, 6): "CANCEL"})
+    assert bag_screen(frame, CLASSES, font) == [("POTION", 5)]
+    assert bag_screen(frame, CLASSES, font, ended=True) == [("POTION", 5), ("CANCEL", 0)]
+    frame = _screen(font, {(4, 6): "POTION", (5, 14): "× 5", (6, 6): "TOWN MAP"})
+    assert bag_screen(frame, CLASSES, font, ended=True) == [("POTION", 5), ("TOWN MAP", 1)]
+
+
 def test_an_item_with_an_e_acute_and_a_space_is_read():
     # 65,192: the bag's POKé BALL x10 was dropped, its name neither all
     # capitals nor one word.

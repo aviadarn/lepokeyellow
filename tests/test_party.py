@@ -450,6 +450,39 @@ def test_a_bag_the_video_shows_is_written_first():
 
 
 @pytest.mark.skipif(not ROM.exists(), reason="needs the ROM")
+def test_a_bag_shown_to_its_end_holds_nothing_after():
+    # 666,054: the video's bag, scrolled to CANCEL, ends at HM02; the
+    # emulator's, the cut's items written first, kept its POKé BALL after.
+    from poke.party import bag_writes, items_by_name
+    from poke.symbols import load
+
+    rom, symbols = ROM.read_bytes(), load()
+    ids = items_by_name(rom, symbols)
+    count, at = symbols["wNumBagItems"][1], symbols["wBagItems"][1]
+    memory = np.zeros(0x10000, np.uint8)
+    held = [("BICYCLE", 1), ("HM02", 1), ("POKé BALL", 4)]
+    memory[count] = len(held)
+    for i, (name, q) in enumerate(held):
+        memory[at + 2 * i:at + 2 * i + 2] = (ids[name], q)
+    memory[at + 2 * len(held)] = 0xFF
+    shown = [("BICYCLE", 1), ("HM02", 1), ("CANCEL", 0)]
+    for a, v in bag_writes(memory, rom, symbols, shown):
+        memory[a] = v
+    assert memory[count] == 2
+    assert memory[at:at + 5].tolist() == [ids["BICYCLE"], 1, ids["HM02"], 1, 0xFF]
+    assert bag_writes(memory, rom, symbols, shown) == []
+    # Its end scrolled to, the top not shown: what is above kept.
+    memory[count] = len(held)
+    for i, (name, q) in enumerate(held):
+        memory[at + 2 * i:at + 2 * i + 2] = (ids[name], q)
+    memory[at + 2 * len(held)] = 0xFF
+    for a, v in bag_writes(memory, rom, symbols, [("HM02", 1), ("CANCEL", 0)]):
+        memory[a] = v
+    assert memory[count] == 2
+    assert memory[at:at + 5].tolist() == [ids["BICYCLE"], 1, ids["HM02"], 1, 0xFF]
+
+
+@pytest.mark.skipif(not ROM.exists(), reason="needs the ROM")
 def test_a_bag_shown_scrolled_down_its_list_keeps_the_bags_order():
     # 414,600: the video's bag, scrolled four down, shows HP UP, ESCAPE
     # ROPE, MOON STONE and HELIX FOSSIL -- the emulator's fifth to eighth.

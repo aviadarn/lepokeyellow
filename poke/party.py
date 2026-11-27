@@ -223,11 +223,23 @@ def bag_writes(memory, rom: bytes, symbols, items: list[tuple[str, int]],
     whatever else it held; none where the bag starts with them already
     (unless `always`). Where the bag holds them, in that order, further
     down -- a list scrolled down it (414,600) -- only the quantities that
-    differ."""
+    differ. Where they end with ("CANCEL", 0), the list's end shown, the
+    bag holds nothing after them (666,054): what it held above them, where
+    it holds them, kept."""
     ids = items_by_name(rom, symbols)
     count, at = symbols["wNumBagItems"][1], symbols["wBagItems"][1]
     held = [(int(memory[at + 2 * i]), int(memory[at + 2 * i + 1])) for i in range(int(memory[count]))]
+    ended = bool(items) and items[-1][0] == "CANCEL"
     shown = [(ids[n], q) for n, q in items if n in ids]
+    if ended and shown:
+        kinds = [item for item, _ in shown]
+        above = next((held[:k] for k in range(len(held) - len(shown) + 1)
+                      if [item for item, _ in held[k:k + len(shown)]] == kinds), [])
+        bag = (above + shown)[:20]
+        if bag == held and not always:
+            return []
+        out = [(at + 2 * i + k, value) for i, pair in enumerate(bag) for k, value in enumerate(pair)]
+        return out + [(at + 2 * len(bag), 0xFF), (count, len(bag))]
     if not always and held[:len(shown)] == shown:
         return []
     kinds = [item for item, _ in shown]

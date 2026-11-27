@@ -3106,8 +3106,8 @@ def main() -> None:
                       stats=lambda frame: level_up_stats(frame, classes, glyphs),
                       # Only names that are items: the START menu's OPTION is a list too.
                       bag=lambda frame: [(name, q) for name, q
-                                         in bag_screen(frame, classes, glyphs) or []
-                                         if name in items] or None,
+                                         in bag_screen(frame, classes, glyphs, ended=True) or []
+                                         if name in items or name == "CANCEL"] or None,
                       party=lambda frame: party_screen(frame, classes, glyphs),
                       grew=lambda frame: level_up_text(frame, classes, glyphs),
                       money=lambda frame: money_box(frame, classes, glyphs),

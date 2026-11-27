@@ -162,12 +162,15 @@ def money_box(frame: np.ndarray, classes: np.ndarray, glyphs: np.ndarray) -> int
     return int(amount.group(1)) if amount else None
 
 
-def bag_screen(frame: np.ndarray, classes: np.ndarray, glyphs: np.ndarray) -> list[tuple[str, int]] | None:
+def bag_screen(frame: np.ndarray, classes: np.ndarray, glyphs: np.ndarray,
+               ended: bool = False) -> list[tuple[str, int]] | None:
     """(name, quantity) per item listed in the bag's menu, top to bottom down
     to CANCEL, or None when no list item reads, or the list is the START
     menu (whose POKéDEX is an item's name too) or a shop's (a price under
     each name). The list sits in a box on the right: a cursor column, then
-    the name; a quantity "×N" on the row under it, none for a key item."""
+    the name; a quantity "×N" on the row under it, none for a key item.
+    With `ended`, a CANCEL shown ends the list as ("CANCEL", 0): the bag
+    holds nothing after (666,054)."""
     items = []
     rows = [read_row(frame, classes, glyphs, row) for row in range(0, 14)]
     for row in range(1, 13):
@@ -178,6 +181,8 @@ def bag_screen(frame: np.ndarray, classes: np.ndarray, glyphs: np.ndarray) -> li
         if name in START_MENU or "¥" in rows[row + 1]:
             return None
         if name == "CANCEL":
+            if ended and items:
+                items.append(("CANCEL", 0))
             break
         if re.fullmatch(r"[A-Z][A-Z0-9é.'\- ]*", name):
             quantity = re.search(r"×\s*(\d+)", rows[row + 1])
