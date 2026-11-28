@@ -5572,6 +5572,61 @@ def test_the_trapping_tier_is_the_attacks_left_of_a_side_using_a_multi_turn_move
     assert TRAPPING.small and TRAPPING in parse_tiers("trapping")
 
 
+def test_the_trapping_tier_is_also_the_hits_left_of_a_multi_hit_move():
+    """783,047: enemy MANKEY's FURY SWIPES hit 4 times in the video, 3 in
+    the emulator; the count is drawn as the move begins. Its hits left
+    (w(Player|Enemy)NumAttacksLeft) go with its hits in all
+    (w(Player|Enemy)NumHits), which the "Hit N times!" text reads."""
+    from scripts.repair_labels import TRAPPING
+
+    calm = {0xD056: 1, 0xD061: 0, 0xD069: 0, 0xD066: 0, 0xD06E: 0, 0xCD05: 0, 0xD073: 0}
+    swipes = {**calm, 0xD066: 4, 0xD06E: 2, 0xCD05: 3}   # ATTACKING_MULTIPLE_TIMES, a hit done
+    assert TRAPPING(swipes) == (((0xD06E, 0xCD05), ((0, 1), (1, 2), (3, 4), (4, 5))),)
+    assert TRAPPING({**calm, 0xD061: 4, 0xD069: 1, 0xD073: 2}) == (
+        ((0xD069, 0xD073), ((0, 1), (2, 3), (3, 4), (4, 5))),)
+
+
+class _SwipesWall(_HiddenWall):
+    """783,047: a hit every 100 frames, the hits left at D06E; the
+    emulator's last hit at 300, the video's at 400, shown from 320."""
+
+    def __init__(self):
+        super().__init__()
+        self.memory.update({0xD056: 1, 0xD061: 0, 0xD069: 0, 0xD066: 4, 0xD06E: 3,
+                            0xCD05: 3, 0xD073: 0})
+
+    def step(self):
+        from scripts.sync_opening import TEXT_LIMIT
+
+        v = self.e
+        for address, value in self.writes.get(v, ()):
+            self.memory[address] = value
+        if v and v % 100 == 0 and self.memory[0xD06E]:
+            self.memory[0xD06E] -= 1
+            if not self.memory[0xD06E]:
+                self.memory["ended"] = (v, self.memory[0xCD05])
+        self.e += 1
+        ended = self.memory.get("ended")
+        off = v >= 320 and (ended or v >= 420) and ended != (400, 4)
+        return v, 1.0, TEXT_LIMIT if off else 0
+
+
+def test_the_hits_left_are_written_where_the_videos_multi_hit_move_goes_on():
+    import scripts.repair_labels as rl
+
+    n = 1000
+    wall = _SwipesWall()
+    search = rl.Search(wall, wall.save(), n)
+    masks = np.zeros(n, np.int64)
+    lost = search.base(masks, 0)
+    assert lost == 320
+    _, lost, edits = rl.repair(search, masks, _held(n), np.zeros((n, 8), np.float32), lost, n,
+                               max_edits=5, max_backtracks=1, max_window=300,
+                               tiers=(rl.TRAPPING,))
+    assert lost == n
+    assert "D06E+CD05=" in edits[0]["edit"]
+
+
 class _WrapWall(_HiddenWall):
     """595,976: "Enemy WEEPINBELL's attack continues!" in the video, WRAP
     a turn longer than the emulator's, whose player is back at the move

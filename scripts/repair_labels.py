@@ -341,6 +341,9 @@ ATTACKS_LEFT = 4   # a multi-turn move's further turns the game draws at most
 # (w(Player|Enemy)BattleStatus1, w(Player|Enemy)NumAttacksLeft); THRASHING_ABOUT, USING_TRAPPING_MOVE
 MULTI_TURN = ((0xD061, 0xD069), (0xD066, 0xD06E))
 MULTI_TURN_BITS = 1 << 1 | 1 << 5
+# ATTACKING_MULTIPLE_TIMES, and w(Player|Enemy)NumHits: its hits in all, by side.
+MULTI_HIT_BIT = 1 << 2
+NUM_HITS = (0xD073, 0xCD05)
 
 
 def TRAPPING(memory) -> tuple:
@@ -348,11 +351,20 @@ def TRAPPING(memory) -> tuple:
     (THRASH, WRAP ...), every other count to ATTACKS_LEFT: drawn as the
     move began, it shows only as the move ends (595,976: "Enemy
     WEEPINBELL's attack continues!" in the video, the emulator's player
-    back at the move menu)."""
+    back at the move menu). And of a side hitting more than once (FURY
+    SWIPES ...), the hits left with its hits in all, which "Hit N times!"
+    reads, the hits done kept (783,047: 4 in the video, 3 in the emulator)."""
     if not memory[IN_BATTLE]:
         return ()
-    return tuple((left, tuple(n for n in range(ATTACKS_LEFT + 1) if n != memory[left]))
-                 for status, left in MULTI_TURN if memory[status] & MULTI_TURN_BITS)
+    out = []
+    for (status, left), hits in zip(MULTI_TURN, NUM_HITS):
+        if memory[status] & MULTI_HIT_BIT:
+            done = max(int(memory[hits]) - int(memory[left]), 0)
+            out.append(((left, hits), tuple((n, done + n) for n in range(ATTACKS_LEFT + 1)
+                                            if n != memory[left])))
+        elif memory[status] & MULTI_TURN_BITS:
+            out.append((left, tuple(n for n in range(ATTACKS_LEFT + 1) if n != memory[left])))
+    return tuple(out)
 TRAPPING.small = True
 
 
