@@ -350,6 +350,29 @@ def test_a_run_of_taps_read_partly_as_a_is_tapped_with_the_a_cleared():
     assert "a and b" in found.what
 
 
+def test_a_run_of_taps_after_an_a_press_keeps_that_press_with_the_a_cleared():
+    # 826,407: a party menu's SWITCH chosen by an A 40 frames before the
+    # loss, then DOWN tapped down the party, read as A and B; A and B
+    # cleared from there lost that A, and the menu never moved.
+    from scripts.repair_labels import MARGIN, tapped
+
+    n = 1200
+    truth = np.zeros(n, np.int64)
+    truth[280:290] = A
+    for t in range(300, 390, 16):
+        truth[t:t + TAP_FRAMES] = 1 << BUTTONS.index("down")
+    decoded = truth.copy()
+    decoded[295:395] = 0
+    decoded[316:321] = A | B
+    decoded[348:353] = B
+    search = _fake_search(truth, n)
+    lost = search.base(decoded, 0)
+    assert lost == 320
+    found = tapped(search, decoded, lost, n)
+    assert found is not None and found.reach >= lost + MARGIN
+    assert found.what.startswith("pad, a and b cleared 290-")
+
+
 def test_a_run_of_taps_is_tapped_where_each_is_nearest_the_video():
     # 372,194: a DOWN up to 20 frames before the video's player's still plays
     # as far, the judge forgiving the cursor; the earliest of those taps put

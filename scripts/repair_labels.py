@@ -2032,6 +2032,11 @@ def tapped(search: Search, masks: np.ndarray, lost: int, limit: int, window: int
     # was real, the IDM read the taps after it as more of it (636,509: the
     # start menu's UP to ITEM, then DOWN tapped down the bag every 15 frames;
     # cleared 40 frames before the loss, the menu lost that UP first).
+    # ... and after an A or B press ended before the loss: it was real too,
+    # the taps after it read as more A and B (826,407: a party menu's SWITCH
+    # picked by an A at the start, cleared with the A and B the DOWN taps
+    # down the party were read as).
+    either = sum(1 << k for k in A_B)
     kept = []
     for start in starts:
         kept.append(start)
@@ -2039,6 +2044,10 @@ def tapped(search: Search, masks: np.ndarray, lost: int, limit: int, window: int
             for s, _ in runs(masks[start:lost], k):
                 if s > 0 and start + s + TAP_FRAMES < lost and start + s + TAP_FRAMES not in kept:
                     kept.append(start + s + TAP_FRAMES)
+        pressed = ((masks[start:lost] & either) != 0).astype(np.int64)
+        for _, e in runs(pressed, 0):
+            if start + e < lost and start + e not in kept:
+                kept.append(start + e)
     # The pad's alone first, then A and B's too: the IDM may read some taps
     # as an A (776,632: a shop's quantity tapped UP to 10, read as three UPs,
     # then A and DOWN; the first A bought 4).
