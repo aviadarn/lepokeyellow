@@ -1901,6 +1901,32 @@ def test_the_narrow_beam_is_capped_while_resyncs_wait():
     assert next(ticks) < 1500
 
 
+def test_the_taps_leave_the_resyncs_what_they_are_capped_at(monkeypatch):
+    # 835,538: the taps used 1,919 of the wall's 2,400 CPU-s and found
+    # nothing; the shift tier, which plays it 117 frames on, never ran.
+    # Here the taps take every tick they are given.
+    import itertools
+
+    import scripts.repair_labels as rl
+
+    def tapped(search, *args, **kwargs):
+        while not search.out_of_time():
+            pass
+        return None
+
+    monkeypatch.setattr(rl, "tapped", tapped)
+    n = 1000
+    ticks = itertools.count()
+    search = rl.Search(_HiddenWall(), (0, {0xFFD8: 0, 0xD084: 0}), n, clock=lambda: next(ticks))
+    masks = np.zeros(n, np.int64)
+    lost = search.base(masks, 0)
+    _, lost, edits = rl.repair(search, masks, _held(n), np.zeros((n, 8), np.float32), lost, n,
+                               max_edits=5, max_backtracks=1, max_window=300,
+                               stuck_budget=100_000, tiers=(rl.TILE_ANIMATION,))
+    assert lost == n and edits[0]["edit"].startswith("write FFD8=7")
+    assert next(ticks) < 10_000
+
+
 def _charged_sweeps(monkeypatch, cpu_per_sweep, slept_per_sweep):
     """Sweep calls (the deadline each was given) under a 100 CPU-s budget,
     when each sweep's workers use `cpu_per_sweep` CPU-s and the Mac sleeps

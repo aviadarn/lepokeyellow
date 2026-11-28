@@ -765,6 +765,10 @@ SAVE_EVERY = 2000
 # CPU-s for the narrow beam before the resyncs: 9 in 10 of its finds took
 # under 330, the blackboard at 34,712 took 424.
 NARROW_FIRST = 600
+# CPU-s the taps get at most while the resyncs wait (half of what is left,
+# no more): at 835,538 they used 1,919 of 2,400 and found nothing; the
+# slowest find of theirs, 372,194's 20 DOWNs, took 679 with its beam.
+TAPPED_FIRST = 900
 # ... and at most this for small writes after edits the beam found nearer
 # the video but no further (52,257: an A, then Pikachu's happiness).
 NEARER_FIRST = 300
@@ -2752,7 +2756,12 @@ def repair(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.nd
                 # A run of taps the IDM read as a hold of another button, before
                 # the resyncs: a replay a frame tried, where a sweep is thousands
                 # (372,194: DOWN down a bag's list, read as UP held).
+                full = search.deadline
+                if tiers and full is not None:
+                    search.deadline = search.clock() + min((full - search.clock()) / 2,
+                                                           TAPPED_FIRST)
                 found = tapped(search, m, at, limit, window, exclude)
+                search.deadline = full
                 if found is not None and found.reach != avoid:
                     return found
                 if search.out_of_time():
