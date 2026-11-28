@@ -373,6 +373,31 @@ def test_a_run_of_taps_after_an_a_press_keeps_that_press_with_the_a_cleared():
     assert found.what.startswith("pad, a and b cleared 290-")
 
 
+def test_a_run_of_taps_is_tapped_past_a_loss_the_judge_dates_back():
+    # 833,518: DOWN tapped down a bag's list, read as UP held with DOWN in
+    # it; each scroll a run the judge forgives, the loss dated to its first
+    # frame, before the tap that ends it. Taps up to RUN frames past the loss.
+    from scripts.repair_labels import MARGIN, RUN, Search, tapped
+
+    down = 1 << BUTTONS.index("down")
+    n = 1200
+    truth = np.zeros(n, np.int64)
+    for t in range(300, 590, 16):
+        truth[t:t + TAP_FRAMES] = down
+    decoded = np.zeros(n, np.int64)
+    decoded[290:620] = UP
+
+    class Early(Search):
+        def play(self, snapshot, masks, stop_at, record=False, **_):
+            diff = np.flatnonzero(masks[:stop_at] != truth[:stop_at])
+            return int(min(diff[0] - RUN // 4, stop_at)) if len(diff) else stop_at
+
+    search = Early(_FakeReplayer(), None, n)
+    lost = search.base(decoded, 0)
+    found = tapped(search, decoded, lost, n)
+    assert found is not None and found.reach >= lost + MARGIN
+
+
 def test_a_run_of_taps_is_tapped_where_each_is_nearest_the_video():
     # 372,194: a DOWN up to 20 frames before the video's player's still plays
     # as far, the judge forgiving the cursor; the earliest of those taps put

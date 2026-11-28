@@ -2015,7 +2015,7 @@ def tapped(search: Search, masks: np.ndarray, lost: int, limit: int, window: int
     buttons tapped over and over from where that loses sync: each tap the
     one of the TAPS_BACK frames before the loss so far that plays furthest,
     the nearest the video of those (a DOWN 20 frames early still plays as
-    far, the cursor forgiven), while each plays further; the labels kept
+    far, the cursor forgiven), or of the RUN after it, while each plays further; the labels kept
     from where the last loses
     sync. The first set that beats `lost` by MARGIN, no farther from the
     video before it than the labels' (LUCKY), or None. At 372,194 the
@@ -2064,7 +2064,10 @@ def tapped(search: Search, masks: np.ndarray, lost: int, limit: int, window: int
             while not search.out_of_time():
                 best = None
                 lo = max(start, cur - TAPS_BACK, taps[-1] + TAP_FRAMES + 1 if taps else start)
-                for t in range(lo, cur):
+                # ... and up to RUN frames past it: a loss in a run the judge
+                # forgave is dated to its first frame, before the tap that
+                # ends it (833,518: a bag's list scrolled by DOWN taps).
+                for t in range(lo, cur + RUN):
                     if search.out_of_time():
                         break
                     edited = m.copy()
