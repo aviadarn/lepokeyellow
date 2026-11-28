@@ -261,14 +261,20 @@ def candidates(masks: np.ndarray, held_p: np.ndarray, onset_p: np.ndarray, lost:
         # direction is held from there to the loss: the turn alone changes
         # a sprite, the A alone talks to nothing (536,717). An A held there
         # is let go first (663,672: DOWN to IVYSAUR and A on it in the party
-        # menu, where the edit before held A on through the loss).
+        # menu, where the edit before held A on through the loss). So is a
+        # direction held the same from 2 frames before the tap through the
+        # loss, from there (856,975: DOWN read held on through USE/TOSS
+        # opening, where the video's player tapped DOWN to TOSS and A).
         pad = 0
         for k in PAD:
             pad |= 1 << k
         a = BUTTONS.index("a")
         for k in PAD:
             for t in range(max(lo, lost - TALK_BEFORE), min(hi, lost)):
-                if t % GRID or (masks[t:lost] & pad).any():
+                if t % GRID:
+                    continue
+                held = masks[max(t - 2, 0):min(lost + 1, n)] & pad
+                if held.any() and not (held[0] and (held == held[0]).all()):
                     continue
                 held_a = (masks[t:lost] >> a & 1).any()
                 for gap in TALK_GAPS:
@@ -277,6 +283,10 @@ def candidates(masks: np.ndarray, held_p: np.ndarray, onset_p: np.ndarray, lost:
                     # (The ops of an edit touch a frame's button once.)
                     let_go = ((a, t, t + gap, False),
                               (a, t + gap + TAP_FRAMES, lost, False)) if held_a else ()
+                    for j in PAD:
+                        if held.any() and held[0] >> j & 1:
+                            let_go += (((j, t - 2, t, False), (j, t + TAP_FRAMES, lost, False))
+                                       if j == k else ((j, t - 2, lost, False),))
                     ops = let_go + ((k, t, min(t + TAP_FRAMES, n), True),
                                     (a, t + gap, min(t + gap + TAP_FRAMES, n), True))
                     add(f"talk {BUTTONS[k]} {t}/{gap}", t, ops)

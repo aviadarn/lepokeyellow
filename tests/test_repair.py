@@ -1097,7 +1097,9 @@ def test_beam_finds_a_fix_that_needs_an_edit_which_alone_gains_nothing():
 
     n = 10_000
     decoded = np.zeros(n, np.int64)
-    decoded[9120:9277] = 1 << BUTTONS.index("right")
+    # (Held up to the loss, not through it: a hold through it is let go
+    # with a tap and an A at once -- `talk` -- in one edit.)
+    decoded[9120:9143] = 1 << BUTTONS.index("right")
     onset = np.zeros((n, 8), np.float32)
     onset[9140, BUTTONS.index("a")] = 0.3
     search = Search(_EnablingEdit(), 0, n)
@@ -1429,7 +1431,9 @@ def test_beam_takes_the_rounds_best_when_its_time_runs_out():
 
     n = 10_000
     decoded = np.zeros(n, np.int64)
-    decoded[9120:9277] = 1 << BUTTONS.index("right")
+    # (Held up to the loss, not through it: a hold through it is let go
+    # with a tap and an A at once -- `talk` -- in one edit.)
+    decoded[9120:9143] = 1 << BUTTONS.index("right")
     onset = np.zeros((n, 8), np.float32)
     onset[9140, BUTTONS.index("a")] = 0.3
     search = Search(Late(), 0, n, clock=lambda: now[0])

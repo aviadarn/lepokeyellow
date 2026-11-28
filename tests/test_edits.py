@@ -452,6 +452,33 @@ def test_a_turn_and_an_a_where_an_a_is_held_let_it_go_first():
     assert (talk.masks[lost:] == masks[lost:]).all()
 
 
+def test_a_turn_and_an_a_where_a_direction_is_held_through_the_loss_let_it_go_first():
+    # 856,975 in the bag: DOWN read held from 856,928 on, through USE/TOSS
+    # opening; the video's player let go, tapped DOWN to TOSS and pressed A.
+    # The DOWN let go alone is nearer by a cursor, too little to be kept;
+    # the A alone uses the item. The held direction let go from 2 frames
+    # before the tap to the loss, the tap and the A after it.
+    from scripts.edits import TALK_GAPS, screened
+
+    down = BUTTONS.index("down")
+    n, lost = 1200, 1000
+    masks = np.zeros(n, np.int64)
+    masks[900:1100] |= 1 << DOWN
+    held_p, onset_p = _probs(n, 0.1)
+    found = {c.what: c for c in candidates(masks, held_p, onset_p, lost, 300)}
+    gap = TALK_GAPS[0]
+    talk = found[f"talk down 980/{gap}"]
+    assert (talk.masks[978:980] == 0).all()
+    assert (talk.masks[980:980 + TAP_FRAMES] == 1 << down).all()
+    assert (talk.masks[980 + TAP_FRAMES:980 + gap] == 0).all()
+    assert (talk.masks[980 + gap:980 + gap + TAP_FRAMES] == 1 << A).all()
+    assert (talk.masks[980 + gap + TAP_FRAMES:lost] == 0).all()
+    assert (talk.masks[:978] == masks[:978]).all() and (talk.masks[lost:] == masks[lost:]).all()
+    assert f"talk down 980/{gap}" in {c.what for c in screened(masks, held_p, onset_p, lost, 300, None, 40)}
+    # ... the other directions' taps let it go too.
+    assert (found[f"talk up 980/{gap}"].masks[978:lost] >> DOWN & 1 == 0).all()
+
+
 def test_a_press_start_and_end_move_by_three_frames_too():
     # 604,845: the A that closes a talk on Route 24 came 3 frames sooner in
     # the video; 2 or 4 sooner the box closes on another beat of the game's

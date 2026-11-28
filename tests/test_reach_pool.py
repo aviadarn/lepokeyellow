@@ -50,7 +50,7 @@ N = 10_000
 
 def _labels():
     decoded = np.zeros(N, np.int64)
-    decoded[9120:9277] = RIGHT
+    decoded[9120:9143] = RIGHT     # up to the loss: through it, `talk` fixes it in one edit
     return decoded
 
 
