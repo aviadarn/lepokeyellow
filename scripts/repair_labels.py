@@ -296,6 +296,27 @@ def ENEMY_MOVE(memory) -> tuple:
 ENEMY_MOVE.small = True
 
 
+# wPlayerSelectedMove, wPlayerMoveListIndex (the slot its PP comes from), wBattleMonMoves
+PLAYER_SELECTED_MOVE, PLAYER_MOVE_SLOT, PLAYER_MOVES = 0xCCDC, 0xCC2E, 0xD01B
+
+
+def PLAYER_MOVE(memory) -> tuple:
+    """In a battle, the move the player picked, with its slot: shown only
+    once its turn runs, by its name (823,413: the video's PIDGEOTTO used
+    FLY, three DOWN taps down the move menu; the labels' held DOWN and
+    SELECT picked GUST, 230 frames before, further back than an edit
+    reaches). Each of its other moves: 3 writes at most."""
+    if not memory[IN_BATTLE]:
+        return ()
+    now = memory[PLAYER_SELECTED_MOVE]
+    moves = tuple((m, k) for k, m in enumerate(memory[PLAYER_MOVES + k] for k in range(4))
+                  if m and m != now)
+    return (((PLAYER_SELECTED_MOVE, PLAYER_MOVE_SLOT), moves),) if moves else ()
+
+
+PLAYER_MOVE.small = True
+
+
 HP_SPAN = 3
 
 
@@ -666,7 +687,7 @@ TIERS = {"tile": TILE_ANIMATION, "menu": MENU_CURSOR, "badges": BADGES, "random"
          "shift": TIMING,
          "dvs": PARTY_DVS, "enemy": ENEMY_STATS, "enemydvs": ENEMY_DVS, "pikachu": PIKACHU,
          "speed": PLAYER_SPEED, "trash": TRASH, "repel": REPEL,
-         "enemymove": ENEMY_MOVE, "enemyhp": ENEMY_HP_NOW, "sleep": SLEEP,
+         "enemymove": ENEMY_MOVE, "playermove": PLAYER_MOVE, "enemyhp": ENEMY_HP_NOW, "sleep": SLEEP,
          "trapping": TRAPPING,
          "npc": NPC_DELAYS,
          # Made in main, from the video and the ROM's font.
@@ -3080,7 +3101,7 @@ def main() -> None:
     # The enemy's before the party's DVs: in a battle its values are what the
     # turns show, and with three members the DVs are six registers (82,129).
     parser.add_argument("--resync",
-                        default="tile,random,npc,enemy,enemydvs,speed,trash,repel,enemymove,enemyhp,sleep,trapping,dvs,pikachu,shown,shift",
+                        default="tile,random,npc,enemy,enemydvs,speed,trash,repel,enemymove,playermove,enemyhp,sleep,trapping,dvs,pikachu,shown,shift",
                         help="hidden-state tiers to try where no edit helps: tile, menu, badges, "
                              "random, shift (frames the video's game took longer), "
                              "npc (when each NPC steps next), dvs (the party's), enemy "

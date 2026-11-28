@@ -5499,6 +5499,59 @@ def test_the_enemy_move_is_written_before_its_turn_runs():
     assert "CCDD=20" in edits[0]["edit"]
 
 
+def test_the_player_move_tier_is_its_other_moves_with_their_slots_in_a_battle():
+    # 823,413: the video's PIDGEOTTO used FLY, three DOWN taps down the move
+    # menu; the labels' held DOWN and SELECT picked GUST, 230 frames before
+    # its turn runs. The move, with the slot its PP comes from, is written.
+    from scripts.repair_labels import PLAYER_MOVE, parse_tiers
+
+    battle = {0xD056: 2, 0xCCDC: 16, 0xCC2E: 0, 0xD01B: 16, 0xD01C: 28, 0xD01D: 98, 0xD01E: 19}
+    assert PLAYER_MOVE(battle) == (((0xCCDC, 0xCC2E), ((28, 1), (98, 2), (19, 3))),)
+    assert PLAYER_MOVE({**battle, 0xD01D: 0, 0xD01E: 0}) == (((0xCCDC, 0xCC2E), ((28, 1),)),)
+    assert PLAYER_MOVE({**battle, 0xD056: 0}) == ()
+    assert PLAYER_MOVE.small and PLAYER_MOVE in parse_tiers("playermove")
+
+
+class _PlayerPickWall(_HiddenWall):
+    """The player picks its move at 100 (wPlayerSelectedMove, from slot
+    wPlayerMoveListIndex) and uses it at 250; its name and its PP show from
+    300: the video's is the fourth of its moves."""
+
+    def __init__(self):
+        super().__init__()
+        self.memory.update({0xD056: 2, 0xCCDC: 0, 0xCC2E: 0,
+                            0xD01B: 10, 0xD01C: 20, 0xD01D: 30, 0xD01E: 40})
+
+    def step(self):
+        from scripts.sync_opening import TEXT_LIMIT
+
+        v = self.e
+        for address, value in self.writes.get(v, ()):
+            self.memory[address] = value
+        if v == 100:
+            self.memory[0xCCDC], self.memory[0xCC2E] = 10, 0
+        if v == 250:
+            self.memory["used"] = (self.memory[0xCCDC], self.memory[0xCC2E])
+        self.e += 1
+        return v, 1.0, TEXT_LIMIT if v >= 300 and self.memory.get("used") != (40, 3) else 0
+
+
+def test_the_player_move_is_written_before_its_turn_runs():
+    import scripts.repair_labels as rl
+
+    n = 1000
+    wall = _PlayerPickWall()
+    search = rl.Search(wall, wall.save(), n)
+    masks = np.zeros(n, np.int64)
+    lost = search.base(masks, 0)
+    assert lost == 300
+    _, lost, edits = rl.repair(search, masks, _held(n), np.zeros((n, 8), np.float32), lost, n,
+                               max_edits=5, max_backtracks=1, max_window=300,
+                               tiers=(rl.PLAYER_MOVE,))
+    assert lost == n
+    assert "CCDC+CC2E=40/3" in edits[0]["edit"]
+
+
 def test_the_enemy_hp_tier_is_its_hp_near_the_emulators_in_a_battle():
     from scripts.repair_labels import ENEMY_HP_NOW, HP_SPAN, parse_tiers
 
