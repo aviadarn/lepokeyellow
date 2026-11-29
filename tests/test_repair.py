@@ -5202,6 +5202,47 @@ def test_a_slack_run_no_press_ends_is_left_alone():
     assert mended(search, decoded, 700, n) is None
 
 
+def test_a_mended_cursor_drops_the_press_that_cancelled_its_pick():
+    # 875,553: "Bring out which POKéMON?" -- the video's player tapped DOWN
+    # to WARTORTLE and pressed A; the labels missed the DOWN and read A and
+    # B at once, the B cancelling the pick of IVYSAUR (already out). The
+    # DOWN alone plays no further, the B dropped alone loses sooner (the A
+    # picks IVYSAUR), both play on.
+    from scripts.repair_labels import MARGIN, RUN, Search, mended
+
+    up, b = BUTTONS.index("up"), BUTTONS.index("b")
+
+    class Cancelled(Search):
+        def play(self, snapshot, masks, stop_at, record=False, cost_from=None, **_):
+            presses = sorted((s, k) for k in range(8) for s, _ in runs(masks, k))
+            moved = any(k == up and 285 <= s <= 300 for s, k in presses)
+            cancel = any(k == b and s == 310 for s, k in presses)
+            reach = stop_at if moved and not cancel else 700 if cancel else 330
+            for s, k in presses:
+                if not ((k == up and 285 <= s <= 300) or (k in (b, BUTTONS.index("a")) and s == 310)):
+                    reach = min(reach, s + RUN)
+            reach = min(reach, stop_at)
+            slacked = [] if moved else [v for v in range(301, 311) if v < reach]
+            if record:
+                self.base_cost.update({v: 0.0 for v in range(reach)})
+                self.slacked.update(slacked)
+            counted = [v for v in slacked if cost_from is None or v >= cost_from]
+            self.last_cost = self.last_before = 0.0
+            self.last_off, self.last_slack = 0, len(counted)
+            return reach
+
+    n = 1200
+    search = Cancelled(_FakeReplayer(), None, n)
+    decoded = np.zeros(n, np.int64)
+    decoded[310:310 + TAP_FRAMES] = A | 1 << b
+    lost = search.base(decoded, 0)
+    assert lost == 700
+    found = mended(search, decoded, lost, n)
+    assert found is not None and found.reach >= lost + MARGIN
+    assert found.what.startswith("add up ") and found.what.endswith(" + drop b 310-315")
+    assert (found.masks[310:310 + TAP_FRAMES] == A).all()
+
+
 def _battle_memory(party_speed=50, battle_speed=50, enemy_speed=52, badges=3, mod=7, status=0):
     from collections import defaultdict
 

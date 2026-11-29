@@ -2465,6 +2465,15 @@ def mended(search: Search, masks: np.ndarray, lost: int, limit: int, window: int
             sets = [Candidate(what, masks=edited, first=t)]
             sets += [Candidate(f"{what} + {c.what}", masks=_set(c.masks, k, t, t + TAP_FRAMES, True),
                                first=min(t, c.first)) for c in search.nearer]
+            # ... and with a press that starts as the run ends dropped, one
+            # button's at a time: it acted on the stale cursor (875,553: A and
+            # B read at once on "Bring out which POKéMON?", the B cancelling
+            # the pick; the B dropped alone, the A picks the one already out).
+            for j in range(len(BUTTONS)):
+                for ps, pe in runs(edited, j):
+                    if e - ENDS_RUN <= ps <= e + 1 + ENDS_RUN:
+                        sets.append(Candidate(f"{what} + drop {BUTTONS[j]} {ps}-{pe}",
+                                              masks=_set(edited, j, ps, pe, False), first=t))
             for i, c in enumerate(sets):
                 if c.what in exclude:
                     continue
