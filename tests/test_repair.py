@@ -5932,6 +5932,19 @@ def test_what_the_screens_show_that_plays_no_further_leaves_the_rest_their_time(
     assert "D06A=" in edits[0]["edit"]
 
 
+def test_the_disabled_tier_is_the_turns_a_disabled_move_has_left():
+    from scripts.repair_labels import DISABLED, parse_tiers
+
+    calm = {0xD056: 1, 0xD06C: 0, 0xD071: 0}
+    assert DISABLED(calm) == ()
+    assert DISABLED({**calm, 0xD056: 0, 0xD06C: 0x33}) == ()
+    # 883,877: "WARTORTLE's disabled no more!" in the video, 3 turns left
+    # of its third move's in the emulator.
+    assert DISABLED({**calm, 0xD06C: 0x33}) == ((0xD06C, (0x31, 0x32, 0x34, 0x35, 0x36, 0x37, 0x38)),)
+    assert DISABLED({**calm, 0xD071: 0x18}) == ((0xD071, tuple(range(0x11, 0x18))),)
+    assert DISABLED.small and DISABLED in parse_tiers("disabled")
+
+
 def test_the_trapping_tier_is_also_the_hits_left_of_a_multi_hit_move():
     """783,047: enemy MANKEY's FURY SWIPES hit 4 times in the video, 3 in
     the emulator; the count is drawn as the move begins. Its hits left
