@@ -483,8 +483,9 @@ def window_writes(memory, rom: bytes, symbols, slot: int, stats: dict) -> list[t
     SPECIAL 8, the emulator's 7). Each stat shown gets a DV that gives it
     with the member's stat experience: of those, the fewest changed and
     nearest its own that keep its max HP (the HP DV is the others' low
-    bits), else that change it.
-    The DVs and the stats shown are written, max HP and HP where they move;
+    bits), else that change it -- unless the least stat experience more
+    than its own gives them with its DVs, then that (878,483).
+    The DVs (or stat experience) and the stats shown are written, max HP and HP where they move;
     in a battle, the battle's copy of the member too. [] where the member
     has them already, or no DV gives one."""
     mon = symbols["wPartyMon1"][1] + slot * MON_BYTES
@@ -495,19 +496,30 @@ def window_writes(memory, rom: bytes, symbols, slot: int, stats: dict) -> list[t
            int(memory[mon + 28]) >> 4, int(memory[mon + 28]) & 15)
     if all(word(mon + 36 + 2 * k) == stats[name] for k, name in enumerate(names) if name in stats):
         return []
-    choices = []
-    for k, name in enumerate(names):
-        fits = [d for d in range(16) if name not in stats and d == dvs[k] or name in stats
-                and _stat(base[2 + k], d, word(mon + 19 + 2 * k), level) == stats[name]]
-        if not fits:
-            return []
-        choices.append(fits)
     max_hp = lambda d: _stat(base[1], (d[0] & 1) << 3 | (d[1] & 1) << 2 | (d[2] & 1) << 1  # noqa: E731
                              | d[3] & 1, word(mon + 17), level, hp=True)
+    choices = []
+    for k, name in enumerate(names):
+        choices.append([d for d in range(16) if name not in stats and d == dvs[k] or name in stats
+                        and _stat(base[2 + k], d, word(mon + 19 + 2 * k), level) == stats[name]])
     new = min(itertools.product(*choices), key=lambda d: (
         max_hp(d) != word(mon + 34), sum(a != b for a, b in zip(d, dvs)),
-        sum(abs(a - b) for a, b in zip(d, dvs))))
-    out = [(mon + 27, new[0] << 4 | new[1]), (mon + 28, new[2] << 4 | new[3])]
+        sum(abs(a - b) for a, b in zip(d, dvs))), default=None)
+    # Where no DVs show them with its max HP, the least stat exp more that
+    # does with its own, if any: the video's member fought more (878,483:
+    # WARTORTLE's DEFENSE 68 and SPECIAL 62 at :L35, the emulator's 66 and
+    # 61; a SPECIAL DV that shows 62 makes max HP 100, the video's 99).
+    exps = [_least_stat_exp(base[2 + k], dvs[k], word(mon + 19 + 2 * k), level, stats[name])
+            if name in stats else word(mon + 19 + 2 * k) for k, name in enumerate(names)]
+    if (new is None or max_hp(new) != word(mon + 34)) and None not in exps:
+        new, out = dvs, []
+        for k, need in enumerate(exps):
+            if need != word(mon + 19 + 2 * k):
+                out += [(mon + 19 + 2 * k, need >> 8), (mon + 20 + 2 * k, need & 255)]
+    elif new is None:
+        return []
+    else:
+        out = [(mon + 27, new[0] << 4 | new[1]), (mon + 28, new[2] << 4 | new[3])]
     for k, name in enumerate(names):
         if name in stats:
             out += [(mon + 36 + 2 * k, stats[name] >> 8), (mon + 37 + 2 * k, stats[name] & 255)]

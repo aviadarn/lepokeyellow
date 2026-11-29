@@ -2751,6 +2751,24 @@ def repair(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.nd
                                leads=tuple(at - d for d in drew))
                 if found is not None or search.out_of_time():
                     return found
+            # Tiers read from the video near the loss (the party a battle's
+            # box shows) are shown this one, and tried alone, the labels as
+            # they are, what plays on but short of MARGIN completed: a value
+            # a lead (629,851: WARTORTLE's level-up made with the stat exp
+            # its box shows played 384 frames on; after each of the 8 edits
+            # nearer it lost, and the tied edits' small tiers took the
+            # budget before the resync of every tier wrote it alone). Before
+            # the beam and the searches after it: at 878,483 WARTORTLE's
+            # box again, its one value never tried, the taps, the mends and
+            # the steps used the budget first.
+            read = tuple(t for t in tiers if hasattr(t, "look"))
+            for tier in read:
+                tier.look(at)
+            if read:
+                found = resync(search, m, at, limit, read, exclude, avoid, workers, sweep,
+                               completed(m, at, exclude, avoid), small=True, later=[])
+                if found is not None or search.out_of_time():
+                    return found
         while True:
             # The narrow beam gets half of what is left while resyncs wait,
             # NARROW_FIRST at most: in a battle's text it can take a whole
@@ -2821,26 +2839,12 @@ def repair(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.nd
                     return None
             if w == window and tiers:
                 nearer, sooner, tied = list(search.nearer), list(search.sooner), list(search.tied)
-                # Tiers read from the video near the loss (the party a
-                # battle's box shows) are shown this one.
-                for tier in tiers:
-                    if hasattr(tier, "look"):
-                        tier.look(at)
-                # Those after each edit that got nearer, before the sweeps
-                # use the budget: a write a lead (112,740: an A on ITEM opens
-                # the bag, whose POTIONs the video's player has 7 of).
+                # The tiers read from the video (shown the loss, and tried
+                # alone, before the beam), after each edit that got nearer,
+                # before the sweeps use the budget: a write a lead (112,740:
+                # an A on ITEM opens the bag, whose POTIONs the video's
+                # player has 7 of).
                 read = tuple(t for t in tiers if hasattr(t, "look"))
-                # ... and first alone, the labels as they are, what plays on
-                # but short of MARGIN completed: a value a lead (629,851:
-                # WARTORTLE's level-up made with the stat exp its box shows
-                # played 384 frames on; after each of the 8 edits nearer it
-                # lost, and the tied edits' small tiers took the budget
-                # before the resync of every tier wrote it alone).
-                if read:
-                    found = resync(search, m, at, limit, read, exclude, avoid, workers, sweep,
-                                   completed(m, at, exclude, avoid), small=True, later=[])
-                    if found is not None or search.out_of_time():
-                        return found
                 if read and nearer:
                     found = written(m, at, nearer, exclude, avoid, read)
                     if found is not None or search.out_of_time():

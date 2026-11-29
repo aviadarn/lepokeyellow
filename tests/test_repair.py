@@ -2427,6 +2427,40 @@ def test_what_the_screens_show_is_written_after_an_edit_before_the_sweeps(monkey
     assert "add a" in edits[0]["edit"] and "write D31E=7" in edits[0]["edit"]
 
 
+def test_what_the_screens_show_is_written_alone_before_the_costly_searches(monkeypatch):
+    # 878,483: WARTORTLE's level-up box showed DEFENSE 68 and SPECIAL 62,
+    # the emulator's 66 and 61 -- the stat exp a write of what the box shows
+    # gives; the taps, the mends and the steps used the whole budget first,
+    # and the one value was never tried.
+    import itertools
+
+    import scripts.repair_labels as rl
+
+    class Box:
+        def look(self, lost):
+            pass
+
+        def __call__(self, memory):
+            return ((0xFFD8, (7,)),)
+
+    def burn(search, *args, **kwargs):
+        while not search.out_of_time():
+            pass
+        return None
+
+    monkeypatch.setattr(rl, "tapped", burn)
+    monkeypatch.setattr(rl, "mended", burn)
+    n = 1000
+    ticks = itertools.count()
+    search = rl.Search(_HiddenWall(), (0, {0xFFD8: 0, 0xD084: 0}), n, clock=lambda: next(ticks))
+    masks = np.zeros(n, np.int64)
+    lost = search.base(masks, 0)
+    _, lost, edits = rl.repair(search, masks, _held(n), np.zeros((n, 8), np.float32), lost, n,
+                               max_edits=5, max_backtracks=1, max_window=300,
+                               stuck_budget=5000, tiers=(Box(),))
+    assert lost == n and edits[0]["edit"].startswith("write FFD8=7")
+
+
 class _EnemyMoveWall(_HiddenWall):
     """117,466 against BROCK's ONIX: an A from 280 to 290 picks the move, and
     hRandomAdd (0xFFD3) then picks the enemy's -- TACKLE, as in the video,

@@ -303,6 +303,43 @@ def test_a_level_up_window_gets_the_dvs_that_show_its_stats():
 
 
 @pytest.mark.skipif(not ROM.exists(), reason="needs the ROM")
+def test_a_level_up_window_no_dvs_show_with_its_max_hp_gets_the_stat_exp_that_does():
+    # 878,483: "WARTORTLE grew to level 35!" lists DEFENSE 68 and SPECIAL
+    # 62, the emulator's (DVs C3 C4) 66 and 61; a SPECIAL DV that shows 62
+    # moves the HP DV and max HP from the 99 the video shows to 100. The
+    # least stat exp more that gives them -- 3,026 and 9,802 -- keeps every
+    # DV; the video's WARTORTLE fought more than the emulator's.
+    from poke.party import _stat, species_by_name, window_writes
+    from poke.symbols import load
+
+    rom, symbols = ROM.read_bytes(), load()
+    mon = symbols["wPartyMon1"][1] + 2 * 44
+    memory = np.zeros(0x10000, np.uint8)
+    memory[mon] = species_by_name(rom, symbols)["WARTORTLE"]
+    memory[mon + 1:mon + 3] = (0, 76)
+    memory[mon + 3] = memory[mon + 33] = 35
+    memory[mon + 17:mon + 27] = (56, 39, 14, 128, 8, 7, 23, 2, 36, 75)
+    memory[mon + 27:mon + 29] = (0xC3, 0xC4)
+    memory[mon + 34:mon + 44] = (0, 99, 0, 62, 0, 66, 0, 60, 0, 61)
+    memory[symbols["wPartyCount"][1]] = 6
+    memory[symbols["wIsInBattle"][1]] = 2
+    memory[symbols["wPlayerMonNumber"][1]] = 2
+    shown = {"attack": 62, "defense": 68, "speed": 60, "special": 62}
+    writes = dict(window_writes(memory, rom, symbols, 2, shown))
+    assert mon + 27 not in writes and mon + 28 not in writes      # the DVs stay
+    assert mon + 34 not in writes and mon + 1 not in writes       # max HP and HP stay
+    assert (writes[mon + 21], writes[mon + 22]) == (3026 >> 8, 3026 & 255)
+    assert (writes[mon + 25], writes[mon + 26]) == (9802 >> 8, 9802 & 255)
+    assert mon + 19 not in writes and mon + 23 not in writes      # shown as they are
+    assert (writes[mon + 38], writes[mon + 39]) == (0, 68)
+    assert (writes[mon + 42], writes[mon + 43]) == (0, 62)
+    assert writes[symbols["wBattleMonAttack"][1] + 3] == 68       # the battle's copy
+    assert writes[symbols["wBattleMonAttack"][1] + 7] == 62
+    assert _stat(80, 3, 3026, 35) == 68 and _stat(80, 3, 3025, 35) == 67 and _stat(80, 3, 2055, 35) == 66
+    assert _stat(65, 4, 9802, 35) == 62 and _stat(65, 4, 9801, 35) == 61 and _stat(65, 4, 9291, 35) == 61
+
+
+@pytest.mark.skipif(not ROM.exists(), reason="needs the ROM")
 def test_moves_a_menu_lists_are_written_in_its_order_with_their_pp():
     # 107,946 in Pewter's gym: the video's NIDORAN♀ lists SCRATCH, TACKLE,
     # GROWL, DOUBLE KICK; the emulator's (moves a cut's write put in its
