@@ -5945,6 +5945,62 @@ def test_the_disabled_tier_is_the_turns_a_disabled_move_has_left():
     assert DISABLED.small and DISABLED in parse_tiers("disabled")
 
 
+class _CountThenCloseWall(_HiddenWall):
+    """891,402: the bag back after a SUPER POTION, its count (0xD324) 4 in
+    the video, 3 in the emulator, out of sync from 300; with the count
+    written, from 310 unless a B from 305 to 309 closes the bag."""
+
+    def step(self):
+        from scripts.sync_opening import TEXT_LIMIT
+
+        v = self.e
+        for address, value in self.writes.get(v, ()):
+            self.memory[address] = value
+        self.e += 1
+        closed = (self.masks[305:310] >> 5 & 1).any()
+        stuck = (v >= 300 and self.memory[0xD324] != 4) or (v >= 310 and not closed)
+        return v, 1.0, TEXT_LIMIT if stuck else 0
+
+
+def test_a_write_of_what_the_screen_shows_that_plays_on_is_kept_where_nothing_completes_it(
+        monkeypatch):
+    # 891,402: the SUPER POTIONs' count the bag shows, written, played 5
+    # frames on; the UP and the B closing the bag after it took the beam
+    # more than the step had. Kept, the next loss is the beam's.
+    import itertools
+
+    import scripts.repair_labels as rl
+
+    class Bag:
+        def look(self, lost):
+            pass
+
+        def __call__(self, memory):
+            return ((0xD324, (4,)),)
+
+    def burn(search, *args, **kwargs):
+        while not search.out_of_time():
+            pass
+        return None
+
+    monkeypatch.setattr(rl, "tapped", burn)
+    monkeypatch.setattr(rl, "mended", burn)
+    monkeypatch.setattr(rl, "READ_FIRST", 2)
+    n = 1000
+    wall = _CountThenCloseWall()
+    wall.memory[0xD324] = 3
+    ticks = itertools.count()
+    search = rl.Search(wall, wall.save(), n, clock=lambda: next(ticks) / 10)
+    masks = np.zeros(n, np.int64)
+    lost = search.base(masks, 0)
+    _, lost, edits = rl.repair(search, masks, _held(n), np.zeros((n, 8), np.float32), lost, n,
+                               max_edits=5, max_backtracks=1, max_window=300,
+                               stuck_budget=5000, tiers=(Bag(),))
+    assert lost == n
+    assert edits[0]["edit"].startswith("write D324=4") and " + " not in edits[0]["edit"]
+    assert "b 30" in edits[1]["edit"]
+
+
 def test_the_trapping_tier_is_also_the_hits_left_of_a_multi_hit_move():
     """783,047: enemy MANKEY's FURY SWIPES hit 4 times in the video, 3 in
     the emulator; the count is drawn as the move begins. Its hits left

@@ -2810,9 +2810,23 @@ def repair(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.nd
                 full = search.deadline
                 if full is not None:
                     search.deadline = search.clock() + min((full - search.clock()) / 2, READ_FIRST)
+                # Where nothing completes it, the furthest write of what the
+                # screen shows that plays past the loss at all is kept: the
+                # next loss gets the beam (891,402: the SUPER POTIONs' count
+                # the bag shows played 5 frames on; the UP and the B closing
+                # the bag after it took the beam more than this step had).
+                past = []
+                complete = completed(m, at, exclude, avoid)
+
+                def keeping(partials, until=None):
+                    past.extend(p for p in partials if p.reach > at)
+                    return complete(partials, until)
+
                 found = resync(search, m, at, limit, read, exclude, avoid, workers, sweep,
-                               completed(m, at, exclude, avoid), small=True, later=[])
+                               keeping, small=True, later=[])
                 search.deadline = full
+                if found is None and past:
+                    found = max(past, key=lambda p: (p.reach, -p.cost))
                 if found is not None or search.out_of_time():
                     return found
         while True:
