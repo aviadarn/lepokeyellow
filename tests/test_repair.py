@@ -5799,6 +5799,139 @@ def test_the_trapping_tier_is_the_attacks_left_of_a_side_using_a_multi_turn_move
     assert TRAPPING.small and TRAPPING in parse_tiers("trapping")
 
 
+def test_the_confused_tier_is_the_turns_of_confusion_left_of_a_confused_side():
+    from scripts.repair_labels import CONFUSED, parse_tiers
+
+    calm = {0xD056: 1, 0xD061: 0, 0xD06A: 0, 0xD066: 0, 0xD06F: 0}
+    assert CONFUSED(calm) == ()
+    assert CONFUSED({**calm, 0xD056: 0, 0xD061: 128, 0xD06A: 1}) == ()
+    # 880,576: PIKACHU "is confused!" in the video, "confused no more!" due
+    # in the emulator, its counter at 1.
+    assert CONFUSED({**calm, 0xD061: 128, 0xD06A: 1}) == ((0xD06A, (2, 3, 4, 5)),)
+    assert CONFUSED({**calm, 0xD066: 128 | 2, 0xD06F: 3}) == ((0xD06F, (1, 2, 4, 5)),)
+    assert CONFUSED.small and CONFUSED in parse_tiers("confused")
+
+
+class _ConfusedWall(_HiddenWall):
+    """880,576: PIKACHU confused a turn longer in the video than in the
+    emulator, whose counter runs out at 300; the video's at 500, shown from
+    320."""
+
+    def __init__(self):
+        super().__init__()
+        self.memory.update({0xD056: 1, 0xD061: 128, 0xD06A: 2, 0xD066: 0, 0xD06F: 0})
+
+    def step(self):
+        from scripts.sync_opening import TEXT_LIMIT
+
+        v = self.e
+        for address, value in self.writes.get(v, ()):
+            self.memory[address] = value
+        if v and v % 100 == 0 and self.memory[0xD06A]:
+            self.memory[0xD06A] -= 1
+            if not self.memory[0xD06A]:
+                self.memory["ended"] = v
+        self.e += 1
+        off = v >= 320 and ("ended" in self.memory) != (v >= 500)
+        return v, 1.0, TEXT_LIMIT if off else 0
+
+
+def test_the_turns_of_confusion_left_are_written_where_the_videos_goes_on():
+    import scripts.repair_labels as rl
+
+    n = 1000
+    wall = _ConfusedWall()
+    search = rl.Search(wall, wall.save(), n)
+    masks = np.zeros(n, np.int64)
+    lost = search.base(masks, 0)
+    assert lost == 320
+    _, lost, edits = rl.repair(search, masks, _held(n), np.zeros((n, 8), np.float32), lost, n,
+                               max_edits=5, max_backtracks=1, max_window=300,
+                               tiers=(rl.CONFUSED,))
+    assert lost == n
+    assert "D06A=" in edits[0]["edit"]
+
+
+class _ConfusedCancelWall(_ConfusedWall):
+    """880,576 whole: the labels' A+B on THUNDERBOLT cancels the pick, out of
+    sync from 300; with the B dropped, the turn plays on to where PIKACHU's
+    confusion shows, 20 frames on, short of MARGIN."""
+
+    def step(self):
+        from scripts.sync_opening import TEXT_LIMIT
+
+        v, share, text = super().step()
+        if 300 <= v and (self.masks[295:306] & 1 << 5).any():
+            return v, share, TEXT_LIMIT
+        return v, share, text
+
+
+def test_a_battles_counters_are_written_after_an_edit_past_the_loss_before_the_taps(monkeypatch):
+    # 880,576: the B dropped from the A+B on THUNDERBOLT played 6 frames on,
+    # to "PIKACHU is confused!" where the emulator's counter ran out; the
+    # taps used the whole budget before the write after the edit.
+    import itertools
+
+    import scripts.repair_labels as rl
+
+    def burn(search, *args, **kwargs):
+        while not search.out_of_time():
+            pass
+        return None
+
+    monkeypatch.setattr(rl, "tapped", burn)
+    monkeypatch.setattr(rl, "mended", burn)
+    n = 1000
+    wall = _ConfusedCancelWall()
+    ticks = itertools.count()
+    search = rl.Search(wall, wall.save(), n, clock=lambda: next(ticks))
+    masks = np.zeros(n, np.int64)
+    masks[300:305] = 1 << 4 | 1 << 5
+    lost = search.base(masks, 0)
+    assert lost == 300
+    _, lost, edits = rl.repair(search, masks, _held(n), np.zeros((n, 8), np.float32), lost, n,
+                               max_edits=5, max_backtracks=1, max_window=300,
+                               stuck_budget=5000, tiers=(rl.CONFUSED,))
+    assert lost == n
+    assert "drop b" in edits[0]["edit"] and "D06A=" in edits[0]["edit"]
+
+
+def test_what_the_screens_show_that_plays_no_further_leaves_the_rest_their_time(monkeypatch):
+    # 880,576: the party box's write, read from the video, played to the
+    # loss and no further at each lead; completing each, the taps used the
+    # whole budget before the counters were written after the dropped B.
+    import itertools
+
+    import scripts.repair_labels as rl
+
+    class Box:
+        def look(self, lost):
+            pass
+
+        def __call__(self, memory):
+            return ((0xD084, (1,)),)
+
+    def burn(search, *args, **kwargs):
+        while not search.out_of_time():
+            pass
+        return None
+
+    monkeypatch.setattr(rl, "tapped", burn)
+    monkeypatch.setattr(rl, "mended", burn)
+    n = 1000
+    wall = _ConfusedCancelWall()
+    ticks = itertools.count()
+    search = rl.Search(wall, wall.save(), n, clock=lambda: next(ticks))
+    masks = np.zeros(n, np.int64)
+    masks[300:305] = 1 << 4 | 1 << 5
+    lost = search.base(masks, 0)
+    _, lost, edits = rl.repair(search, masks, _held(n), np.zeros((n, 8), np.float32), lost, n,
+                               max_edits=5, max_backtracks=1, max_window=300,
+                               stuck_budget=5000, tiers=(Box(), rl.CONFUSED))
+    assert lost == n
+    assert "D06A=" in edits[0]["edit"]
+
+
 def test_the_trapping_tier_is_also_the_hits_left_of_a_multi_hit_move():
     """783,047: enemy MANKEY's FURY SWIPES hit 4 times in the video, 3 in
     the emulator; the count is drawn as the move begins. Its hits left

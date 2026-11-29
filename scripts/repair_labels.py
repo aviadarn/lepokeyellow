@@ -389,6 +389,24 @@ def TRAPPING(memory) -> tuple:
 TRAPPING.small = True
 
 
+# w(Player|Enemy)BattleStatus1's CONFUSED bit, w(Player|Enemy)ConfusedCounter
+# by side; the game draws 2 to CONFUSED_TURNS turns, counting down each.
+CONFUSION = ((0xD061, 0xD06A), (0xD066, 0xD06F))
+CONFUSED_BIT, CONFUSED_TURNS = 1 << 7, 5
+
+
+def CONFUSED(memory) -> tuple:
+    """In a battle, the turns of confusion left of each confused side,
+    every other count from 1 to CONFUSED_TURNS: drawn as it was confused,
+    it shows only as it ends (880,576: "PIKACHU is confused!" in the video,
+    the emulator's counter at 1, "confused no more!" due)."""
+    if not memory[IN_BATTLE]:
+        return ()
+    return tuple((left, tuple(n for n in range(1, CONFUSED_TURNS + 1) if n != memory[left]))
+                 for status, left in CONFUSION if memory[status] & CONFUSED_BIT)
+CONFUSED.small = True
+
+
 PIKACHU_HAPPINESS, PIKACHU_MOOD = 0xD46F, 0xD470      # wPikachuHappiness, wPikachuMood
 # The bands GetPikaPicAnimationScriptIndex reads them in.
 HAPPINESS_BANDS = ((0, 50), (51, 100), (101, 130), (131, 160), (161, 200), (201, 250), (251, 255))
@@ -688,7 +706,7 @@ TIERS = {"tile": TILE_ANIMATION, "menu": MENU_CURSOR, "badges": BADGES, "random"
          "dvs": PARTY_DVS, "enemy": ENEMY_STATS, "enemydvs": ENEMY_DVS, "pikachu": PIKACHU,
          "speed": PLAYER_SPEED, "trash": TRASH, "repel": REPEL,
          "enemymove": ENEMY_MOVE, "playermove": PLAYER_MOVE, "enemyhp": ENEMY_HP_NOW, "sleep": SLEEP,
-         "trapping": TRAPPING,
+         "trapping": TRAPPING, "confused": CONFUSED,
          "npc": NPC_DELAYS,
          # Made in main, from the video and the ROM's font.
          "shown": Shown}
@@ -769,6 +787,8 @@ NARROW_FIRST = 600
 # no more): at 835,538 they used 1,919 of 2,400 and found nothing; the
 # slowest find of theirs, 372,194's 20 DOWNs, took 679 with its beam.
 TAPPED_FIRST = 900
+# ... and the tiers read from the video, tried alone before the beam, theirs.
+READ_FIRST = 300
 # ... and at most this for small writes after edits the beam found nearer
 # the video but no further (52,257: an A, then Pikachu's happiness).
 NEARER_FIRST = 300
@@ -2761,12 +2781,20 @@ def repair(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.nd
             # the beam and the searches after it: at 878,483 WARTORTLE's
             # box again, its one value never tried, the taps, the mends and
             # the steps used the budget first.
+            # Half of what is left, READ_FIRST at most: at 880,576 the party
+            # box's write played to the loss and no further at each lead, and
+            # completing each, the taps used the whole budget before the
+            # counters were written after the dropped B.
             read = tuple(t for t in tiers if hasattr(t, "look"))
             for tier in read:
                 tier.look(at)
             if read:
+                full = search.deadline
+                if full is not None:
+                    search.deadline = search.clock() + min((full - search.clock()) / 2, READ_FIRST)
                 found = resync(search, m, at, limit, read, exclude, avoid, workers, sweep,
                                completed(m, at, exclude, avoid), small=True, later=[])
+                search.deadline = full
                 if found is not None or search.out_of_time():
                     return found
         while True:
@@ -2800,6 +2828,18 @@ def repair(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.nd
                                          reach=rode.reach)
                         both.writes = p.writes
                         return both
+                # The tiers made from memory that are a few values (a battle's
+                # counters), after each edit the beam played past the loss,
+                # before the taps: at 880,576 the B dropped from the A+B on
+                # THUNDERBOLT played 6 frames on, to "PIKACHU is confused!"
+                # where the emulator's counter ran out, and the taps used the
+                # budget first.
+                few = tuple(t for t in cheap if callable(t) and getattr(t, "small", False))
+                past = [p for p in search.nearer if p.reach > at]
+                if few and past:
+                    found = written(m, at, past, exclude, avoid, few)
+                    if found is not None or search.out_of_time():
+                        return found
                 # A run of taps the IDM read as a hold of another button, before
                 # the resyncs: a replay a frame tried, where a sweep is thousands
                 # (372,194: DOWN down a bag's list, read as UP held).
@@ -3155,7 +3195,7 @@ def main() -> None:
     # The enemy's before the party's DVs: in a battle its values are what the
     # turns show, and with three members the DVs are six registers (82,129).
     parser.add_argument("--resync",
-                        default="tile,random,npc,enemy,enemydvs,speed,trash,repel,enemymove,playermove,enemyhp,sleep,trapping,dvs,pikachu,shown,shift",
+                        default="tile,random,npc,enemy,enemydvs,speed,trash,repel,enemymove,playermove,enemyhp,sleep,trapping,confused,dvs,pikachu,shown,shift",
                         help="hidden-state tiers to try where no edit helps: tile, menu, badges, "
                              "random, shift (frames the video's game took longer), "
                              "npc (when each NPC steps next), dvs (the party's), enemy "
