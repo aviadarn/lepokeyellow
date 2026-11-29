@@ -2098,6 +2098,26 @@ def tapped(search: Search, masks: np.ndarray, lost: int, limit: int, window: int
                 found = Candidate(what, masks=out, first=start, reach=reach)
                 found.cost, found.before = search.last_cost, search.last_before
                 return found
+            # ... and short of MARGIN, an A after the last tap, where it plays
+            # furthest: a menu's taps end with the pick (868,071: DOWN tapped
+            # down a bag to SUPER POTION and A on it; the taps alone played
+            # 15 frames on, with the A 86).
+            picked = None
+            for t in range(taps[-1] + TAP_FRAMES, cur + RUN):
+                if search.out_of_time():
+                    return None
+                if (out[t:t + TAP_FRAMES] >> A_B[0] & 1).any():
+                    continue
+                edited = out.copy()
+                edited[t:t + TAP_FRAMES] |= 1 << A_B[0]
+                x = search.reach(edited, start, lost, stop, cost_from=cost_from)
+                if (x >= lost + MARGIN and search.last_before <= before + LUCKY
+                        and (picked is None or x > picked.reach)
+                        and f"{what} + a {t}" not in exclude):
+                    picked = Candidate(f"{what} + a {t}", masks=edited, first=start, reach=x)
+                    picked.cost, picked.before = search.last_cost, search.last_before
+            if picked is not None:
+                return picked
             if search.out_of_time():
                 return None
     return None

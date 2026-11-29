@@ -306,6 +306,27 @@ def test_a_run_of_taps_read_as_a_hold_of_another_button_is_tapped_again():
     assert lost == n and np.array_equal(masks, truth)
 
 
+def test_a_run_of_taps_short_of_the_margin_is_tapped_with_an_a_after_it():
+    # 868,071: DOWN tapped down a bag's list to SUPER POTION and A on it,
+    # read as UP and RIGHT; the taps alone played 15 frames on, the A after
+    # them -- the pick, as a menu's taps end -- 86.
+    from scripts.repair_labels import MARGIN, tapped
+
+    down = 1 << BUTTONS.index("down")
+    n = 1200
+    truth = np.zeros(n, np.int64)
+    truth[300:300 + TAP_FRAMES] = down
+    truth[312:312 + TAP_FRAMES] = A
+    decoded = np.zeros(n, np.int64)
+    decoded[290:330] = UP
+    search = _fake_search(truth, n)
+    lost = search.base(decoded, 0)
+    found = tapped(search, decoded, lost, n)
+    assert found is not None and found.reach >= lost + MARGIN
+    assert found.what.endswith(" + a 312")
+    assert np.array_equal(found.masks[:400], truth[:400])
+
+
 def test_a_run_of_taps_read_as_a_hold_begun_by_a_real_press_keeps_that_press():
     # 636,509: the start menu's UP to ITEM, then DOWN tapped down the bag's
     # list every 15 frames, the IDM reading UP held from that first press on;
