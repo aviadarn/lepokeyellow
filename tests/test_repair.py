@@ -5749,6 +5749,55 @@ def test_a_battles_small_tiers_are_written_and_completed_before_the_taps(monkeyp
     assert "CCDD=20" in edits[0]["edit"] and "D05E=1" in edits[0]["edit"]
 
 
+def test_the_menu_item_tier_is_the_other_items_of_the_menu_open():
+    from scripts.repair_labels import MENU_ITEM, parse_tiers
+
+    assert MENU_ITEM({0xCC26: 2, 0xCC28: 5}) == ((0xCC26, (0, 1, 3, 4, 5)),)
+    assert MENU_ITEM({0xCC26: 0, 0xCC28: 0}) == ()
+    assert MENU_ITEM.small and MENU_ITEM in parse_tiers("item")
+
+
+class _PickedItemWall(_HiddenWall):
+    """897,302: a party menu open from 100, its cursor at 0, picked by the A
+    at 150; what was picked shows from 400, the video's the fourth."""
+
+    def __init__(self):
+        super().__init__()
+        self.memory.update({0xCC26: 0, 0xCC28: 0})
+
+    def step(self):
+        from scripts.sync_opening import TEXT_LIMIT
+
+        v = self.e
+        for address, value in self.writes.get(v, ()):
+            self.memory[address] = value
+        if v == 100:
+            self.memory.update({0xCC26: 0, 0xCC28: 5})
+        if self.masks is not None and v < len(self.masks) and self.masks[v] & A \
+                and "picked" not in self.memory and self.memory[0xCC28]:
+            self.memory["picked"] = self.memory[0xCC26]
+            self.memory[0xCC28] = 0
+        self.e += 1
+        return v, 1.0, TEXT_LIMIT if v >= 400 and self.memory.get("picked") != 3 else 0
+
+
+def test_a_menus_item_is_written_at_the_a_that_picked_it():
+    import scripts.repair_labels as rl
+
+    n = 1000
+    wall = _PickedItemWall()
+    search = rl.Search(wall, wall.save(), n)
+    masks = np.zeros(n, np.int64)
+    masks[150:153] = A
+    lost = search.base(masks, 0)
+    assert lost == 400
+    _, lost, edits = rl.repair(search, masks, _held(n), np.zeros((n, 8), np.float32), lost, n,
+                               max_edits=5, max_backtracks=1, max_window=300,
+                               tiers=(rl.MENU_ITEM,))
+    assert lost == n
+    assert "CC26=3" in edits[0]["edit"]
+
+
 def test_the_player_move_tier_is_its_other_moves_with_their_slots_in_a_battle():
     # 823,413: the video's PIDGEOTTO used FLY, three DOWN taps down the move
     # menu; the labels' held DOWN and SELECT picked GUST, 230 frames before

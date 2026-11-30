@@ -296,6 +296,23 @@ def ENEMY_MOVE(memory) -> tuple:
 ENEMY_MOVE.small = True
 
 
+MENU_ITEM_AT, MAX_MENU_ITEM = 0xCC26, 0xCC28     # wCurrentMenuItem, wMaxMenuItem
+
+
+def MENU_ITEM(memory) -> tuple:
+    """The open menu's other items, where the cursor is: written at the A
+    that picks (897,302: the video's DOWNs to NIDOQUEEN in the party menu,
+    the cursor's arrow too small to lose sync; WARTORTLE picked shows 250
+    frames on, the switch's "Go!")."""
+    top = memory[MAX_MENU_ITEM]
+    if not top:
+        return ()
+    return ((MENU_ITEM_AT, tuple(v for v in range(top + 1) if v != memory[MENU_ITEM_AT])),)
+
+
+MENU_ITEM.small = True
+
+
 MOVE_MISSED_AT = 0xD05E                  # wMoveMissed
 
 
@@ -739,7 +756,7 @@ TIERS = {"tile": TILE_ANIMATION, "menu": MENU_CURSOR, "badges": BADGES, "random"
          "shift": TIMING,
          "dvs": PARTY_DVS, "enemy": ENEMY_STATS, "enemydvs": ENEMY_DVS, "pikachu": PIKACHU,
          "speed": PLAYER_SPEED, "trash": TRASH, "repel": REPEL,
-         "enemymove": ENEMY_MOVE, "missed": MOVE_MISSED, "playermove": PLAYER_MOVE, "enemyhp": ENEMY_HP_NOW, "sleep": SLEEP,
+         "enemymove": ENEMY_MOVE, "missed": MOVE_MISSED, "item": MENU_ITEM, "playermove": PLAYER_MOVE, "enemyhp": ENEMY_HP_NOW, "sleep": SLEEP,
          "trapping": TRAPPING, "confused": CONFUSED, "disabled": DISABLED,
          "npc": NPC_DELAYS,
          # Made in main, from the video and the ROM's font.
@@ -823,6 +840,7 @@ NARROW_FIRST = 600
 TAPPED_FIRST = 900
 # ... and the tiers read from the video, tried alone before the beam, theirs.
 READ_FIRST = 300
+PICKS = 4           # the labels' last A presses the open menu's item is written at
 # ... and at most this for small writes after edits the beam found nearer
 # the video but no further (52,257: an A, then Pikachu's happiness).
 NEARER_FIRST = 300
@@ -2805,6 +2823,22 @@ def repair(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.nd
                                leads=tuple(at - d for d in drew))
                 if found is not None or search.out_of_time():
                     return found
+            # ... then the open menu's item at the labels' last A presses,
+            # PICKS at most, where each picked: the cursor's arrow a row off
+            # may not lose sync, and what it picked show much later (897,302:
+            # the party menu's A 250 frames before the switch's "Go!"
+            # showed WARTORTLE, the video's NIDOQUEEN two DOWNs on).
+            if MENU_ITEM in tiers:
+                a = 1 << BUTTONS.index("a")
+                low = max(deepest, at - HORIZON, 1)
+                pressed = np.flatnonzero((m[low:at] & a) != 0) + low
+                picks = [int(f) for f in pressed[::-1] if not m[f - 1] & a][:PICKS]
+                if picks:
+                    found = resync(search, m, at, limit, (MENU_ITEM,), exclude, avoid, workers,
+                                   sweep, completed(m, at, exclude, avoid), small=True,
+                                   later=[], leads=tuple(at - f for f in picks))
+                    if found is not None or search.out_of_time():
+                        return found
             # Tiers read from the video near the loss (the party a battle's
             # box shows) are shown this one, and tried alone, the labels as
             # they are, what plays on but short of MARGIN completed: a value
@@ -3259,7 +3293,7 @@ def main() -> None:
     # The enemy's before the party's DVs: in a battle its values are what the
     # turns show, and with three members the DVs are six registers (82,129).
     parser.add_argument("--resync",
-                        default="tile,random,npc,enemy,enemydvs,speed,trash,repel,enemymove,missed,playermove,enemyhp,sleep,trapping,confused,disabled,dvs,pikachu,shown,shift",
+                        default="tile,random,npc,enemy,enemydvs,speed,trash,repel,enemymove,missed,item,playermove,enemyhp,sleep,trapping,confused,disabled,dvs,pikachu,shown,shift",
                         help="hidden-state tiers to try where no edit helps: tile, menu, badges, "
                              "random, shift (frames the video's game took longer), "
                              "npc (when each NPC steps next), dvs (the party's), enemy "
