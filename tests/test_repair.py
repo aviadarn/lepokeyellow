@@ -5798,6 +5798,35 @@ def test_a_menus_item_is_written_at_the_a_that_picked_it():
     assert "CC26=3" in edits[0]["edit"]
 
 
+class _CancelledItemWall(_PickedItemWall):
+    """904,815: the labels' A+B in the party menu, the B cancelling it; the
+    video's A picked the fourth."""
+
+    def step(self):
+        v = self.e
+        if self.masks is not None and v < len(self.masks) and self.memory[0xCC28] \
+                and self.masks[v] & B:
+            self.memory.update({0xCC28: 0, "picked": None})
+        return super().step()
+
+
+def test_a_menus_item_is_written_with_the_b_dropped_where_an_a_b_cancelled_it():
+    import scripts.repair_labels as rl
+
+    n = 1000
+    wall = _CancelledItemWall()
+    search = rl.Search(wall, wall.save(), n)
+    masks = np.zeros(n, np.int64)
+    masks[150:153] = A | B
+    lost = search.base(masks, 0)
+    assert lost == 400
+    _, lost, edits = rl.repair(search, masks, _held(n), np.zeros((n, 8), np.float32), lost, n,
+                               max_edits=5, max_backtracks=1, max_window=100,
+                               tiers=(rl.MENU_ITEM,))
+    assert lost == n
+    assert "CC26=3" in edits[0]["edit"] and "drop b 150" in edits[0]["edit"]
+
+
 def test_the_player_move_tier_is_its_other_moves_with_their_slots_in_a_battle():
     # 823,413: the video's PIDGEOTTO used FLY, three DOWN taps down the move
     # menu; the labels' held DOWN and SELECT picked GUST, 230 frames before

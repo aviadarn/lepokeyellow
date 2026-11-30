@@ -2839,6 +2839,33 @@ def repair(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.nd
                                    later=[], leads=tuple(at - f for f in picks))
                     if found is not None or search.out_of_time():
                         return found
+                # ... and where the A was held with B, the B (which cancels)
+                # dropped from that press (904,815: the labels' A+B in the
+                # party menu cancelled it; the video's A picked NIDOQUEEN).
+                b = 1 << BUTTONS.index("b")
+                for f in (f for f in picks if m[f] & b):
+                    end = f
+                    while end < at and m[end] & a:
+                        end += 1
+                    what = f"drop b {f}-{end}"
+                    if what in exclude:
+                        continue
+                    dropped = m.copy()
+                    dropped[f:end] &= ~b
+                    prefix = what + " + "
+                    skip = frozenset(e[len(prefix):] for e in exclude if e.startswith(prefix))
+                    found = resync(search, dropped, at, limit, (MENU_ITEM,), skip, avoid, workers,
+                                   sweep, None, small=True, later=[], leads=(at - f,),
+                                   edited=(f, end - 1))
+                    if found is not None:
+                        masks = found.masks if getattr(found, "masks", None) is not None else dropped
+                        both = Candidate(prefix + found.what, masks=masks,
+                                         first=min(f, found.first), prior=found.prior,
+                                         reach=found.reach)
+                        both.writes = found.writes
+                        return both
+                    if search.out_of_time():
+                        return None
             # Tiers read from the video near the loss (the party a battle's
             # box shows) are shown this one, and tried alone, the labels as
             # they are, what plays on but short of MARGIN completed: a value
