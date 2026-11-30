@@ -706,7 +706,8 @@ class Shown:
         return out
 
     def _party(self, memory) -> list:
-        from poke.party import MON_BYTES, level_writes, levelup_writes, switch_writes
+        from poke.party import (MON_BYTES, _base, _exp, level_writes, levelup_writes,
+                                switch_writes)
 
         if not self.boxes:
             return []
@@ -739,6 +740,15 @@ class Shown:
             writes = levelup_writes(memory, self.rom, self.symbols, slot, level + 1,
                                     grown[0]["max_hp"],
                                     self.windows[0] if self.windows else None) if grown else []
+            # Not grown where the emulator's EXP has passed the next level:
+            # its EXP to the most the box's level holds (950,966: VENUSAUR
+            # "gained 667 EXP. Points!", its box :L32 on; the emulator's,
+            # its EXP written further on, grew to L33).
+            exp = int(memory[at + 14]) << 16 | int(memory[at + 15]) << 8 | int(memory[at + 16])
+            if not grown and exp >= _exp(_base(self.rom, self.symbols, int(memory[at]))[19],
+                                         level + 1):
+                writes = level_writes(memory, self.rom, self.symbols, slot, level,
+                                      first["hp"], first["max_hp"])
         return list(dict(switched + list(writes)).items())
 
 

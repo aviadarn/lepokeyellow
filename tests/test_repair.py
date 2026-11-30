@@ -3447,6 +3447,33 @@ def test_the_shown_tier_leaves_to_the_game_a_level_up_a_later_menu_shows():
     assert mon + 2 not in writes and mon + 35 not in writes             # and its HP
 
 
+def test_the_shown_tier_holds_back_the_exp_of_a_member_a_box_shows_ungrown():
+    # 950,966: VENUSAUR "gained 667 EXP. Points!" and its box stays :L32
+    # 102/102; the emulator's, its EXP written further on, grows to L33.
+    # The EXP goes to the most the box's level holds.
+    from pathlib import Path
+
+    from poke.symbols import load
+    from scripts.repair_labels import Shown
+
+    rom_path = Path("pokeyellow.gbc")
+    if not rom_path.exists():
+        pytest.skip("needs the ROM")
+    rom, symbols = rom_path.read_bytes(), load()
+    box = {"name": "PIKACHU", "level": 9, "hp": 23, "max_hp": 26}
+    shown = Shown(["box"] * 100, lambda f: box if f == "box" else None, rom, symbols)
+    shown.BEFORE, shown.AFTER = 0, 100
+    memory, _ = _party_memory(rom, symbols, [("PIKACHU", 9, 23, 26)])
+    mon = symbols["wPartyMon1"][1]
+    memory[mon + 14:mon + 17] = (0, 3, 0xF2)                            # 1010 EXP
+    memory[mon + 27:mon + 29] = (0x4A, 0x5C)
+    shown.look(0)
+    writes = dict((a, v) for a, (v,) in shown(memory))
+    assert (writes[mon + 14], writes[mon + 15], writes[mon + 16]) == (0, 3, 0xE7)   # 999
+    memory[mon + 14:mon + 17] = (0, 3, 0x58)                            # 856: no write
+    assert not any(a == mon + 16 for a, _ in shown(memory))
+
+
 def test_the_shown_tier_looks_as_far_as_a_trainer_battles_first_box():
     # 107,139 in Pewter's gym: the video's battle opens with the inward
     # spiral, the emulator's with the outward -- its lead NIDORAN♀ is :L3,
