@@ -5673,6 +5673,82 @@ def test_the_enemy_move_is_written_before_its_turn_runs():
     assert "CCDD=20" in edits[0]["edit"]
 
 
+def test_the_missed_tier_is_whether_the_move_in_flight_missed():
+    # 895,287: the video's WEEZING used SMOG and missed, no animation; the
+    # emulator's hit.
+    from scripts.repair_labels import MOVE_MISSED, parse_tiers
+
+    battle = {0xD056: 1, 0xD05E: 0}
+    assert MOVE_MISSED(battle) == ((0xD05E, (1,)),)
+    assert MOVE_MISSED({**battle, 0xD05E: 1}) == ((0xD05E, (0,)),)
+    assert MOVE_MISSED({**battle, 0xD056: 0}) == ()
+    assert MOVE_MISSED.small and MOVE_MISSED in parse_tiers("missed")
+
+
+class _MissedMoveWall(_PickedMoveWall):
+    """895,287: the enemy's move hits at 280 (wMoveMissed 0); its name shows
+    from 300 and the video's, the second, missed: no animation from 310."""
+
+    def __init__(self):
+        super().__init__()
+        self.memory[0xD05E] = 0
+
+    def step(self):
+        from scripts.sync_opening import TEXT_LIMIT
+
+        v = self.e
+        if v == 280:
+            self.memory[0xD05E] = 0
+        v, share, text = super().step()
+        if v >= 310 and self.memory.get(0xD05E) != 1:
+            return v, share, TEXT_LIMIT
+        return v, share, text
+
+
+def test_a_move_that_missed_is_written_after_the_move_picked():
+    import scripts.repair_labels as rl
+
+    n = 1000
+    wall = _MissedMoveWall()
+    search = rl.Search(wall, wall.save(), n)
+    masks = np.zeros(n, np.int64)
+    lost = search.base(masks, 0)
+    assert lost == 300
+    _, lost, edits = rl.repair(search, masks, _held(n), np.zeros((n, 8), np.float32), lost, n,
+                               max_edits=5, max_backtracks=1, max_window=300,
+                               tiers=(rl.ENEMY_MOVE, rl.MOVE_MISSED))
+    assert lost == n
+    assert "CCDD=20" in edits[0]["edit"] and "D05E=1" in edits[0]["edit"]
+
+
+def test_a_battles_small_tiers_are_written_and_completed_before_the_taps(monkeypatch):
+    # 895,287: WEEZING's SMOG written played 7 frames on, to its miss; the
+    # taps and the mends used the whole budget before any battle tier.
+    import itertools
+
+    import scripts.repair_labels as rl
+
+    def burn(search, *args, **kwargs):
+        while not search.out_of_time():
+            pass
+        return None
+
+    monkeypatch.setattr(rl, "tapped", burn)
+    monkeypatch.setattr(rl, "mended", burn)
+    n = 1000
+    wall = _MissedMoveWall()
+    ticks = itertools.count()
+    search = rl.Search(wall, wall.save(), n, clock=lambda: next(ticks) / 10)
+    masks = np.zeros(n, np.int64)
+    lost = search.base(masks, 0)
+    assert lost == 300
+    _, lost, edits = rl.repair(search, masks, _held(n), np.zeros((n, 8), np.float32), lost, n,
+                               max_edits=5, max_backtracks=1, max_window=300,
+                               tiers=(rl.ENEMY_MOVE, rl.MOVE_MISSED), stuck_budget=2000)
+    assert lost == n
+    assert "CCDD=20" in edits[0]["edit"] and "D05E=1" in edits[0]["edit"]
+
+
 def test_the_player_move_tier_is_its_other_moves_with_their_slots_in_a_battle():
     # 823,413: the video's PIDGEOTTO used FLY, three DOWN taps down the move
     # menu; the labels' held DOWN and SELECT picked GUST, 230 frames before

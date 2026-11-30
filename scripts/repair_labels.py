@@ -296,6 +296,22 @@ def ENEMY_MOVE(memory) -> tuple:
 ENEMY_MOVE.small = True
 
 
+MOVE_MISSED_AT = 0xD05E                  # wMoveMissed
+
+
+def MOVE_MISSED(memory) -> tuple:
+    """In a battle, whether the move in flight missed: rolled before its
+    name shows and shown only after, by its animation not playing (895,287:
+    the video's WEEZING used SMOG and missed, the emulator's SLUDGE hit; the
+    move written, the hit played 7 frames on, short of MARGIN)."""
+    if not memory[IN_BATTLE]:
+        return ()
+    return ((MOVE_MISSED_AT, (0 if memory[MOVE_MISSED_AT] else 1,)),)
+
+
+MOVE_MISSED.small = True
+
+
 # wPlayerSelectedMove, wPlayerMoveListIndex (the slot its PP comes from), wBattleMonMoves
 PLAYER_SELECTED_MOVE, PLAYER_MOVE_SLOT, PLAYER_MOVES = 0xCCDC, 0xCC2E, 0xD01B
 
@@ -723,7 +739,7 @@ TIERS = {"tile": TILE_ANIMATION, "menu": MENU_CURSOR, "badges": BADGES, "random"
          "shift": TIMING,
          "dvs": PARTY_DVS, "enemy": ENEMY_STATS, "enemydvs": ENEMY_DVS, "pikachu": PIKACHU,
          "speed": PLAYER_SPEED, "trash": TRASH, "repel": REPEL,
-         "enemymove": ENEMY_MOVE, "playermove": PLAYER_MOVE, "enemyhp": ENEMY_HP_NOW, "sleep": SLEEP,
+         "enemymove": ENEMY_MOVE, "missed": MOVE_MISSED, "playermove": PLAYER_MOVE, "enemyhp": ENEMY_HP_NOW, "sleep": SLEEP,
          "trapping": TRAPPING, "confused": CONFUSED, "disabled": DISABLED,
          "npc": NPC_DELAYS,
          # Made in main, from the video and the ROM's font.
@@ -2829,6 +2845,22 @@ def repair(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.nd
                     found = max(past, key=lambda p: (p.reach, -p.cost))
                 if found is not None or search.out_of_time():
                     return found
+            # Then the small tiers made from memory (a battle's picked moves,
+            # counters, a miss), alone, what plays on completed, READ_FIRST
+            # at most: at 895,287 WEEZING's SMOG written played 7 frames on,
+            # to the miss the video's shows; the taps and the mends used the
+            # budget before any of them.
+            few = tuple(t for t in cheap if callable(t) and getattr(t, "small", False)
+                        and not hasattr(t, "look"))
+            if few:
+                full = search.deadline
+                if full is not None:
+                    search.deadline = search.clock() + min((full - search.clock()) / 2, READ_FIRST)
+                found = resync(search, m, at, limit, few, exclude, avoid, workers, sweep,
+                               completed(m, at, exclude, avoid), small=True, later=[])
+                search.deadline = full
+                if found is not None or search.out_of_time():
+                    return found
         while True:
             # The narrow beam gets half of what is left while resyncs wait,
             # NARROW_FIRST at most: in a battle's text it can take a whole
@@ -3227,7 +3259,7 @@ def main() -> None:
     # The enemy's before the party's DVs: in a battle its values are what the
     # turns show, and with three members the DVs are six registers (82,129).
     parser.add_argument("--resync",
-                        default="tile,random,npc,enemy,enemydvs,speed,trash,repel,enemymove,playermove,enemyhp,sleep,trapping,confused,disabled,dvs,pikachu,shown,shift",
+                        default="tile,random,npc,enemy,enemydvs,speed,trash,repel,enemymove,missed,playermove,enemyhp,sleep,trapping,confused,disabled,dvs,pikachu,shown,shift",
                         help="hidden-state tiers to try where no edit helps: tile, menu, badges, "
                              "random, shift (frames the video's game took longer), "
                              "npc (when each NPC steps next), dvs (the party's), enemy "
