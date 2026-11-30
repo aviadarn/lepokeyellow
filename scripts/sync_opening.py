@@ -171,6 +171,28 @@ def match(a: np.ndarray, b: np.ndarray) -> float:
     return float((a == b).mean())
 
 
+# A battle's frame that fails the share is judged again row by row, each row
+# at its own best sideways shift of up to WAVE pixels: a wavy screen scrolls
+# each line its own way, timed by the CPU, not the game (959,587: PSYWAVE's
+# wave ran ~100 frames longer in the video than in PyBoy, the HP drain after
+# 13 frames apart). Text is not judged on such a frame.
+WAVE = 8
+IN_BATTLE_AT = 0xD057      # wIsInBattle
+
+
+def rows_shifted(a: np.ndarray, b: np.ndarray, most: int) -> float:
+    """The share of pixels that match, each row at the sideways shift of up
+    to `most` that matches it best (over the columns both cover)."""
+    width, best = a.shape[1], np.zeros(a.shape[0])
+    for dx in range(-most, most + 1):
+        if dx >= 0:
+            same = (a[:, dx:] == b[:, :width - dx]).mean(1)
+        else:
+            same = (a[:, :width + dx] == b[:, -dx:]).mean(1)
+        best = np.maximum(best, same)
+    return float(best.mean())
+
+
 def colour_classes(colours: np.ndarray) -> np.ndarray:
     """(256,) per colour index: the lowest index of the colours linked to it
     by steps of at most SAME_COLOUR; indices past the table are their own."""
@@ -622,6 +644,10 @@ class Replayer:
         share = (match(self.same[frame], self._classes(v)) if keep is None
                  else float((self.same[frame] == self._classes(v))[keep].mean()))
         if share < SYNC_SHARE:
+            if keep is None and self._in_battle():
+                rowed = rows_shifted(self.same[frame], self._classes(v), WAVE)
+                if rowed >= SYNC_SHARE:
+                    return v, rowed, 0
             return v, share, None
         shown = unsprited(frame, self.pyboy.memory)
         text = text_mismatch(shown, self.video[v], self.classes)
@@ -637,6 +663,13 @@ class Replayer:
                 and hp_bar_mismatch(frame, self.video, v, self.classes)):
             text = TEXT_LIMIT
         return v, share, text
+
+    def _in_battle(self) -> bool:
+        memory = getattr(self.pyboy, "memory", None)
+        try:
+            return bool(memory is not None and memory[IN_BATTLE_AT])
+        except KeyError:            # a test's memory without the byte
+            return False
 
     def _off_palette(self) -> np.ndarray:
         """(144, 160) whether each of the emulator's pixels is far from every

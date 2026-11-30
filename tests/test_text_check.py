@@ -302,3 +302,48 @@ def test_a_patch_a_sprite_covers_is_left_to_the_share():
     assert text_mismatch(unsprited(wrong, oam), video, classes) < TEXT_LIMIT
     oam[0xFF40] = 0x85                                                           # objects off
     assert text_mismatch(unsprited(wrong, oam), video, classes) >= TEXT_LIMIT
+
+
+def _waves():
+    # Art that changes across x, so a row shifted sideways no longer matches.
+    frame = np.full((144, 160), PAPER, np.uint8)
+    frame[:, ::5] = ART
+    frame[:, 2::7] = INK
+    wavy = frame.copy()
+    for y in range(144):
+        wavy[y] = np.roll(frame[y], int(round(4 * np.sin(y / 6))))
+    return frame, wavy
+
+
+def test_rows_shifted_sideways_match_row_by_row():
+    # 959,587: PSYWAVE's wavy screen, each line scrolled its own way; the
+    # video's ran ~100 frames longer than PyBoy's.
+    from scripts.sync_opening import rows_shifted
+
+    frame, wavy = _waves()
+    assert match(frame, wavy) < SYNC_SHARE
+    assert rows_shifted(frame, wavy, 8) >= SYNC_SHARE
+    other = frame.copy()
+    other[60:100, 40:100] = INK                  # something else on the screen
+    assert rows_shifted(other, wavy, 8) < SYNC_SHARE
+
+
+class _BattlePyBoy(_FakePyBoy):
+    def __init__(self, rgb, battle):
+        super().__init__(rgb)
+        self.memory = {0xD057: battle}
+
+
+def test_a_battles_wavy_screen_is_judged_row_by_row():
+    from poke.video import Snapper
+    from scripts.sync_opening import Replayer
+
+    frame, wavy = _waves()
+    rgb = COLOURS[frame]
+    video = np.stack([wavy] * 30)
+    for battle, synced in ((1, True), (0, False)):
+        replayer = Replayer(_BattlePyBoy(rgb, battle), Snapper(COLOURS), video,
+                            np.zeros(30, np.int64), 0)
+        replayer.e = 15
+        v, share, text = replayer.step()
+        assert in_sync(share, text) == synced
