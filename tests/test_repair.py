@@ -5776,12 +5776,32 @@ def test_a_battles_small_tiers_are_written_and_completed_before_the_taps(monkeyp
     assert "CCDD=20" in edits[0]["edit"] and "D05E=1" in edits[0]["edit"]
 
 
+def _menu_tiles(top_y: int, top_x: int, items: int, single: bool = False) -> dict:
+    """A memory's menu of `items` items listed from (top_y, top_x), a letter
+    after each one's cursor place, every other tile of the screen map's 0."""
+    memory = {0xC3A0 + i: 0 for i in range(18 * 20)}
+    memory.update({0xCC24: top_y, 0xCC25: top_x, 0xFFFA: 2 if single else 0})
+    for item in range(items):
+        memory[0xC3A0 + (top_y + item * (1 if single else 2)) * 20 + top_x + 2] = 0x80
+    return memory
+
+
 def test_the_menu_item_tier_is_the_other_items_of_the_menu_open():
     from scripts.repair_labels import MENU_ITEM, parse_tiers
 
-    assert MENU_ITEM({0xCC26: 2, 0xCC28: 5}) == ((0xCC26, (0, 1, 3, 4, 5)),)
-    assert MENU_ITEM({0xCC26: 0, 0xCC28: 0}) == ()
+    assert MENU_ITEM({0xCC26: 2, 0xCC28: 5, **_menu_tiles(2, 11, 6)}) == ((0xCC26, (0, 1, 3, 4, 5)),)
+    assert MENU_ITEM({0xCC26: 0, 0xCC28: 0, **_menu_tiles(2, 11, 1)}) == ()
+    assert MENU_ITEM({0xCC26: 0, 0xCC28: 2, **_menu_tiles(4, 5, 3, single=True)}) == ((0xCC26, (1, 2)),)
     assert MENU_ITEM.small and MENU_ITEM in parse_tiers("item")
+
+
+def test_the_menu_item_tier_is_only_the_items_the_menu_lists():
+    """1,037,603: the Safari Zone's start menu, its last item 7 but EXIT 6,
+    the cursor written to 7 drawn under the box (the arrow too small to
+    lose sync), and the menu opened again there, not on ITEM."""
+    from scripts.repair_labels import MENU_ITEM
+
+    assert MENU_ITEM({0xCC26: 2, 0xCC28: 7, **_menu_tiles(2, 11, 7)}) == ((0xCC26, (0, 1, 3, 4, 5, 6)),)
 
 
 class _PickedItemWall(_HiddenWall):
@@ -5790,7 +5810,7 @@ class _PickedItemWall(_HiddenWall):
 
     def __init__(self):
         super().__init__()
-        self.memory.update({0xCC26: 0, 0xCC28: 0})
+        self.memory.update({0xCC26: 0, 0xCC28: 0, **_menu_tiles(0, 0, 6)})
 
     def step(self):
         from scripts.sync_opening import TEXT_LIMIT

@@ -297,17 +297,35 @@ ENEMY_MOVE.small = True
 
 
 MENU_ITEM_AT, MAX_MENU_ITEM = 0xCC26, 0xCC28     # wCurrentMenuItem, wMaxMenuItem
+TOP_MENU_ITEM_Y, TOP_MENU_ITEM_X = 0xCC24, 0xCC25
+UI_LAYOUT_FLAGS = 0xFFFA        # hUILayoutFlags: bit 1, a menu single-spaced
+TILE_MAP_AT, TILE_ROWS, TILE_COLS = 0xC3A0, 18, 20      # wTileMap
+FONT_FROM = 0x80                # the font's letters and digits on
+
+
+def _listed(memory, item: int) -> bool:
+    """Whether the screen map has text on the row the cursor of `item` is
+    put on, after the cursor's place (`PlaceMenuCursor`)."""
+    row = memory[TOP_MENU_ITEM_Y] + item * (1 if memory[UI_LAYOUT_FLAGS] & 2 else 2)
+    if row >= TILE_ROWS:
+        return False
+    at = TILE_MAP_AT + row * TILE_COLS
+    return any(memory[at + col] >= FONT_FROM for col in range(memory[TOP_MENU_ITEM_X] + 1, TILE_COLS))
 
 
 def MENU_ITEM(memory) -> tuple:
     """The open menu's other items, where the cursor is: written at the A
     that picks (897,302: the video's DOWNs to NIDOQUEEN in the party menu,
     the cursor's arrow too small to lose sync; WARTORTLE picked shows 250
-    frames on, the switch's "Go!")."""
+    frames on, the switch's "Go!"). Only the items the menu lists: at
+    1,037,603 the Safari Zone's start menu's last item was 7, EXIT 6; the
+    cursor written to 7, under the box, played on, and the menu opened
+    there again where the video's opened on ITEM."""
     top = memory[MAX_MENU_ITEM]
     if not top:
         return ()
-    return ((MENU_ITEM_AT, tuple(v for v in range(top + 1) if v != memory[MENU_ITEM_AT])),)
+    return ((MENU_ITEM_AT, tuple(v for v in range(top + 1)
+                                 if v != memory[MENU_ITEM_AT] and _listed(memory, v))),)
 
 
 MENU_ITEM.small = True
