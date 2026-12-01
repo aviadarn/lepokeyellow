@@ -2588,6 +2588,14 @@ def mended(search: Search, masks: np.ndarray, lost: int, limit: int, window: int
     return None
 
 
+def _picks(masks: np.ndarray, at: int, low: int) -> list[int]:
+    """The frames the last PICKS A presses of `masks` before `at` (from
+    `low` on) began, the latest first: where an open menu's item is picked."""
+    a = 1 << BUTTONS.index("a")
+    pressed = np.flatnonzero((masks[low:at] & a) != 0) + low
+    return [int(f) for f in pressed[::-1] if not masks[f - 1] & a][:PICKS]
+
+
 def repair(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.ndarray,
            lost: int, limit: int, max_edits: int, max_backtracks: int, width: int = 4,
            depth: int = 12, window: int = 300, max_window: int = 2400, cap: int = 400,
@@ -2757,6 +2765,18 @@ def repair(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.nd
             # KICK, then the speed that moves NIDOQUEEN first -- the random
             # bytes' sweeps at the edits took the budget first).
             few = tuple(t for t in order if callable(t) and getattr(t, "small", False))
+            # The open menu's item at the edit's own last A presses first, as
+            # at the labels' (1,037,304: the DOWN 16 frames sooner lost sync
+            # sooner, then EXIT, the Safari Zone menu's 6, at its A 20
+            # frames on; at a lead's frame the menu was not yet open, and
+            # the 7 written instead, under the box, walled 1,037,603).
+            for p in nearer if large and MENU_ITEM in few else ():
+                if search.out_of_time():
+                    return None
+                picks = _picks(p.masks, at, max(at - RESYNC_LEADS[-1], at - HORIZON, 1))
+                found = given(p, (MENU_ITEM,), leads=tuple(at - f for f in picks)) if picks else None
+                if found is not None:
+                    return found
             for p in nearer if large and few else ():
                 if search.out_of_time():
                     return None
@@ -2858,9 +2878,7 @@ def repair(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.nd
             # showed WARTORTLE, the video's NIDOQUEEN two DOWNs on).
             if MENU_ITEM in tiers:
                 a = 1 << BUTTONS.index("a")
-                low = max(deepest, at - HORIZON, 1)
-                pressed = np.flatnonzero((m[low:at] & a) != 0) + low
-                picks = [int(f) for f in pressed[::-1] if not m[f - 1] & a][:PICKS]
+                picks = _picks(m, at, max(deepest, at - HORIZON, 1))
                 if picks:
                     found = resync(search, m, at, limit, (MENU_ITEM,), exclude, avoid, workers,
                                    sweep, completed(m, at, exclude, avoid), small=True,

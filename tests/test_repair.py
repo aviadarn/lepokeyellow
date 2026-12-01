@@ -7,6 +7,7 @@ from scripts.repair_labels import latest, runs
 
 A, UP = 1 << BUTTONS.index("a"), 1 << BUTTONS.index("up")
 B = 1 << BUTTONS.index("b")
+DOWN = 1 << BUTTONS.index("down")
 
 
 def test_runs_find_every_held_stretch():
@@ -5843,6 +5844,56 @@ def test_a_menus_item_is_written_at_the_a_that_picked_it():
                                tiers=(rl.MENU_ITEM,))
     assert lost == n
     assert "CC26=3" in edits[0]["edit"]
+
+
+class _SoonerPickWall(_HiddenWall):
+    """1,037,304: the Safari Zone's start menu, the labels' DOWN 10 frames
+    late (out of sync on 230 to 239, under RUN); the video's DOWN loses
+    sooner, at 290, where the menu opened at 255 shows what its A at 270
+    picked, unless that is the fourth. The labels' DOWN loses at 400
+    whatever is picked."""
+
+    def __init__(self):
+        super().__init__()
+        self.memory.update({0xCC26: 0, 0xCC28: 0, **_menu_tiles(0, 0, 6)})
+
+    def step(self):
+        from scripts.sync_opening import TEXT_LIMIT
+
+        v = self.e
+        for address, value in self.writes.get(v, ()):
+            self.memory[address] = value
+        held = self.masks[v] if self.masks is not None and v < len(self.masks) else 0
+        if held & DOWN and 225 <= v < 240:
+            self.memory["early"] = 1
+        if v == 255:
+            self.memory.update({0xCC26: 0, 0xCC28: 5})
+        if held & A and "picked" not in self.memory and self.memory[0xCC28]:
+            self.memory["picked"] = self.memory[0xCC26]
+            self.memory[0xCC28] = 0
+        self.e += 1
+        early = "early" in self.memory
+        out = (not early and (230 <= v < 240 or v >= 400)) or \
+            (early and v >= 290 and self.memory.get("picked") != 3)
+        return v, 1.0, TEXT_LIMIT if out else 0
+
+
+def test_a_menus_item_is_written_at_the_a_after_an_edit_that_lost_sync_sooner():
+    import scripts.repair_labels as rl
+
+    n = 1000
+    wall = _SoonerPickWall()
+    search = rl.Search(wall, wall.save(), n)
+    masks = np.zeros(n, np.int64)
+    masks[240:251] = DOWN
+    masks[270:273] = A
+    lost = search.base(masks, 0)
+    assert lost == 400
+    _, lost, edits = rl.repair(search, masks, _held(n), np.zeros((n, 8), np.float32), lost, n,
+                               max_edits=5, max_backtracks=1, max_window=300,
+                               tiers=(rl.MENU_ITEM,), stuck_budget=600)
+    assert lost == n
+    assert "CC26=3 @270" in edits[0]["edit"] and "down" in edits[0]["edit"]
 
 
 class _CancelledItemWall(_PickedItemWall):
