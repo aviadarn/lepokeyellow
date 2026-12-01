@@ -331,10 +331,12 @@ def test_rows_shifted_sideways_match_row_by_row():
 class _BattlePyBoy(_FakePyBoy):
     def __init__(self, rgb, battle):
         super().__init__(rgb)
-        self.memory = {0xD057: battle}
+        # Yellow's wIsInBattle; the byte after it (wPartyGainExpFlags) stays
+        # set on the overworld after a battle.
+        self.memory = {0xD056: battle, 0xD057: 1}
 
 
-def test_a_battles_wavy_screen_is_judged_row_by_row():
+def test_a_battles_wavy_screen_is_judged_row_by_row_and_only_a_battles():
     from poke.video import Snapper
     from scripts.sync_opening import Replayer
 

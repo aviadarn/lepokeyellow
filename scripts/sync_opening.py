@@ -177,7 +177,10 @@ def match(a: np.ndarray, b: np.ndarray) -> float:
 # wave ran ~100 frames longer in the video than in PyBoy, the HP drain after
 # 13 frames apart). Text is not judged on such a frame.
 WAVE = 8
-IN_BATTLE_AT = 0xD057      # wIsInBattle
+# Yellow's wIsInBattle (Red's is 0xD057, Yellow's wPartyGainExpFlags, set on
+# the overworld after a battle: 978,349's Cycling Road was judged as a wave,
+# the emulator's walk 4 px behind the video's in sync for 15 frames).
+IN_BATTLE_AT = 0xD056
 
 
 def rows_shifted(a: np.ndarray, b: np.ndarray, most: int) -> float:
