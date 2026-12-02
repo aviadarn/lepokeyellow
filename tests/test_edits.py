@@ -407,6 +407,30 @@ def test_a_gap_between_two_holds_of_a_direction_is_bridged():
     assert not [c for c in candidates(masks, held_p, onset_p, lost, 300) if c.what.startswith("bridge ")]
 
 
+def test_a_press_broken_in_pieces_is_dropped_whole():
+    # 1,115,312 in the party menu: the video's cursor went two rows down;
+    # the labels held B with the DOWN in two pieces (1,115,311-1,115,320 and
+    # 1,115,324-1,115,329), either one cancelling the menu, so neither
+    # dropped alone played on. Every piece dropped at once, one edit.
+    from scripts.edits import screened
+
+    b = BUTTONS.index("b")
+    n, lost = 1200, 1000
+    masks = np.zeros(n, np.int64)
+    masks[990:1006] |= 1 << DOWN
+    masks[990:999] |= 1 << b
+    masks[1003:1008] |= 1 << b
+    held_p, onset_p = _probs(n, 0.1)
+    found = {c.what: c for c in candidates(masks, held_p, onset_p, lost, 300)}
+    whole = found["drop pieces b 990-1008"]
+    assert not (whole.masks >> b & 1).any()
+    assert (whole.masks == masks & ~(1 << b)).all()
+    assert "drop pieces b 990-1008" in {c.what for c in screened(masks, held_p, onset_p, lost, 300, None, 40)}
+    masks[1003:1008] &= ~(1 << b)
+    masks[1040:1045] |= 1 << b                      # a gap of 41: two presses, not one
+    assert not [c for c in candidates(masks, held_p, onset_p, lost, 300) if c.what.startswith("drop pieces ")]
+
+
 def test_a_turn_and_an_a_where_the_player_stands_are_one_edit():
     # 536,717 in a house: the video's player turns LEFT to the POKéMON
     # beside them and talks to it; the labels have neither. The turn alone

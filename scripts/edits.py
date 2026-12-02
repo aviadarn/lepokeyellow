@@ -229,6 +229,22 @@ def candidates(masks: np.ndarray, held_p: np.ndarray, onset_p: np.ndarray, lost:
                     ops = [(k, e1, s2, True)] + [(j, e1, s2, False) for j in PAD
                                                  if j != k and (masks[e1:s2] >> j & 1).any()]
                     add(f"bridge {BUTTONS[k]} {e1}-{s2}", e1, tuple(ops))
+        # A press the labels broke in pieces, BRIDGE frames apart at most,
+        # every piece dropped at once (1,115,312: the party menu's B held
+        # with the DOWN in two pieces 4 frames apart, either cancelling the
+        # menu, so neither dropped alone played on).
+        for k, name in enumerate(BUTTONS):
+            held = runs(masks, k)
+            i = 0
+            while i < len(held):
+                j = i
+                while j + 1 < len(held) and held[j + 1][0] - held[j][1] <= BRIDGE:
+                    j += 1
+                if j > i and held[j][1] > lo and held[i][0] < hi:
+                    s, e = held[i][0], held[j][1]
+                    add(f"drop pieces {name} {s}-{e}", s,
+                        tuple((k, ps, pe, False) for ps, pe in held[i:j + 1]))
+                i = j + 1
         # A direction the IDM reads held where the labels mostly do not:
         # a menu's cursor moved by taps, which the IDM reads as a hold
         # (474,881: the bag's UP at 0.8-0.97 for 200 frames, the labels
@@ -326,11 +342,13 @@ def screened(masks: np.ndarray, held_p: np.ndarray, onset_p: np.ndarray, lost: i
         names = {c.what for c in kept}
         kept += [c for c in screen(candidates(masks, held_p, onset_p, lost, window, also), cap,
                                    lost=lost) if c.what not in names]
-    # Every tap train, bridge and talk: few, and each the whole of a menu's
-    # moves, a walk's or a turn and its A at once, which no edit of a press
-    # finds one by one (474,881; 478,516; 536,717).
+    # Every tap train, bridge, talk and broken press dropped: few, and each
+    # the whole of a menu's moves, a walk's, a turn and its A or a press's
+    # pieces at once, which no edit of a press finds one by one (474,881;
+    # 478,516; 536,717; 1,115,312).
     names = {c.what for c in kept}
-    kept += [c for c in every if c.what.startswith(("taps ", "bridge ", "talk ")) and c.what not in names]
+    kept += [c for c in every if c.what.startswith(("taps ", "bridge ", "talk ", "drop pieces "))
+             and c.what not in names]
     if went_off is not None:
         names = {c.what for c in kept}
         kept += [c for c in every if c.what not in names and c.what.split(" ", 1)[0] in ("start", "end")
