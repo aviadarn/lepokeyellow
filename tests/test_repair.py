@@ -4233,6 +4233,45 @@ def test_the_shown_tier_writes_the_bag_its_list_shows_scrolled_screen_by_screen(
     assert shown(memory) == ()
 
 
+def test_the_shown_tier_writes_where_the_bags_list_opens_scrolled_to():
+    # 1,058,953: the video's bag opens on MAX POTION, its first item; the
+    # emulator's list scroll is 14, left from an 18-item list scrolled to
+    # its end (the video's player had used the bag since, where the search
+    # wrote the RARE CANDY used), and its bag draws three items and CANCEL.
+    from pathlib import Path
+
+    from poke.party import items_by_name
+    from poke.symbols import load
+    from scripts.repair_labels import Shown
+
+    rom_path = Path("pokeyellow.gbc")
+    if not rom_path.exists():
+        pytest.skip("needs the ROM")
+    rom, symbols = rom_path.read_bytes(), load()
+    ids = items_by_name(rom, symbols)
+    items = [("MAX POTION", 1), ("HM03", 1), ("HM04", 1), ("RARE CANDY", 1)]
+    screens = {"a": items, "b": items[1:] + [("CANCEL", 0)]}
+    video = [None] * 50 + ["a"] * 10 + ["b"] * 10 + [None] * 10
+    shown = Shown(video, lambda f: None, rom, symbols, bag=lambda f: screens.get(f))
+    count, at = symbols["wNumBagItems"][1], symbols["wBagItems"][1]
+    scroll = symbols["wListScrollOffset"][1]
+    memory = np.zeros(0x10000, np.uint8)
+    memory[count] = len(items)
+    for i, (name, q) in enumerate(items):
+        memory[at + 2 * i:at + 2 * i + 2] = (ids[name], q)
+    memory[at + 2 * len(items)] = 0xFF
+    memory[scroll] = 14
+    shown.look(60)
+    assert dict((a, v) for a, (v,) in shown(memory)) == {scroll: 0}
+    memory[scroll] = 0
+    assert shown(memory) == ()
+    # Opened scrolled one down (its first screen HM03 on), it is 1.
+    shown = Shown([None] * 50 + ["b"] * 10, lambda f: None, rom, symbols,
+                  bag=lambda f: screens.get(f))
+    shown.look(60)
+    assert dict((a, v) for a, (v,) in shown(memory)) == {scroll: 1}
+
+
 class _OnsetWall(_HiddenWall):
     """70,174 in Viridian's nickname house: the NPCs walked off on draws
     made just after the player came in, 900 frames before one stood in the

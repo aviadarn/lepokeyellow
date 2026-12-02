@@ -520,6 +520,33 @@ def test_a_bag_shown_to_its_end_holds_nothing_after():
 
 
 @pytest.mark.skipif(not ROM.exists(), reason="needs the ROM")
+def test_a_bag_shown_to_its_end_with_an_item_more_keeps_what_is_above():
+    # 1,058,953: the video's bag, scrolled to CANCEL, ends MAX POTION, HM03,
+    # HM04, RARE CANDY; the emulator's ends at HM04, the RARE CANDY picked up
+    # in a cut. What is above MAX POTION is kept, the RARE CANDY after HM04.
+    from poke.party import bag_writes, items_by_name
+    from poke.symbols import load
+
+    rom, symbols = ROM.read_bytes(), load()
+    ids = items_by_name(rom, symbols)
+    count, at = symbols["wNumBagItems"][1], symbols["wBagItems"][1]
+    memory = np.zeros(0x10000, np.uint8)
+    held = [("BICYCLE", 1), ("POKé BALL", 4), ("MAX POTION", 1), ("HM03", 1), ("HM04", 1)]
+    memory[count] = len(held)
+    for i, (name, q) in enumerate(held):
+        memory[at + 2 * i:at + 2 * i + 2] = (ids[name], q)
+    memory[at + 2 * len(held)] = 0xFF
+    shown = [("MAX POTION", 1), ("HM03", 1), ("HM04", 1), ("RARE CANDY", 1), ("CANCEL", 0)]
+    for a, v in bag_writes(memory, rom, symbols, shown):
+        memory[a] = v
+    assert memory[count] == 6
+    assert memory[at:at + 13].tolist() == [
+        ids["BICYCLE"], 1, ids["POKé BALL"], 4, ids["MAX POTION"], 1, ids["HM03"], 1,
+        ids["HM04"], 1, ids["RARE CANDY"], 1, 0xFF]
+    assert bag_writes(memory, rom, symbols, shown) == []
+
+
+@pytest.mark.skipif(not ROM.exists(), reason="needs the ROM")
 def test_a_bag_shown_scrolled_down_its_list_keeps_the_bags_order():
     # 414,600: the video's bag, scrolled four down, shows HP UP, ESCAPE
     # ROPE, MOON STONE and HELIX FOSSIL -- the emulator's fifth to eighth.

@@ -225,7 +225,7 @@ def bag_writes(memory, rom: bytes, symbols, items: list[tuple[str, int]],
     down -- a list scrolled down it (414,600) -- only the quantities that
     differ. Where they end with ("CANCEL", 0), the list's end shown, the
     bag holds nothing after them (666,054): what it held above them, where
-    it holds them, kept."""
+    it holds them (or the most of the first of them), kept."""
     ids = items_by_name(rom, symbols)
     count, at = symbols["wNumBagItems"][1], symbols["wBagItems"][1]
     held = [(int(memory[at + 2 * i]), int(memory[at + 2 * i + 1])) for i in range(int(memory[count]))]
@@ -233,8 +233,12 @@ def bag_writes(memory, rom: bytes, symbols, items: list[tuple[str, int]],
     shown = [(ids[n], q) for n, q in items if n in ids]
     if ended and shown:
         kinds = [item for item, _ in shown]
-        above = next((held[:k] for k in range(len(held) - len(shown) + 1)
-                      if [item for item, _ in held[k:k + len(shown)]] == kinds), [])
+        # Where it holds them; else where it holds the most of the first of
+        # them (1,058,953: the video's ends HM04, RARE CANDY, picked up in a
+        # cut; the emulator's ends at HM04 -- all above it kept).
+        above = next((held[:k] for j in range(len(shown), 0, -1)
+                      for k in range(len(held) - j + 1)
+                      if [item for item, _ in held[k:k + j]] == kinds[:j]), [])
         bag = (above + shown)[:20]
         if bag == held and not always:
             return []

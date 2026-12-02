@@ -591,8 +591,28 @@ class Shown:
         if self.cursors and int(memory[saved]) != self.cursors[0]:
             writes += [(saved, self.cursors[0])]
         if self.bags:
-            writes += bag_writes(memory, self.rom, self.symbols, self._bag())
+            bag = bag_writes(memory, self.rom, self.symbols, self._bag())
+            writes += bag + self._scroll(_After(memory, bag))
         return tuple((a, (v,)) for a, v in writes)
+
+    def _scroll(self, memory) -> list:
+        # The list scroll the bag opens on: where its first screen's first
+        # item is in it (1,058,953: the emulator's 14, left from an 18-item
+        # list scrolled to its end, drew the bag's four as three and CANCEL;
+        # the video's player had used the bag since, where a write stood in).
+        from poke.party import items_by_name
+
+        names = [name for name, _ in self.bags[0] if name != "CANCEL"]
+        if not names:
+            return []
+        ids = items_by_name(self.rom, self.symbols)
+        count, at = self.symbols["wNumBagItems"][1], self.symbols["wBagItems"][1]
+        held = [int(memory[at + 2 * i]) for i in range(min(int(memory[count]), 20))]
+        kinds = [ids.get(name) for name in names]
+        top = next((k for k in range(len(held) - len(kinds) + 1)
+                    if held[k:k + len(kinds)] == kinds), None)
+        scroll = self.symbols["wListScrollOffset"][1]
+        return [] if top is None or int(memory[scroll]) == top else [(scroll, top)]
 
     def _menu(self, memory) -> list:
         # Each member the fullest party menu lists where the emulator's of
