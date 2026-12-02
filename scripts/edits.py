@@ -43,6 +43,8 @@ QUIET = (8, 16, 32, 64, 128, 256)   # spans whose presses all go at once
 # the bag's cursor up a row every 16-26 frames).
 TAP_PERIODS = (16, 20, 24)
 TAP_SPANS = (64, 128)
+FLIP_PIECES = 3   # pieces of a direction at least, flipped whole: two the beam pairs swaps for
+OPPOSITE = {"up": "down", "down": "up", "left": "right", "right": "left"}
 BRIDGE = 32   # frames between two holds of a direction held through as one
 # A turn and an A after it, where the player stands: talking to what is
 # beside them (536,717: the video's player turns LEFT to a POKéMON and
@@ -244,6 +246,14 @@ def candidates(masks: np.ndarray, held_p: np.ndarray, onset_p: np.ndarray, lost:
                     s, e = held[i][0], held[j][1]
                     add(f"drop pieces {name} {s}-{e}", s,
                         tuple((k, ps, pe, False) for ps, pe in held[i:j + 1]))
+                    # A direction's pieces read for its opposite, every one
+                    # turned (1,117,372: the bag's cursor seven items down,
+                    # the labels' UP in six pieces, LEFTs between).
+                    if name in OPPOSITE and j - i + 1 >= FLIP_PIECES:
+                        o = BUTTONS.index(OPPOSITE[name])
+                        add(f"flip {name} {s}-{e}", s,
+                            tuple(op for ps, pe in held[i:j + 1]
+                                  for op in ((k, ps, pe, False), (o, ps, pe, True))))
                 i = j + 1
         # A direction the IDM reads held where the labels mostly do not:
         # a menu's cursor moved by taps, which the IDM reads as a hold
@@ -347,7 +357,7 @@ def screened(masks: np.ndarray, held_p: np.ndarray, onset_p: np.ndarray, lost: i
     # pieces at once, which no edit of a press finds one by one (474,881;
     # 478,516; 536,717; 1,115,312).
     names = {c.what for c in kept}
-    kept += [c for c in every if c.what.startswith(("taps ", "bridge ", "talk ", "drop pieces "))
+    kept += [c for c in every if c.what.startswith(("taps ", "bridge ", "talk ", "drop pieces ", "flip "))
              and c.what not in names]
     if went_off is not None:
         names = {c.what for c in kept}

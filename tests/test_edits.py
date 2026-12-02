@@ -431,6 +431,31 @@ def test_a_press_broken_in_pieces_is_dropped_whole():
     assert not [c for c in candidates(masks, held_p, onset_p, lost, 300) if c.what.startswith("drop pieces ")]
 
 
+def test_a_directions_presses_in_pieces_are_flipped_whole():
+    # 1,117,372 in the bag: the video's cursor went seven items down to
+    # POKe FLUTE; the labels read UP in six pieces (LEFTs between), the
+    # cursor never moving. Every piece turned DOWN at once, one edit.
+    from scripts.edits import screened
+
+    n, lost = 1400, 1000
+    masks = np.zeros(n, np.int64)
+    for s, e in ((970, 975), (1001, 1003), (1008, 1018), (1040, 1061), (1072, 1091)):
+        masks[s:e] |= 1 << UP
+    masks[975:1001] |= 1 << BUTTONS.index("left")
+    held_p, onset_p = _probs(n, 0.1)
+    found = {c.what: c for c in candidates(masks, held_p, onset_p, lost, 300)}
+    flip = found["flip up 970-1091"]
+    assert not (flip.masks >> UP & 1).any()
+    assert ((flip.masks >> DOWN & 1) == (masks >> UP & 1)).all()
+    assert ((flip.masks & ~(1 << DOWN)) == (masks & ~(1 << UP))).all()
+    assert "flip up 970-1091" in {c.what for c in screened(masks, held_p, onset_p, lost, 300, None, 40)}
+    masks[1040:1100] = 0
+    masks[1140:1150] |= 1 << UP                     # a gap of 122: another press, not a piece
+    assert "flip up 970-1018" in {c.what for c in candidates(masks, held_p, onset_p, lost, 300)}
+    assert not [c for c in candidates(masks, held_p, onset_p, lost, 300)
+                if c.what.startswith("flip up") and c.what.endswith("-1150")]
+
+
 def test_a_turn_and_an_a_where_the_player_stands_are_one_edit():
     # 536,717 in a house: the video's player turns LEFT to the POKéMON
     # beside them and talks to it; the labels have neither. The turn alone
