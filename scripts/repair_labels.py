@@ -2918,6 +2918,18 @@ def repair(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.nd
                         continue
                     dropped = m.copy()
                     dropped[f:end] &= ~b
+                    # The B dropped alone first: where the cursor was already
+                    # on the video's item, an item written at the A picks
+                    # another, and that shows only later (1,081,029: the
+                    # arrow on NIDOQUEEN, CHARIZARD written; "Go!" 250
+                    # frames on showed it).
+                    reach = search.reach(dropped, f, at, limit, end - 1)
+                    if reach >= at + MARGIN:
+                        found = Candidate(what, masks=dropped, first=f, reach=reach)
+                        found.cost, found.before = search.last_cost, search.last_before
+                        return found
+                    if search.out_of_time():
+                        return None
                     prefix = what + " + "
                     skip = frozenset(e[len(prefix):] for e in exclude if e.startswith(prefix))
                     found = resync(search, dropped, at, limit, (MENU_ITEM,), skip, avoid, workers,

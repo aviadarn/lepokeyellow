@@ -5964,6 +5964,36 @@ def test_a_menus_item_is_written_with_the_b_dropped_where_an_a_b_cancelled_it():
     assert "CC26=3" in edits[0]["edit"] and "drop b 150" in edits[0]["edit"]
 
 
+class _CancelledRightItemWall(_CancelledItemWall):
+    """1,081,029: the party menu's cursor already on the fourth (the video's
+    and the emulator's arrow on NIDOQUEEN), the labels' A+B cancelling the
+    pick; any other item written at the A plays on to a later loss."""
+
+    def step(self):
+        if self.e == 101:
+            self.memory[0xCC26] = 3
+        v, share, text = super().step()
+        picked = self.memory.get("picked")
+        return v, share, 0 if picked not in (3, None) and v < 700 else text
+
+
+def test_a_dropped_b_that_plays_on_alone_is_taken_before_any_item_written():
+    import scripts.repair_labels as rl
+
+    n = 1000
+    wall = _CancelledRightItemWall()
+    search = rl.Search(wall, wall.save(), n)
+    masks = np.zeros(n, np.int64)
+    masks[150:153] = A | B
+    lost = search.base(masks, 0)
+    assert lost == 400
+    _, lost, edits = rl.repair(search, masks, _held(n), np.zeros((n, 8), np.float32), lost, n,
+                               max_edits=5, max_backtracks=0, max_window=100,
+                               tiers=(rl.MENU_ITEM,))
+    assert lost == n
+    assert edits[0]["edit"] == "drop b 150-153"
+
+
 def test_the_player_move_tier_is_its_other_moves_with_their_slots_in_a_battle():
     # 823,413: the video's PIDGEOTTO used FLY, three DOWN taps down the move
     # menu; the labels' held DOWN and SELECT picked GUST, 230 frames before
