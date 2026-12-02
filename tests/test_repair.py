@@ -3895,6 +3895,52 @@ def test_the_draw_that_picked_the_move_is_written_before_the_narrow_beam(monkeyp
     assert beams == []
 
 
+class _SideEffectWall(_HiddenWall):
+    """1,094,116: HYPNO picks its move on a draw at 50, as the turn starts
+    (HEADBUTT in the video, CONFUSION in the emulator); PIKACHU's
+    THUNDERBOLT, worked out from 70, paralyzes it on the draw at 250 after
+    (the video's did not). Both show from 380, together: a write at either
+    draw alone plays no further."""
+
+    def step(self):
+        from scripts.sync_opening import TEXT_LIMIT
+
+        v = self.e
+        if v < 50 or 50 < v < 250:
+            self.memory[0xFFD3] = 0
+        for address, value in self.writes.get(v, ()):
+            self.memory[address] = value
+        if v == 50:
+            self.drawn.append(v)
+            self.memory["headbutt"] = int(self.memory[0xFFD3] >= 128)
+        if v == 70:
+            self.memory[0xD0D7] = 18
+        if v == 250:
+            self.drawn.append(v)
+            self.memory[0xCFE8] = 64 if self.memory[0xFFD3] < 26 else 0
+        self.e += 1
+        stuck = v >= 380 and (not self.memory.get("headbutt") or self.memory.get(0xCFE8))
+        return v, 1.0, TEXT_LIMIT if stuck else 0
+
+
+def test_a_side_effects_draw_is_written_with_the_turns_move_draw_on_top():
+    import scripts.repair_labels as rl
+
+    n = 1000
+    wall = _SideEffectWall()
+    wall.drawn = []
+    search = rl.Search(wall, (0, {0xFFD8: 0, 0xD084: 0, 0xFFD3: 0, 0xD0D7: 0, 0xCFE8: 0}), n)
+    masks = np.zeros(n, np.int64)
+    lost = search.base(masks, 0)
+    assert lost == 380 and {50, 250} <= search.draws and 70 in search.worked
+    _, lost, edits = rl.repair(search, masks, _held(n), np.zeros((n, 8), np.float32), lost, n,
+                               max_edits=5, max_backtracks=0, max_window=300,
+                               tiers=(((0xFFD3, range(256)), (0xFFD4, range(256))),),
+                               sweep=lambda *a, **k: [], stuck_budget=600)
+    assert lost == n
+    assert "@250" in edits[0]["edit"] and "@50" in edits[0]["edit"]
+
+
 class _WildSlotWall(_HiddenWall):
     """736,202: a wild GASTLY at L25 in the video, L23 in the emulator.
     The step's draw at 50 met it (hRandomAdd) and picked its slot, the level

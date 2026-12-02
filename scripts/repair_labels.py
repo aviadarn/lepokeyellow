@@ -2277,6 +2277,64 @@ def scroll_runs(video, lo: int, hi: int) -> list[tuple[int, int, int]]:
     return [(s, e, k) for s, e, k, count in out if count >= SCROLL_MIN]
 
 
+def side_effects(search: Search, masks: np.ndarray, lost: int, limit: int, values, after: list,
+                 drew: list, exclude: frozenset = frozenset(), avoid: int | None = None,
+                 workers: int = 4, sweep=None) -> Candidate | None:
+    """hRandomAdd written at each draw of `after` (a move's side effect,
+    drawn after its damage), one value for each status it can leave other
+    than the recorded path's (STATUSES, OUTCOME frames on); where that alone
+    plays short of MARGIN, hRandomAdd at the draws `drew` (the turn's, as it
+    began) on top of it. Nearest the loss first."""
+    cap = min(search.limit, lost + HORIZON)
+    rep = search.rep
+    add = RANDOM_BYTES[0]
+
+    def statuses(at, writes):
+        rep.load(latest(search.snapshots, at)[1])
+        rep.masks, rep.writes = masks, writes
+        while rep.e + rep.offset < at + OUTCOME:
+            rep.step()
+        memory = getattr(rep, "pyboy", rep).memory
+        return tuple(_read(memory, a) for a in STATUSES)
+
+    for at in after:
+        if search.out_of_time():
+            return None
+        recorded = statuses(at, search.writes)
+        kinds: dict = {}
+        for value in values:
+            if search.out_of_time():
+                return None
+            writes = _with(search.writes, at, ((add, int(value)),))
+            kinds.setdefault(statuses(at, writes), int(value))
+        for left, value in kinds.items():
+            if left == recorded:
+                continue
+            what = f"write {_name(add)}={value} @{at}"
+            writes = _with(search.writes, at, ((add, value),))
+            reach = search.reach(masks, at, lost, cap, writes=writes)
+            if reach >= lost + MARGIN and what not in exclude and reach != avoid:
+                found = Candidate(what, masks=masks, first=at, prior=0.0, reach=reach)
+                found.writes = writes
+                return found
+            prefix = what + " + "
+            skip = frozenset(e[len(prefix):] for e in exclude if e.startswith(prefix))
+            saved = search.writes
+            search.writes = writes
+            try:
+                found = resync(search, masks, lost, limit, (((add, values),),), skip, avoid,
+                               workers, sweep, None, small=True, later=[],
+                               leads=tuple(lost - d for d in drew if d < at))
+            finally:
+                search.writes = saved
+            if found is not None:
+                both = Candidate(prefix + found.what, masks=masks, first=min(at, found.first),
+                                 prior=0.0, reach=found.reach)
+                both.writes = found.writes
+                return both
+    return None
+
+
 def scrolled(search: Search, masks: np.ndarray, lost: int, limit: int, window: int = 300,
              exclude: frozenset = frozenset()) -> Candidate | None:
     """The d-pad as the video scrolls, where it scrolls within COST_SPAN of
@@ -2874,6 +2932,18 @@ def repair(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.nd
                                leads=tuple(at - d for d in drew))
                 if found is not None or search.out_of_time():
                     return found
+                # ... and the draws after that turn's damage, where a side
+                # effect was drawn: each status they can leave written, and
+                # on each the turn's draws again (1,094,116: THUNDERBOLT
+                # paralyzed HYPNO on the draw 262 frames after the move was
+                # drawn, HYPNO's CONFUSION the video's HEADBUTT; both show
+                # on one frame, so a write at either alone plays no further).
+                after = sorted((d for d in search.draws if starts[0] < d < at), reverse=True)[:DRAWS]
+                if after:
+                    found = side_effects(search, m, at, limit, adds[0], after, drew, exclude,
+                                         avoid, workers, sweep)
+                    if found is not None or search.out_of_time():
+                        return found
             # ... then hRandomSub alone at the draw that met the last wild
             # POKéMON, which picked its slot: species and level (736,202: a
             # GASTLY at L25 in the video, L23 in the emulator, met 440
