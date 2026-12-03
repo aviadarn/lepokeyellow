@@ -246,6 +246,15 @@ def candidates(masks: np.ndarray, held_p: np.ndarray, onset_p: np.ndarray, lost:
                     s, e = held[i][0], held[j][1]
                     add(f"drop pieces {name} {s}-{e}", s,
                         tuple((k, ps, pe, False) for ps, pe in held[i:j + 1]))
+                    # Its first pieces alone, or its last: presses the video
+                    # made too may lie BRIDGE frames on (1,127,675: the B
+                    # read under the party menu's DOWN in two pieces, the
+                    # video's own Bs closing the SURF menu 30 and 50 frames
+                    # on). Not every inner run: few edits, each kept.
+                    for a, z in ([(i, m) for m in range(i + 1, j)] + [(m, j) for m in range(i + 1, j)]):
+                        if held[z][1] > lo and held[a][0] < hi:
+                            add(f"drop pieces {name} {held[a][0]}-{held[z][1]}", held[a][0],
+                                tuple((k, ps, pe, False) for ps, pe in held[a:z + 1]))
                     # A direction's pieces read for its opposite, every one
                     # turned (1,117,372: the bag's cursor seven items down,
                     # the labels' UP in six pieces, LEFTs between).

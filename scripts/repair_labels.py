@@ -2792,8 +2792,16 @@ def repair(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.nd
                                    later=[], leads=(start - at, RESYNC_LEADS[0]))
                 # A run of taps read as a hold, before the beam: a replay a
                 # frame tried (665,911: DOWN down the bag a cut changed).
+                # Half the write's time at most: the beam after it gets the
+                # rest (1,127,675: the taps took 925 of the 2,400 CPU-s
+                # after the party menu's cursor written, the beam 24 s;
+                # alone it drops the B and adds the A in two rounds).
                 if found is None:
+                    mine = search.deadline
+                    if mine is not None:
+                        search.deadline = search.clock() + (mine - search.clock()) / 2
                     found = tapped(search, m, start, limit, window, skip)
+                    search.deadline = mine
                 if found is None:
                     found = beam(search, m, held_p, onset_p, start, limit, width, depth, window,
                                  cap, skip, avoid)

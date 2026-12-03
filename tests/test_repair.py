@@ -5626,6 +5626,53 @@ def test_writes_tied_short_of_the_margin_each_get_a_round_before_a_deep_beam(mon
     assert "FFD8=7 D084=3" in edits[0]["edit"] and "add a" in edits[0]["edit"]
 
 
+class _WriteThenPressWall(_HiddenWall):
+    """1,127,675 in the party menu: the cursor written where the video's is
+    (CC26) plays on, short of the margin, and two presses complete it, a
+    round each -- out of sync from 300 unless FFD8 holds 7, from 320 unless
+    an A from 306 to 316, and from 335 unless a B from 325 to 335."""
+
+    def step(self):
+        from scripts.sync_opening import TEXT_LIMIT
+
+        v = self.e
+        for address, value in self.writes.get(v, ()):
+            self.memory[address] = value
+        self.e += 1
+        picked = bool((self.masks[306:316] & A).any())
+        closed = bool((self.masks[325:335] & B).any())
+        stuck = ((v >= 300 and self.memory[0xFFD8] != 7) or (v >= 320 and not picked)
+                 or (v >= 335 and not closed))
+        return v, 1.0, TEXT_LIMIT if stuck else 0
+
+
+def test_the_taps_after_a_write_leave_the_beam_half_of_its_time(monkeypatch):
+    # 1,127,675: the taps after the cursor's write took 925 of the 2,400
+    # CPU-s, the beam after them 24 s, then the budget was gone; the beam
+    # alone finds the press in a few rounds. The taps get half the write's
+    # time, the beam the rest.
+    import scripts.repair_labels as rl
+
+    n, now = 1000, [0.0]
+    search = rl.Search(_WriteThenPressWall(), (0, {0xFFD8: 0, 0xD084: 0}), n,
+                       clock=lambda: now[0])
+    masks = np.zeros(n, np.int64)
+    lost = search.base(masks, 0)
+    assert lost == 300
+
+    def tapped(search, *args, **kw):
+        if search.deadline is not None:
+            now[0] = max(now[0], search.deadline + 1)     # every frame tried: all its time
+        return None
+
+    monkeypatch.setattr(rl, "tapped", tapped)
+    _, lost, edits = rl.repair(search, masks, _held(n), np.zeros((n, 8), np.float32), lost, n,
+                               max_edits=5, max_backtracks=1, max_window=300, stuck_budget=2400,
+                               tiers=(rl.TILE_ANIMATION,))
+    assert lost == n
+    assert "FFD8=7" in edits[0]["edit"] and "add a" in edits[0]["edit"] and "add b" in edits[0]["edit"]
+
+
 def test_the_trash_tier_is_the_vermilion_gym_locks_cans():
     from scripts.repair_labels import TRASH, parse_tiers
 

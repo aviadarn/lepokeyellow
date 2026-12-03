@@ -431,6 +431,27 @@ def test_a_press_broken_in_pieces_is_dropped_whole():
     assert not [c for c in candidates(masks, held_p, onset_p, lost, 300) if c.what.startswith("drop pieces ")]
 
 
+def test_the_first_or_last_pieces_of_a_broken_press_are_dropped_alone():
+    # 1,127,675 in the party menu: the labels' B in two pieces under the
+    # DOWN (1,127,675-1,127,680 and 1,127,685-1,127,690), then the video's
+    # own Bs closing the SURF menu and the party (1,127,719 and 1,127,739),
+    # each under BRIDGE frames from the next: dropping the whole chain drops
+    # those too. The first pieces alone, and the last alone, are edits.
+    b = BUTTONS.index("b")
+    n, lost = 1200, 1070
+    masks = np.zeros(n, np.int64)
+    for s, e in ((1000, 1005), (1010, 1015), (1044, 1051), (1064, 1069)):
+        masks[s:e] |= 1 << b
+    held_p, onset_p = _probs(n, 0.1)
+    found = {c.what: c for c in candidates(masks, held_p, onset_p, lost, 300)}
+    assert "drop pieces b 1000-1069" in found
+    first = found["drop pieces b 1000-1015"]
+    assert not (first.masks[1000:1015] >> b & 1).any()
+    assert (first.masks[1044:1069] == masks[1044:1069]).all()
+    assert "drop pieces b 1044-1069" in found
+    assert "drop pieces b 1010-1051" not in found      # inner runs: too many
+
+
 def test_a_directions_presses_in_pieces_are_flipped_whole():
     # 1,117,372 in the bag: the video's cursor went seven items down to
     # POKe FLUTE; the labels read UP in six pieces (LEFTs between), the
