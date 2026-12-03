@@ -527,6 +527,10 @@ class Shown:
     # AFTER: a trainer battle's first box comes 660 frames after the loss
     # its lead's level makes (107,139: the transition the level picks).
     BEFORE, AFTER, STEP = 60, 900, 2
+    # BAG_AFTER: where no bag list shows by AFTER, the first that does up to
+    # this far on (1,123,515: the Super Rod guru's "no room", the video's
+    # next list 1,185 frames on -- HM03, HM04 and TM06 put away in a cut).
+    BAG_AFTER = 2400
 
     def __init__(self, video, read, rom: bytes, symbols, stats=None, bag=None, party=None,
                  grew=None, money=None, moves=None, cursor=None):
@@ -538,6 +542,7 @@ class Shown:
         self.boxes: list[dict] = []
         self.windows: list[dict] = []
         self.bags: list[list] = []
+        self.later: list[list] = []             # bag lists past AFTER, BAG_AFTER at most
         self.menus: list[list] = []
         self.texts: list[tuple] = []
         self.grown: list[tuple] = []            # (name, level, window) shown together
@@ -548,7 +553,7 @@ class Shown:
 
     def look(self, lost: int) -> None:
         self.boxes, self.windows, self.bags, self.menus, self.texts, self.grown = [], [], [], [], [], []
-        self.moneys, self.movesets, self.cursors = [], [], []
+        self.moneys, self.movesets, self.cursors, self.later = [], [], [], []
         previous = {"box": None, "window": None, "bag": None, "menu": None, "grew": None,
                     "money": None, "moves": None, "cursor": None}
         for v in range(max(lost - self.BEFORE, 0), min(lost + self.AFTER, len(self.video)),
@@ -575,6 +580,20 @@ class Shown:
                 together = (*stable["grew"], stable["window"])
                 if together not in self.grown:
                     self.grown.append(together)
+        if self.bag is None or self.bags:
+            return
+        last = None
+        end = len(self.video)
+        for v in range(min(lost + self.AFTER, end), min(lost + self.BAG_AFTER, end), self.STEP):
+            try:
+                got = self.bag(self.video[v])
+            except IndexError:
+                continue
+            if got is not None and got == last and (not self.later or self.later[-1] != got):
+                self.later.append(got)
+            elif got is None and self.later and last is None:
+                break                   # the list closed: the first one is enough
+            last = got
 
     def __call__(self, memory) -> tuple:
         from poke.party import bag_writes, money_writes, moves_writes
@@ -593,6 +612,16 @@ class Shown:
         if self.bags:
             bag = bag_writes(memory, self.rom, self.symbols, self._bag())
             writes += bag + self._scroll(_After(memory, bag))
+        elif self.later:
+            # Shown after the loss: what it lists the emulator does not hold
+            # yet comes after it (the guru's SUPER ROD), left out.
+            from poke.party import items_by_name
+
+            ids = items_by_name(self.rom, self.symbols)
+            count, at = self.symbols["wNumBagItems"][1], self.symbols["wBagItems"][1]
+            held = {int(memory[at + 2 * i]) for i in range(min(int(memory[count]), 20))}
+            items = [(n, q) for n, q in self._bag(self.later) if n == "CANCEL" or ids.get(n) in held]
+            writes += bag_writes(memory, self.rom, self.symbols, items)
         return tuple((a, (v,)) for a, v in writes)
 
     def _scroll(self, memory) -> list:
@@ -682,15 +711,16 @@ class Shown:
                                     shown["hp"], shown["max_hp"])
         return list(dict(switched + out).items())
 
-    def _bag(self) -> list:
+    def _bag(self, bags=None) -> list:
         # The fullest list: one is drawn top to bottom over a few frames.
         # And the screens a list scrolled down after it, each joined where
         # it overlaps what came before (665,911: after a cut, the first
         # screen as the emulator's bag, OLD AMBER three screens down where
         # the emulator's has a POKé BALL).
-        first = max(range(len(self.bags)), key=lambda i: len(self.bags[i]))
-        joined = list(self.bags[first])
-        for screen in self.bags[first + 1:]:
+        bags = self.bags if bags is None else bags
+        first = max(range(len(bags)), key=lambda i: len(bags[i]))
+        joined = list(bags[first])
+        for screen in bags[first + 1:]:
             if not screen or len(screen) > len(joined):
                 break
             overlap = next((o for o in range(len(screen) - 1, 0, -1)

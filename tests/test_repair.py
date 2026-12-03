@@ -4279,6 +4279,43 @@ def test_the_shown_tier_writes_the_bag_its_list_shows_scrolled_screen_by_screen(
     assert shown(memory) == ()
 
 
+def test_the_shown_tier_writes_the_bag_a_list_shows_long_after_the_loss():
+    # 1,123,515: the Super Rod guru's "no room" -- the emulator's bag full
+    # with HM03, HM04 and TM06 the video's player put away in a cut. The
+    # video's next list, 1,185 frames on, ends ..., TM39, TM16, SUPER ROD,
+    # CANCEL: the bag without them, the rod the guru gives after the loss
+    # left out.
+    from pathlib import Path
+
+    from poke.party import items_by_name
+    from poke.symbols import load
+    from scripts.repair_labels import Shown
+
+    rom_path = Path("pokeyellow.gbc")
+    if not rom_path.exists():
+        pytest.skip("needs the ROM")
+    rom, symbols = rom_path.read_bytes(), load()
+    ids = items_by_name(rom, symbols)
+    listed = [("POTION", 5), ("TM39", 1), ("SUPER ROD", 1), ("CANCEL", 0)]
+    lost = 60
+    video = [None] * (lost + 1200) + ["bag"] * 10 + [None] * 10
+    shown = Shown(video, lambda f: None, rom, symbols, bag=lambda f: listed if f == "bag" else None)
+    count, at = symbols["wNumBagItems"][1], symbols["wBagItems"][1]
+    memory = np.zeros(0x10000, np.uint8)
+    held = [("POTION", 5), ("HM03", 1), ("TM39", 1)]
+    memory[count] = len(held)
+    for i, (name, q) in enumerate(held):
+        memory[at + 2 * i:at + 2 * i + 2] = (ids[name], q)
+    memory[at + 2 * len(held)] = 0xFF
+    shown.look(lost)
+    writes = dict((a, v) for a, (v,) in shown(memory))
+    for a, v in writes.items():
+        memory[a] = v
+    bag = [(int(memory[at + 2 * i]), int(memory[at + 2 * i + 1])) for i in range(int(memory[count]))]
+    assert bag == [(ids["POTION"], 5), (ids["TM39"], 1)]
+    assert shown(memory) == ()
+
+
 def test_the_shown_tier_writes_where_the_bags_list_opens_scrolled_to():
     # 1,058,953: the video's bag opens on MAX POTION, its first item; the
     # emulator's list scroll is 14, left from an 18-item list scrolled to
