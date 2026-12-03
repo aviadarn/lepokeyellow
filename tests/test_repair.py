@@ -561,6 +561,42 @@ def test_an_npc_step_the_emulator_missed_is_started_where_the_video_shows_it():
                for t, ps in search.writes.items() if 143 <= t <= 148)
 
 
+def test_an_npc_step_that_only_gets_nearer_the_video_is_completed_by_the_beam():
+    # 1,140,928: after a door, a PIKACHU in the room wandered off the
+    # video's from 1,140,638; the video's player walked up to it and
+    # talked ("PIKACHU: Pikaa"), the A missed by the IDM. Its step written
+    # keeps it where the video's is but plays no further alone -- nothing
+    # to talk to without the A -- and the A alone talks to no one.
+    from scripts.repair_labels import COST_SPAN, RANDOM_BYTES, SPRITE_DELAYS, Search, repair
+
+    delay = SPRITE_DELAYS + 16 * 2
+
+    class Room(Search):
+        def missed_steps(self, masks, lo, lost):
+            return [(149, 2)] if lo <= 149 < lost else []
+
+        def play(self, snapshot, masks, stop_at, record=False, writes=None, **_):
+            pairs = [(t, p) for t, ps in (self.writes if writes is None else writes).items()
+                     for p in ps]
+            there = any(143 <= t <= 148 and p == (RANDOM_BYTES[0], 160) for t, p in pairs) and any(
+                143 <= t <= 148 and p == (delay, 1) for t, p in pairs)
+            talked = bool((masks[205:216] & A).any())
+            loss = min(stop_at if there and talked else 221, stop_at)
+            off = 0.0 if there else 0.8 / COST_SPAN
+            if record:
+                self.base_cost.update({v: off for v in range(loss)})
+            self.last_cost = self.last_before = off * COST_SPAN
+            return loss
+
+    n = 1200
+    decoded = np.zeros(n, np.int64)
+    search = Room(_FakeReplayer(), None, n)
+    masks, lost, _ = repair(search, decoded, _held(n), np.zeros((n, 8), np.float32),
+                            search.base(decoded, 0), n, max_edits=10, max_backtracks=1)
+    assert lost == n
+    assert (masks[205:216] & A).any()
+
+
 def test_an_npc_step_that_keeps_him_where_the_video_shows_is_completed_before_one_that_plays_further():
     # 585,935: a boy who walks at random in a Pokemon Center stood by the
     # counter in the video, facing it; the emulator's stepped down, then

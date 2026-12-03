@@ -2491,7 +2491,7 @@ def stepped(search: Search, masks: np.ndarray, lost: int, limit: int, window: in
                         best = Candidate(what, masks=masks, first=at, reach=reach)
                         best.cost, best.before, best.writes = (search.last_cost, search.last_before,
                                                                writes)
-                    elif lost < reach < lost + MARGIN and search.last_before + LUCKY < before:
+                    elif lost <= reach < lost + MARGIN and search.last_before + LUCKY < before:
                         p = Candidate(what, masks=masks, first=at, reach=reach)
                         p.cost, p.before, p.writes = search.last_cost, search.last_before, writes
                         near.append(p)
@@ -2500,6 +2500,9 @@ def stepped(search: Search, masks: np.ndarray, lost: int, limit: int, window: in
                     return found
                 if best is not None:
                     return best
+        # Near ones that only reach the loss too: a press the IDM missed may
+        # be what plays on (1,140,928: a PIKACHU after a door kept where the
+        # video's is, which the video's player then talks to with an A).
         for lead in STEP_LEADS:
             at, best, near = first - lead, None, []
             for r in range(256):
@@ -2514,7 +2517,7 @@ def stepped(search: Search, masks: np.ndarray, lost: int, limit: int, window: in
                         and (best is None or reach > best.reach)):
                     best = Candidate(what, masks=masks, first=at, reach=reach)
                     best.cost, best.before, best.writes = search.last_cost, search.last_before, writes
-                elif lost < reach < lost + MARGIN and search.last_before + LUCKY < before:
+                elif lost <= reach < lost + MARGIN and search.last_before + LUCKY < before:
                     p = Candidate(what, masks=masks, first=at, reach=reach)
                     p.cost, p.before, p.writes = search.last_cost, search.last_before, writes
                     near.append(p)
