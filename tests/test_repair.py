@@ -4025,6 +4025,56 @@ def test_the_slot_of_a_wild_pokemon_is_written_before_the_narrow_beam(monkeypatc
     assert beams == []
 
 
+class _StillTilesWall(_HiddenWall):
+    """1,161,566, ARTICUNO: the battle began at 60 (wIsInBattle), and the
+    video's water stopped turning a few frames on; the emulator's turned on
+    through the flash. Out of sync from 160 unless hTileAnimations went to
+    0 within 63-70: the tiles stop on the turn they were on."""
+
+    def step(self):
+        from scripts.sync_opening import TEXT_LIMIT
+
+        v = self.e
+        for address, value in self.writes.get(v, ()):
+            self.memory[address] = value
+        if v == 60:
+            self.memory[0xD056] = 1
+        if self.memory[0xFFD7] and "stopped" not in self.memory:
+            self.memory["turn"] = v
+        elif "stopped" not in self.memory:
+            self.memory["stopped"] = self.memory["turn"]
+        self.e += 1
+        stuck = v >= 160 and not 62 <= self.memory.get("stopped", -1) <= 69
+        return v, 1.0, TEXT_LIMIT if stuck else 0
+
+
+def test_the_tiles_are_stopped_as_the_battle_began_before_the_narrow_beam(monkeypatch):
+    """hTileAnimations written 0 just after the frame the battle began:
+    none of the tiers' leads (40, 80, ... before the loss) falls in the few
+    frames the video's water stopped on, and the tile tier's 168 replays at
+    each took 1,500 CPU-s of the wall's 2,400 (1,161,566)."""
+    import scripts.repair_labels as rl
+
+    n = 1000
+    wall = _StillTilesWall()
+    wall.drawn = []
+    search = rl.Search(wall, (0, {0xFFD8: 0, 0xD084: 0, 0xFFD3: 0, 0xFFD4: 0, 0xD056: 0,
+                                  0xFFD7: 1, 0xD0D7: 0}), n)
+    masks = np.zeros(n, np.int64)
+    lost = search.base(masks, 0)
+    assert lost == 160 and search.met == {60}
+    beams = []
+    real = rl.beam
+    monkeypatch.setattr(rl, "beam", lambda *a, **k: beams.append(a[4]) or real(*a, **k))
+    _, lost, edits = rl.repair(search, masks, _held(n), np.zeros((n, 8), np.float32), lost, n,
+                               max_edits=5, max_backtracks=1, max_window=300,
+                               tiers=(((0xFFD3, range(256)), (0xFFD4, range(256))),),
+                               sweep=lambda *a, **k: [])
+    assert lost == n and edits[0]["edit"].startswith("write FFD7=0 @")
+    assert 62 <= int(edits[0]["edit"].split("@")[1]) <= 69
+    assert beams == []
+
+
 class _TwoTurnWall(_MovePickWall):
     """... with a turn before, its damage worked out at 20: a write there
     replays the most frames, and the search's budget went on it (574 s at

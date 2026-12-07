@@ -67,6 +67,8 @@ LUCKY = 0.1         # a set this much farther from the video before the loss tha
 LUCKY_ROUNDS = 2    # ... within this many more rounds
 # Hidden state a button cannot reach, tried in this order where no edit helps:
 TILE_ANIMATION = ((0xFFD8, range(21)), (0xD084, range(8)))   # flowers and water (13,048)
+STILL_TILES = ((0xFFD7, (0,)),)       # hTileAnimations off: the tiles stop turning ...
+STILL_AFTER = range(0, 32, 2)         # ... frames after a battle began (1,161,566)
 RANDOM = ((0xFFD3, range(256)), (0xFFD4, range(256)))         # hRandomAdd, hRandomSub
 MENU_CURSOR = ((0xCC2D, range(7)),)   # wBattleAndStartSavedMenuItem: where START opens
 BADGES = ((0xD355, range(256)),)      # wObtainedBadges: a door's state has its own
@@ -3000,6 +3002,18 @@ def repair(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.nd
                 found = resync(search, m, at, limit, (((RANDOM_BYTES[1], subs[0]),),), exclude,
                                avoid, workers, sweep, None, small=True, later=[],
                                leads=tuple(at - d for d in drew))
+                if found is not None or search.out_of_time():
+                    return found
+            # ... then the tiles' animation stopped just after that battle
+            # began, on each of the STILL_AFTER frames: the video's water
+            # stopped turning as ARTICUNO's flash began, the emulator's
+            # turned on through it (1,161,566). No tier's lead falls in the
+            # few frames that stop it on the video's turn.
+            still = [b + k for b in met for k in STILL_AFTER if b + k < at]
+            if still:
+                found = resync(search, m, at, limit, (STILL_TILES,), exclude, avoid, workers,
+                               sweep, None, small=True, later=[],
+                               leads=tuple(at - f for f in still))
                 if found is not None or search.out_of_time():
                     return found
             # ... then the open menu's item at the labels' last A presses,
