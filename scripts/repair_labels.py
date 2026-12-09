@@ -535,9 +535,12 @@ class Shown:
     BAG_AFTER = 2400
 
     def __init__(self, video, read, rom: bytes, symbols, stats=None, bag=None, party=None,
-                 grew=None, money=None, moves=None, cursor=None):
+                 grew=None, money=None, moves=None, cursor=None, box=None):
         self.video, self.read, self.stats, self.rom, self.symbols = video, read, stats, rom, symbols
         self.bag, self.party, self.grew, self.money = bag, party, grew, money
+        # box(frame): the text box is the PC's over the items in its box --
+        # a list it shows is not the bag (1,177,512).
+        self.box = box
         self.moneys: list[int] = []
         self.moves, self.movesets = moves, []
         self.cursor, self.cursors = cursor, []
@@ -545,6 +548,7 @@ class Shown:
         self.windows: list[dict] = []
         self.bags: list[list] = []
         self.later: list[list] = []             # bag lists past AFTER, BAG_AFTER at most
+        self.boxed: list[list] = []             # the PC box's lists near the loss
         self.menus: list[list] = []
         self.texts: list[tuple] = []
         self.grown: list[tuple] = []            # (name, level, window) shown together
@@ -558,6 +562,7 @@ class Shown:
         self.moneys, self.movesets, self.cursors, self.later = [], [], [], []
         previous = {"box": None, "window": None, "bag": None, "menu": None, "grew": None,
                     "money": None, "moves": None, "cursor": None}
+        boxed = []                  # lists shown under the PC's box prompt
         for v in range(max(lost - self.BEFORE, 0), min(lost + self.AFTER, len(self.video)),
                        self.STEP):
             try:
@@ -578,24 +583,35 @@ class Shown:
                 if stable[kind] is not None and (not kept or kept[-1] != got):
                     kept.append(got)
                 previous[kind] = got
+            if (self.box is not None and previous["bag"] is not None and self.box(frame)
+                    and (not boxed or boxed[-1] != previous["bag"])):
+                boxed.append(previous["bag"])
             if stable["window"] and stable["grew"]:
                 together = (*stable["grew"], stable["window"])
                 if together not in self.grown:
                     self.grown.append(together)
+        # The box's list, where the prompt is blank too: not the bag. The
+        # box's, written to the box (only those near the loss).
+        self.bags = [got for got in self.bags if got not in boxed]
+        self.boxed = list(boxed)
         if self.bag is None or self.bags:
             return
         last = None
         end = len(self.video)
         for v in range(min(lost + self.AFTER, end), min(lost + self.BAG_AFTER, end), self.STEP):
             try:
-                got = self.bag(self.video[v])
+                frame = self.video[v]
+                got = self.bag(frame)
             except IndexError:
                 continue
+            if got is not None and self.box is not None and self.box(frame):
+                boxed.append(got)       # filtered out below, not written
             if got is not None and got == last and (not self.later or self.later[-1] != got):
                 self.later.append(got)
             elif got is None and self.later and last is None:
                 break                   # the list closed: the first one is enough
             last = got
+        self.later = [got for got in self.later if got not in boxed]
 
     def __call__(self, memory) -> tuple:
         from poke.party import bag_writes, money_writes, moves_writes
@@ -611,6 +627,8 @@ class Shown:
         saved = self.symbols["wPartyAndBillsPCSavedMenuItem"][1]
         if self.cursors and int(memory[saved]) != self.cursors[0]:
             writes += [(saved, self.cursors[0])]
+        if self.boxed:
+            writes += bag_writes(memory, self.rom, self.symbols, self._bag(self.boxed), box=True)
         if self.bags:
             bag = bag_writes(memory, self.rom, self.symbols, self._bag())
             writes += bag + self._scroll(_After(memory, bag))
@@ -3599,8 +3617,10 @@ def main() -> None:
     if Shown in tiers:
         from poke.screen_text import font
         from poke.party import items_by_name
+        from poke.screen_text import read_row
         from poke.screens import (bag_screen, battle_hud, battle_moves, level_up_stats,
-                                  level_up_text, money_box, party_cursor, party_screen)
+                                  level_up_text, money_box, party_cursor, party_screen,
+                                  pc_box_prompt)
         from poke.symbols import load as load_symbols
         from scripts.sync_opening import text_classes
 
@@ -3617,7 +3637,9 @@ def main() -> None:
                       grew=lambda frame: level_up_text(frame, classes, glyphs),
                       money=lambda frame: money_box(frame, classes, glyphs),
                       moves=lambda frame: battle_moves(frame, classes, glyphs),
-                      cursor=lambda frame: party_cursor(frame, classes, glyphs))
+                      cursor=lambda frame: party_cursor(frame, classes, glyphs),
+                      box=lambda frame: pc_box_prompt([read_row(frame, classes, glyphs, row)
+                                                       for row in (14, 16)]))
         tiers = tuple(shown if tier is Shown else tier for tier in tiers)
     judge_from = first_frame + (0 if args.anchor_state else args.settle)
     fresh_envs = []

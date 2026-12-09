@@ -4441,6 +4441,75 @@ def test_the_shown_tier_writes_where_the_bags_list_opens_scrolled_to():
     assert dict((a, v) for a, (v,) in shown(memory)) == {scroll: 1}
 
 
+def test_the_shown_tier_does_not_take_the_pcs_item_box_for_the_bag():
+    # 1,177,512: the video's PC lists the items in its box -- "What do you
+    # want to withdraw?" -- TM46, HELIX FOSSIL, OLD AMBER, GOOD ROD; and the
+    # same list on the frames the prompt is blank between (1,178,140). The
+    # tier wrote it as the bag: the emulator's full at 20, OLD AMBER (the
+    # one withdrawn) not in it, and "Your pack is crammed full!" at
+    # 1,183,999 where the video's player got TM35. A list the box prompt
+    # shows is the box's, not the bag's: where it shows blank, too. The
+    # bag a DEPOSIT lists is still the bag.
+    from pathlib import Path
+
+    from poke.party import items_by_name
+    from poke.symbols import load
+    from scripts.repair_labels import Shown
+
+    rom_path = Path("pokeyellow.gbc")
+    if not rom_path.exists():
+        pytest.skip("needs the ROM")
+    rom, symbols = rom_path.read_bytes(), load()
+    ids = items_by_name(rom, symbols)
+    boxed = [("TM46", 1), ("HELIX FOSSIL", 1), ("OLD AMBER", 1), ("GOOD ROD", 1)]
+    held = [("POTION", 5), ("TOWN MAP", 1)]
+    count, at = symbols["wNumBagItems"][1], symbols["wBagItems"][1]
+
+    def bag_memory():
+        memory = np.zeros(0x10000, np.uint8)
+        memory[count] = len(held)
+        for i, (name, q) in enumerate(held):
+            memory[at + 2 * i:at + 2 * i + 2] = (ids[name], q)
+        memory[at + 2 * len(held)] = 0xFF
+        return memory
+
+    screens = {"withdraw": boxed, "blank": boxed, "deposit": [("POTION", 5), ("REPEL", 2)]}
+    video = [None] * 50 + ["blank"] * 10 + ["withdraw"] * 10 + ["blank"] * 10 + [None] * 10
+    shown = Shown(video, lambda f: None, rom, symbols, bag=lambda f: screens.get(f),
+                  box=lambda f: f == "withdraw")
+    shown.look(60)
+    # The box's list goes to the box: the bag as it was.
+    writes = dict((a, v) for a, (v,) in shown(bag_memory()))
+    box_count, box_at = symbols["wNumBoxItems"][1], symbols["wBoxItems"][1]
+    assert not any(at <= a < at + 41 or a == count for a in writes), writes
+    assert writes[box_count] == 4 and writes[box_at + 4] == ids["OLD AMBER"]
+    # Long after the loss, the bag left as it is.
+    video = [None] * 1260 + ["withdraw"] * 10 + ["blank"] * 10 + [None] * 10
+    shown = Shown(video, lambda f: None, rom, symbols, bag=lambda f: screens.get(f),
+                  box=lambda f: f == "withdraw")
+    shown.look(60)
+    assert shown(bag_memory()) == ()
+    # A DEPOSIT's list, no box prompt: the bag.
+    video = [None] * 50 + ["withdraw"] * 10 + ["deposit"] * 10 + [None] * 10
+    shown = Shown(video, lambda f: None, rom, symbols, bag=lambda f: screens.get(f),
+                  box=lambda f: f == "withdraw")
+    shown.look(60)
+    writes = dict((a, v) for a, (v,) in shown(bag_memory()))
+    assert writes[at + 2] == ids["REPEL"] and writes[at + 3] == 2
+    assert writes[symbols["wNumBoxItems"][1]] == 4
+
+
+def test_the_pc_box_prompt_reads_from_the_text_box():
+    from poke.screens import pc_box_prompt
+
+    assert pc_box_prompt(["What do you want", "to withdraw?"])
+    assert pc_box_prompt(["Withdrew", "OLD AMBER."])
+    assert pc_box_prompt(["What do you want", "to toss?"])
+    assert not pc_box_prompt(["What do you want", "to deposit?"])
+    assert not pc_box_prompt(["Is it OK to toss", "POTION?"])
+    assert not pc_box_prompt(["", ""])
+
+
 class _OnsetWall(_HiddenWall):
     """70,174 in Viridian's nickname house: the NPCs walked off on draws
     made just after the player came in, 900 frames before one stood in the

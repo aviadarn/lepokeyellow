@@ -162,6 +162,16 @@ def money_box(frame: np.ndarray, classes: np.ndarray, glyphs: np.ndarray) -> int
     return int(amount.group(1)) if amount else None
 
 
+def pc_box_prompt(lines: list[str]) -> bool:
+    """Whether the text box's lines are the PC's over the items in its box:
+    "What do you want to withdraw?", "Withdrew <item>." or "What do you
+    want to toss?" -- the list over them is the box's, not the bag's
+    (1,177,512). DEPOSIT's prompt lists the bag; a bag's TOSS asks "Is it
+    OK to toss <item>?"."""
+    text = " ".join(line.strip("? ") for line in lines)
+    return re.search(r"want to withdraw|\bWithdrew\b|want to toss", text) is not None
+
+
 def bag_screen(frame: np.ndarray, classes: np.ndarray, glyphs: np.ndarray,
                ended: bool = False) -> list[tuple[str, int]] | None:
     """(name, quantity) per item listed in the bag's menu, top to bottom down

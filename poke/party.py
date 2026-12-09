@@ -217,7 +217,7 @@ def deposit_writes(memory, symbols, keep: int) -> list[tuple[int, int]]:
 
 
 def bag_writes(memory, rom: bytes, symbols, items: list[tuple[str, int]],
-               always: bool = False) -> list[tuple[int, int]]:
+               always: bool = False, box: bool = False) -> list[tuple[int, int]]:
     """[(address, value)] that put `items` ((name, quantity), as
     `poke.screens.bag_screen` reads them) first in the bag, in order, then
     whatever else it held; none where the bag starts with them already
@@ -225,10 +225,16 @@ def bag_writes(memory, rom: bytes, symbols, items: list[tuple[str, int]],
     down -- a list scrolled down it (414,600) -- only the quantities that
     differ. Where they end with ("CANCEL", 0), the list's end shown, the
     bag holds nothing after them (666,054): what it held above them, where
-    it holds them (or the most of the first of them), kept."""
+    it holds them (or the most of the first of them), kept. With `box`, the
+    PC's item box (50 at most) the same way: a list its WITHDRAW shows
+    (1,177,512)."""
     ids = items_by_name(rom, symbols)
-    count, at = symbols["wNumBagItems"][1], symbols["wBagItems"][1]
-    held = [(int(memory[at + 2 * i]), int(memory[at + 2 * i + 1])) for i in range(int(memory[count]))]
+    if box:
+        count, at, room = symbols["wNumBoxItems"][1], symbols["wBoxItems"][1], 50
+    else:
+        count, at, room = symbols["wNumBagItems"][1], symbols["wBagItems"][1], 20
+    held = [(int(memory[at + 2 * i]), int(memory[at + 2 * i + 1]))
+            for i in range(min(int(memory[count]), room))]
     ended = bool(items) and items[-1][0] == "CANCEL"
     shown = [(ids[n], q) for n, q in items if n in ids]
     if ended and shown:
@@ -239,7 +245,7 @@ def bag_writes(memory, rom: bytes, symbols, items: list[tuple[str, int]],
         above = next((held[:k] for j in range(len(shown), 0, -1)
                       for k in range(len(held) - j + 1)
                       if [item for item, _ in held[k:k + j]] == kinds[:j]), [])
-        bag = (above + shown)[:20]
+        bag = (above + shown)[:room]
         if bag == held and not always:
             return []
         out = [(at + 2 * i + k, value) for i, pair in enumerate(bag) for k, value in enumerate(pair)]
@@ -252,7 +258,7 @@ def bag_writes(memory, rom: bytes, symbols, items: list[tuple[str, int]],
             return [(at + 2 * (k + j) + 1, q) for j, (_, q) in enumerate(shown)
                     if held[k + j][1] != q]
     rest = [(item, q) for item, q in held if item not in {i for i, _ in shown}]
-    bag = (shown + rest)[:20]
+    bag = (shown + rest)[:room]
     out = [(at + 2 * i + k, value) for i, pair in enumerate(bag) for k, value in enumerate(pair)]
     return out + [(at + 2 * len(bag), 0xFF), (count, len(bag))]
 
