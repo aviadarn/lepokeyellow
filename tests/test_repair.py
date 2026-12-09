@@ -3977,6 +3977,50 @@ def test_a_side_effects_draw_is_written_with_the_turns_move_draw_on_top():
     assert "@250" in edits[0]["edit"] and "@50" in edits[0]["edit"]
 
 
+class _DisableWall(_HiddenWall):
+    """1,190,216: GRIMER's DISABLE, drawn at 350 (the slot from hRandomAdd),
+    disabled the video's WATER GUN (slot 1), the emulator's SURF (slot 0);
+    it shows from 600, 250 frames on. Damage was worked out from 300; the
+    turn's own draw, at 100, came more than DRAW_SPAN frames before it."""
+
+    def step(self):
+        from scripts.sync_opening import TEXT_LIMIT
+
+        v = self.e
+        if v not in (100, 350):
+            self.memory[0xFFD3] = 0
+        for address, value in self.writes.get(v, ()):
+            self.memory[address] = value
+        if v in (100, 350):
+            self.drawn.append(v)
+        if v == 300:
+            self.memory[0xD0D7] = 18
+        if v == 350:
+            self.memory[0xD06C] = (self.memory[0xFFD3] & 3) << 4 | 3
+        self.e += 1
+        stuck = v >= 600 and self.memory[0xD06C] >> 4 != 1
+        return v, 1.0, TEXT_LIMIT if stuck else 0
+
+
+def test_the_move_a_disable_drew_is_written_where_the_turn_drew_nothing_near():
+    import scripts.repair_labels as rl
+
+    n = 1200
+    wall = _DisableWall()
+    wall.drawn = []
+    search = rl.Search(wall, (0, {0xFFD8: 0, 0xD084: 0, 0xFFD3: 0, 0xD0D7: 0, 0xD06C: 0,
+                                  0xD071: 0}), n)
+    masks = np.zeros(n, np.int64)
+    lost = search.base(masks, 0)
+    assert lost == 600 and {100, 350} <= search.draws and 300 in search.worked
+    _, lost, edits = rl.repair(search, masks, _held(n), np.zeros((n, 8), np.float32), lost, n,
+                               max_edits=5, max_backtracks=0, max_window=300,
+                               tiers=(((0xFFD3, range(256)), (0xFFD4, range(256))),),
+                               sweep=lambda *a, **k: [], stuck_budget=600)
+    assert lost == n
+    assert "@350" in edits[0]["edit"]
+
+
 class _WildSlotWall(_HiddenWall):
     """736,202: a wild GASTLY at L25 in the video, L23 in the emulator.
     The step's draw at 50 met it (hRandomAdd) and picked its slot, the level

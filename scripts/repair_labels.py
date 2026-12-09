@@ -890,6 +890,10 @@ OUTCOME, KINDS, SPRITES = 12, 6, range(0xC100, 0xC300)
 # wBattleMonStatus, w(Player|Enemy)BattleStatus1-3 (219,161: THUNDERSHOCK's
 # paralysis, the sprites the same either way).
 STATUSES = (0xCFE8, 0xD017, 0xD061, 0xD062, 0xD063, 0xD066, 0xD067, 0xD068)
+# A side effect leaves one of them, or a disabled move: DISABLE's slot is
+# drawn after the turn's damage (1,190,216: GRIMER's DISABLE took the video's
+# WATER GUN, the emulator's SURF).
+SIDE_EFFECTS = STATUSES + DISABLE
 # A kind that plays no further is also tried with the press that made its
 # draw (one starting on the draw's frame, or the frame before) moved by every
 # frame up to LEAD each way, the number the draw read kept on it (DRAW): the
@@ -2332,9 +2336,9 @@ def side_effects(search: Search, masks: np.ndarray, lost: int, limit: int, value
                  workers: int = 4, sweep=None) -> Candidate | None:
     """hRandomAdd written at each draw of `after` (a move's side effect,
     drawn after its damage), one value for each status it can leave other
-    than the recorded path's (STATUSES, OUTCOME frames on); where that alone
-    plays short of MARGIN, hRandomAdd at the draws `drew` (the turn's, as it
-    began) on top of it. Nearest the loss first."""
+    than the recorded path's (SIDE_EFFECTS, OUTCOME frames on); where that
+    alone plays short of MARGIN, hRandomAdd at the draws `drew` (the turn's,
+    as it began, if any) on top of it. Nearest the loss first."""
     cap = min(search.limit, lost + HORIZON)
     rep = search.rep
     add = RANDOM_BYTES[0]
@@ -2345,7 +2349,7 @@ def side_effects(search: Search, masks: np.ndarray, lost: int, limit: int, value
         while rep.e + rep.offset < at + OUTCOME:
             rep.step()
         memory = getattr(rep, "pyboy", rep).memory
-        return tuple(_read(memory, a) for a in STATUSES)
+        return tuple(_read(memory, a) for a in SIDE_EFFECTS)
 
     for at in after:
         if search.out_of_time():
@@ -2367,6 +2371,9 @@ def side_effects(search: Search, masks: np.ndarray, lost: int, limit: int, value
                 found = Candidate(what, masks=masks, first=at, prior=0.0, reach=reach)
                 found.writes = writes
                 return found
+            leads = tuple(lost - d for d in drew if d < at)
+            if not leads:
+                continue
             prefix = what + " + "
             skip = frozenset(e[len(prefix):] for e in exclude if e.startswith(prefix))
             saved = search.writes
@@ -2374,7 +2381,7 @@ def side_effects(search: Search, masks: np.ndarray, lost: int, limit: int, value
             try:
                 found = resync(search, masks, lost, limit, (((add, values),),), skip, avoid,
                                workers, sweep, None, small=True, later=[],
-                               leads=tuple(lost - d for d in drew if d < at))
+                               leads=leads)
             finally:
                 search.writes = saved
             if found is not None:
@@ -2993,12 +3000,16 @@ def repair(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.nd
                                leads=tuple(at - d for d in drew))
                 if found is not None or search.out_of_time():
                     return found
+            if adds and starts:
                 # ... and the draws after that turn's damage, where a side
                 # effect was drawn: each status they can leave written, and
                 # on each the turn's draws again (1,094,116: THUNDERBOLT
                 # paralyzed HYPNO on the draw 262 frames after the move was
                 # drawn, HYPNO's CONFUSION the video's HEADBUTT; both show
                 # on one frame, so a write at either alone plays no further).
+                # Where the turn drew nothing near its start too: GRIMER's
+                # DISABLE at 1,190,216, its draw 50 frames after the damage,
+                # the turn's own 327 before it.
                 after = sorted((d for d in search.draws if starts[0] < d < at), reverse=True)[:DRAWS]
                 if after:
                     found = side_effects(search, m, at, limit, adds[0], after, drew, exclude,
