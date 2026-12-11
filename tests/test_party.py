@@ -450,6 +450,59 @@ def test_a_full_box_takes_no_more_deposits():
     assert memory[symbols["wBoxCount"][1]] == 20 and memory[symbols["wPartyCount"][1]] == 1
 
 
+@pytest.mark.skipif(not ROM.exists(), reason="needs the ROM")
+def test_a_withdraw_moves_a_box_member_to_the_party_as_the_pc_does():
+    # 1,319,080: the video's party menu lists ARTICUNO where the emulator's
+    # party has PIDGEOT and the box ARTICUNO -- the video swapped them at a
+    # PC in a cut. The PC's WITHDRAW (`_MoveMon`) appends the box member to
+    # the party: its 33 bytes, its level the box level, its stats from its
+    # DVs and stat exp; the box closes up behind it.
+    from poke.party import MON_BYTES, NAME_BYTES, _base, _stat, species_by_name, withdraw_writes
+    from poke.symbols import load
+
+    rom, symbols = ROM.read_bytes(), load()
+    ids = species_by_name(rom, symbols)
+    species, mon = symbols["wPartySpecies"][1], symbols["wPartyMon1"][1]
+    nicks = symbols["wPartyMonNicks"][1]
+    box_count, box_species = symbols["wBoxCount"][1], symbols["wBoxSpecies"][1]
+    box_mon, box_ot, box_nicks = (symbols[n][1] for n in ("wBoxMon1", "wBoxMonOT", "wBoxMonNicks"))
+    memory = np.zeros(0x10000, np.uint8)
+    memory[symbols["wPartyCount"][1]] = 1
+    memory[species:species + 2] = (ids["PIKACHU"], 0xFF)
+    boxed = [ids["ONIX"], ids["ARTICUNO"], ids["LAPRAS"]]
+    memory[box_count], memory[box_species:box_species + 4] = 3, boxed + [0xFF]
+    for k, s in enumerate(boxed):
+        at = box_mon + 33 * k
+        memory[at:at + 33] = np.arange(33) + 60 * k
+        memory[at] = s
+        memory[at + 1:at + 3] = (0, 140 + k)                      # HP
+        memory[at + 3] = 50                                       # box level
+        memory[at + 17:at + 27] = 0                               # no stat exp
+        memory[at + 27:at + 29] = (0xAB, 0xCD)                    # DVs
+        memory[box_ot + NAME_BYTES * k:box_ot + NAME_BYTES * (k + 1)] = 0x90 + k
+        memory[box_nicks + NAME_BYTES * k:box_nicks + NAME_BYTES * (k + 1)] = 0x80 + k
+    before = memory.copy()
+    writes = withdraw_writes(memory, rom, symbols, 1)
+    assert all(int(before[a]) != v for a, v in writes)         # only what changes
+    for a, v in writes:
+        memory[a] = v
+    assert memory[symbols["wPartyCount"][1]] == 2
+    assert memory[species:species + 3].tolist() == [ids["PIKACHU"], ids["ARTICUNO"], 0xFF]
+    got = memory[mon + MON_BYTES:mon + 2 * MON_BYTES]
+    assert got[:33].tolist() == before[box_mon + 33:box_mon + 66].tolist()
+    base = _base(rom, symbols, ids["ARTICUNO"])
+    dvs = (0xA, 0xB, 0xC, 0xD)
+    hp_dv = sum((dv & 1) << (3 - k) for k, dv in enumerate(dvs))
+    assert got[33] == 50 and (int(got[34]) << 8 | int(got[35])) == _stat(base[1], hp_dv, 0, 50, hp=True)
+    for k in range(4):
+        assert (int(got[36 + 2 * k]) << 8 | int(got[37 + 2 * k])) == _stat(base[2 + k], dvs[k], 0, 50)
+    assert memory[nicks + NAME_BYTES] == 0x81 and memory[symbols["wPartyMonOT"][1] + NAME_BYTES] == 0x91
+    assert memory[box_count] == 2
+    assert memory[box_species:box_species + 3].tolist() == [ids["ONIX"], ids["LAPRAS"], 0xFF]
+    assert memory[box_mon + 33:box_mon + 66].tolist() == before[box_mon + 66:box_mon + 99].tolist()
+    assert memory[box_ot + NAME_BYTES] == 0x92 and memory[box_nicks + NAME_BYTES] == 0x82
+
+
 def test_money_a_box_shows_is_written_in_bcd():
     from poke.party import money_writes
     from poke.symbols import load

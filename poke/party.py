@@ -216,6 +216,45 @@ def deposit_writes(memory, symbols, keep: int) -> list[tuple[int, int]]:
     return [(address, value) for address, value in dict(out).items() if int(memory[address]) != value]
 
 
+def withdraw_writes(memory, rom: bytes, symbols, j: int) -> list[tuple[int, int]]:
+    """[(address, value)] that move member `j` of the current box to the
+    party's end as the PC's WITHDRAW does (`_MoveMon`): its 33 bytes, its
+    level the box level, its max HP and stats from its DVs and stat exp,
+    its OT name and nickname; the box closes up behind it. None where the
+    party is full or the box has no member `j`. Only bytes that change."""
+    count_at, species_at = symbols["wPartyCount"][1], symbols["wPartySpecies"][1]
+    box_at, box_species = symbols["wBoxCount"][1], symbols["wBoxSpecies"][1]
+    count, box = int(memory[count_at]), min(int(memory[box_at]), MONS_PER_BOX)
+    if count >= 6 or j >= box:
+        return []
+    boxed = symbols["wBoxMon1"][1] + BOX_MON_BYTES * j
+    mon = symbols["wPartyMon1"][1] + MON_BYTES * count
+    out = [(mon + i, int(memory[boxed + i])) for i in range(BOX_MON_BYTES)]
+    level, base = int(memory[boxed + 3]), _base(rom, symbols, int(memory[boxed]))
+    word = lambda at: int(memory[at]) << 8 | int(memory[at + 1])     # noqa: E731
+    dvs = (int(memory[boxed + 27]) >> 4, int(memory[boxed + 27]) & 15,
+           int(memory[boxed + 28]) >> 4, int(memory[boxed + 28]) & 15)
+    hp_dv = sum((dv & 1) << (3 - k) for k, dv in enumerate(dvs))
+    stats = [_stat(base[1], hp_dv, word(boxed + 17), level, hp=True)]
+    stats += [_stat(base[2 + k], dvs[k], word(boxed + 19 + 2 * k), level) for k in range(4)]
+    out.append((mon + 33, level))
+    for k, value in enumerate(stats):
+        out += [(mon + 34 + 2 * k, value >> 8), (mon + 35 + 2 * k, value & 255)]
+    for party, boxed_names in (("wPartyMonOT", "wBoxMonOT"), ("wPartyMonNicks", "wBoxMonNicks")):
+        out += [(symbols[party][1] + NAME_BYTES * count + i,
+                 int(memory[symbols[boxed_names][1] + NAME_BYTES * j + i])) for i in range(NAME_BYTES)]
+    out += [(species_at + count, int(memory[box_species + j])), (species_at + count + 1, 0xFF),
+            (count_at, count + 1)]
+    for k in range(j, box - 1):                     # the box closes up
+        for name, size in (("wBoxMon1", BOX_MON_BYTES), ("wBoxMonOT", NAME_BYTES),
+                           ("wBoxMonNicks", NAME_BYTES)):
+            start = symbols[name][1]
+            out += [(start + size * k + i, int(memory[start + size * (k + 1) + i])) for i in range(size)]
+        out.append((box_species + k, int(memory[box_species + k + 1])))
+    out += [(box_species + box - 1, 0xFF), (box_at, box - 1)]
+    return [(address, value) for address, value in dict(out).items() if int(memory[address]) != value]
+
+
 def bag_writes(memory, rom: bytes, symbols, items: list[tuple[str, int]],
                always: bool = False, box: bool = False) -> list[tuple[int, int]]:
     """[(address, value)] that put `items` ((name, quantity), as

@@ -669,8 +669,9 @@ class Shown:
         # emulator's at :L8).
         from collections import Counter
 
-        from poke.party import (MON_BYTES, deposit_writes, evolutions, evolve_writes, level_writes,
-                                species_by_name, species_name, switch_writes)
+        from poke.party import (MON_BYTES, MONS_PER_BOX, STATUS, deposit_writes, evolutions, evolve_writes,
+                                level_writes, species_by_name, species_name, switch_writes,
+                                withdraw_writes)
 
         if not self.menus:
             return []
@@ -705,6 +706,26 @@ class Shown:
                     switched, memory = switched + writes, _After(memory, writes)
                     nicks = self._nicks(memory)
                     break
+        # 1,319,080: ARTICUNO in the menu where the emulator's party has
+        # PIDGEOT and its box ARTICUNO -- the video swapped them at a PC in
+        # a cut. A member the menu leaves out goes to the box, as DEPOSIT
+        # does, and the box's member the menu lists comes to the party, as
+        # WITHDRAW does (the member a battle has out stays).
+        for name in (Counter(wanted) - Counter(nicks)).elements():
+            spare = Counter(nicks) - Counter(wanted)
+            left = [k for k, nick in enumerate(nicks) if spare[nick] and not (fixed and k == sent)]
+            boxed = self._boxed(memory)
+            last = len(nicks) - 1
+            if (not left or name not in boxed or len(boxed) >= MONS_PER_BOX
+                    or (fixed and sent == last)):
+                continue
+            writes = switch_writes(memory, self.symbols, left[-1], last) if left[-1] != last else []
+            switched, memory = switched + writes, _After(memory, writes)
+            writes = deposit_writes(memory, self.symbols, last)
+            switched, memory = switched + writes, _After(memory, writes)
+            writes = withdraw_writes(memory, self.rom, self.symbols, boxed.index(name))
+            switched, memory = switched + writes, _After(memory, writes)
+            nicks = self._nicks(memory)
         if (wanted and not Counter(wanted) - Counter(nicks)
                 and not (fixed and (sent >= len(wanted) or wanted[sent] != nicks[sent]))):
             for k, name in enumerate(wanted):
@@ -720,6 +741,15 @@ class Shown:
             at = mon + MON_BYTES * k
             held = (int(memory[at + 33]), int(memory[at + 1]) << 8 | int(memory[at + 2]),
                     int(memory[at + 34]) << 8 | int(memory[at + 35]))
+            # 1,319,080: ARTICUNO withdrawn PAR (a box keeps the status it
+            # was caught with) where the menu lists none -- healed in a cut.
+            # A menu with HP lists the status; the member a battle has out
+            # keeps the battle's.
+            if name == shown["name"] and shown["hp"] is not None and not (fixed and k == sent):
+                status = int(memory[at + 4])
+                want = STATUS.get(shown["status"] or "", 0)
+                if (STATUS["SLP"] if status & STATUS["SLP"] else status & ~STATUS["SLP"]) != want:
+                    out.append((at + 4, want))
             # 255,082: PIKACHU :L21 in the menu after the battle the video
             # shows it grow to :L21 in. The game makes that level-up.
             if (name, shown["level"]) in self.texts and held[0] == shown["level"] - 1:
@@ -759,6 +789,13 @@ class Shown:
         nicks = self.symbols["wPartyMonNicks"][1]
         return [_decode(bytes(int(memory[nicks + NAME_BYTES * k + i]) for i in range(NAME_BYTES)))
                 for k in range(min(int(memory[self.symbols["wPartyCount"][1]]), 6))]
+
+    def _boxed(self, memory) -> list[str]:
+        from poke.party import MONS_PER_BOX, NAME_BYTES, _decode
+
+        nicks = self.symbols["wBoxMonNicks"][1]
+        return [_decode(bytes(int(memory[nicks + NAME_BYTES * k + i]) for i in range(NAME_BYTES)))
+                for k in range(min(int(memory[self.symbols["wBoxCount"][1]]), MONS_PER_BOX))]
 
     def _named(self, memory, name: str) -> list[int]:
         return [k for k, nick in enumerate(self._nicks(memory)) if nick == name]

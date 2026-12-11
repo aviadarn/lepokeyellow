@@ -5430,6 +5430,70 @@ def test_the_shown_tier_deposits_the_members_a_party_menu_leaves_out():
     assert shown(memory) == ()                                          # the emulator agrees now
 
 
+def test_the_shown_tier_swaps_a_member_for_the_box_one_a_party_menu_lists():
+    # 1,319,080, the rival on Route 22: "Bring out which POKeMON?" lists
+    # VENUSAUR, NIDOQUEEN, PIKACHU and ARTICUNO where the emulator's party
+    # has PIDGEOT and its box ARTICUNO -- the video swapped them at a PC in
+    # a cut. PIDGEOT goes to the box, ARTICUNO comes to the party, and the
+    # menu's order follows; VENUSAUR, out in the battle, stays first.
+    from pathlib import Path
+
+    from poke.party import BOX_MON_BYTES, MON_BYTES, NAME_BYTES, _encode
+    from poke.symbols import load
+
+    rom_path = Path("pokeyellow.gbc")
+    if not rom_path.exists():
+        pytest.skip("needs the ROM")
+    rom, symbols = rom_path.read_bytes(), load()
+    memory, ids = _party_memory(rom, symbols, [
+        ("VENUSAUR", 40, 126, 126), ("PIKACHU", 41, 94, 94), ("PIDGEOT", 38, 122, 122),
+        ("NIDOQUEEN", 41, 142, 142)])
+    box, box_mon = symbols["wBoxSpecies"][1], symbols["wBoxMon1"][1]
+    memory[symbols["wBoxCount"][1]] = 2
+    memory[box:box + 3] = (ids["ONIX"], ids["ARTICUNO"], 0xFF)
+    for k, name in enumerate(("ONIX", "ARTICUNO")):
+        at = box_mon + BOX_MON_BYTES * k
+        memory[at], memory[at + 1:at + 5] = ids[name], (0, 150, 50, 0x40)    # caught paralysed
+        at = symbols["wBoxMonNicks"][1] + NAME_BYTES * k
+        memory[at:at + NAME_BYTES] = list(_encode(name))
+    shown = _menu_lists(rom, symbols, [("VENUSAUR", 40, 126, 126), ("NIDOQUEEN", 41, 142, 142),
+                                       ("PIKACHU", 41, 94, 94), ("ARTICUNO", 50, 150, 150)])
+    for a, (v,) in shown(memory):
+        memory[a] = v
+    species = symbols["wPartySpecies"][1]
+    assert memory[symbols["wPartyCount"][1]] == 4
+    assert memory[species:species + 5].tolist() == [ids[n] for n in ("VENUSAUR", "NIDOQUEEN", "PIKACHU",
+                                                                      "ARTICUNO")] + [0xFF]
+    assert memory[symbols["wBoxCount"][1]] == 2
+    assert memory[box:box + 3].tolist() == [ids["ONIX"], ids["PIDGEOT"], 0xFF]
+    assert memory[symbols["wPartyMon1"][1] + 3 * MON_BYTES + 4] == 0     # healed since: no PAR
+    assert shown(memory) == ()                                          # the emulator agrees now
+
+
+def test_the_shown_tier_gives_each_member_the_status_a_party_menu_lists():
+    # A menu with HP lists each member's status: PAR where the emulator's
+    # has none, none where it has PSN; the member a battle has out keeps
+    # the battle's.
+    from pathlib import Path
+
+    from poke.party import MON_BYTES
+    from poke.symbols import load
+
+    rom_path = Path("pokeyellow.gbc")
+    if not rom_path.exists():
+        pytest.skip("needs the ROM")
+    rom, symbols = rom_path.read_bytes(), load()
+    party = [("PIKACHU", 20, 42, 48), ("PIDGEY", 17, 43, 43), ("PARAS", 11, 31, 31)]
+    memory, ids = _party_memory(rom, symbols, party)
+    mon = symbols["wPartyMon1"][1]
+    memory[mon + 4], memory[mon + 2 * MON_BYTES + 4] = 0x10, 0x08       # out BRN; PARAS PSN
+    shown = _menu_lists(rom, symbols, party)
+    shown.menus[0][1]["status"] = "PAR"
+    for a, (v,) in shown(memory):
+        memory[a] = v
+    assert [int(memory[mon + MON_BYTES * k + 4]) for k in range(3)] == [0x10, 0x40, 0]
+
+
 def test_the_shown_tier_deposits_no_member_a_battle_has_out():
     # A menu that leaves out the member a battle has out is no deposit.
     from pathlib import Path
