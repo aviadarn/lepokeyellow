@@ -903,6 +903,99 @@ def test_an_npc_coming_into_view_is_placed_before_missed_steps_are_swept():
     assert search.swept == 0
 
 
+def test_strength_pushes_the_labels_cut_short_are_held_on_one_after_the_other():
+    # 1,338,944 in Victory Road: the video's player held RIGHT into a
+    # boulder with STRENGTH on and pushed it a tile; the labels let go as
+    # the step before it ended, so the emulator's stayed -- a boulder's
+    # patch, off the video's under the share's slack for 300 frames. Held
+    # on, it is pushed, and the next push (UP, read as a tap with an A,
+    # started a few frames late) then loses sync sooner; held on alone and
+    # sooner too, both play on.
+    from scripts.repair_labels import Search, repair
+
+    RIGHT = 1 << BUTTONS.index("right")
+    n = 1200
+
+    def first_done(masks):
+        return bool((masks[100:119] & RIGHT).all())
+
+    def second_done(masks):
+        # The video's UP from 397, a few frames before the labels' tap.
+        return bool((masks[397:407] & UP).all()) and not (masks[397:407] & A).any()
+
+    class Boulders(Search):
+        def pushes(self, masks, lo, lost):
+            out = [(111, BUTTONS.index("right"), 100)] if lo <= 111 < lost else []
+            if first_done(masks) and lo <= 403 < lost:
+                out.append((403, BUTTONS.index("up"), 400))     # the boulder moved in front
+            return out
+
+        def play(self, snapshot, masks, stop_at, record=False, writes=None, cost_from=None,
+                 rejoin_reach=None, **_):
+            late = bool((masks[400:407] & UP).all()) and not (masks[400:407] & A).any()
+            if first_done(masks) and (second_done(masks) or late):
+                reach = stop_at
+            elif first_done(masks):
+                reach = min(450, stop_at)            # sooner, the second push now in the way
+            else:
+                reach = min(500, stop_at)
+            near = 0.016                              # a boulder's patch off the video's
+            if first_done(masks):
+                # Pushed late, the walk after it a frame off: on, by luck.
+                near = 0.05 if late and not second_done(masks) else 0.0
+            if record:
+                self.base_cost = {v: near for v in range(0, reach)}
+            until = reach if rejoin_reach is None else min(reach, rejoin_reach)
+            self.last_before = sum(near for v in range(cost_from or 0, until))
+            self.last_cost = self.last_before
+            return reach
+
+    decoded = np.zeros(n, np.int64)
+    decoded[100:112] = RIGHT
+    decoded[400:404] = UP | A
+    search = Boulders(_FakeReplayer(), None, n)
+    assert search.base(decoded, 0) == 500
+    masks, lost, _ = repair(search, decoded, _held(n), np.zeros((n, 8), np.float32),
+                            500, n, max_edits=10, max_backtracks=1, depth=1)
+    assert lost == n
+    assert first_done(masks) and second_done(masks)
+
+
+def test_a_push_is_a_d_pad_run_that_leaves_the_player_facing_a_boulder_with_strength_on():
+    from scripts.repair_labels import (MOVEMENT_BYTE_2, PLAYER_FACING, PLAYER_X, PLAYER_Y,
+                                       SPRITE_MAP_X, SPRITE_MAP_Y, SPRITE_PICTURES, STRENGTH_FLAGS,
+                                       Search)
+
+    RIGHT = 1 << BUTTONS.index("right")
+
+    class Memory(_FakeReplayer):
+        def __init__(self, strength, boulder):
+            self.memory = np.zeros(0x10000, np.uint8)
+            self.memory[STRENGTH_FLAGS] = 0x79 if strength else 0x78
+            self.memory[PLAYER_FACING], self.memory[PLAYER_Y], self.memory[PLAYER_X] = 12, 16, 7
+            k = 5
+            self.memory[SPRITE_PICTURES + 16 * k] = 73
+            self.memory[SPRITE_MAP_Y + 16 * k], self.memory[SPRITE_MAP_X + 16 * k] = 20, 12
+            self.memory[MOVEMENT_BYTE_2 + 2 * (k - 1)] = 0x10 if boulder else 0x00
+
+        def frame(self):
+            return None
+
+        def load(self, snapshot):
+            self.e = 0
+
+        def step(self):
+            self.e += 1
+            return (self.e - 1, 1.0, 0)
+
+    masks = np.zeros(300, np.int64)
+    masks[100:112] = RIGHT
+    for strength, boulder, want in ((True, True, [(111, BUTTONS.index("right"), 100)]),
+                                    (False, True, []), (True, False, [])):
+        search = Search(Memory(strength, boulder), None, 300)
+        assert search.pushes(masks, 0, 300) == want
+
+
 def test_a_walk_among_moving_sprites_is_one_run():
     # 383,221: the Game Corner's slot machines and players animate, and a
     # walk's 2 px shift matched 0.955 of the screen, under scroll's 0.97;

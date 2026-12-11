@@ -225,6 +225,17 @@ RANDOM_MOVEMENTS, PIKACHU_SPRITE = (0xFE, 0xFF), 15     # WALK, STAY; PIKACHU_SP
 # 8) down and right, its map y and x (+ 4).
 SPRITE_IMAGE, SPRITE_HIDDEN = 0xC102, 0xFF
 SPRITE_PLACE = (0xC104, 0xC106, 0xC109, 0xC202, 0xC203, 0xC204, 0xC205)
+# STRENGTH's boulders (TryPushingBoulder): wStatusFlags1's bit for STRENGTH
+# on, the way the player faces (down, up, left, right: 0, 4, 8, 12) and its
+# map y and x, and a sprite's movement byte 2 (wMapSpriteData, two bytes a
+# sprite from the first after the player's) BOULDER_MOVEMENT_BYTE_2 for a boulder.
+STRENGTH_FLAGS, STRENGTH_ON = 0xD727, 0x01
+PLAYER_FACING, PLAYER_Y, PLAYER_X = 0xC109, 0xD360, 0xD361
+MOVEMENT_BYTE_2, BOULDER = 0xD4E3, 0x10
+SPRITE_MAP_Y, SPRITE_MAP_X = 0xC204, 0xC205
+# Each d-pad button: (bit, the way it faces the player, map y and x a step goes).
+D_PAD = {BUTTONS.index("up"): (4, -1, 0), BUTTONS.index("down"): (0, 1, 0),
+         BUTTONS.index("left"): (8, 0, -1), BUTTONS.index("right"): (12, 0, 1)}
 
 
 def NPC_DELAYS(memory) -> tuple:
@@ -1308,6 +1319,47 @@ class Search:
                     run = off.get(k)
                     off[k] = [run[0], v] if run and v - run[1] <= SCROLL_GAP else [v, v]
         return sorted((first, k) for k, (first, last) in off.items() if last >= lost - COST_SPAN)
+
+    def pushes(self, masks: np.ndarray, lo: int, lost: int) -> list[tuple[int, int, int]]:
+        """(last frame, button, first frame), first first: each run of a d-pad
+        button from `lo` to `lost` after which, within PUSH_SETTLE frames,
+        the d-pad let go, the player faces that way with STRENGTH on and a
+        boulder on the tile in front -- a push the labels may have cut
+        short. `masks` replayed from the last snapshot before `lo`."""
+        rep = self.rep
+        if not hasattr(rep, "frame"):
+            return []
+        rep.load(latest(self.snapshots, lo)[1])
+        rep.masks, rep.writes = masks, self.writes
+        memory = getattr(rep, "pyboy", rep).memory
+        found = []
+        while self._next() < lost:
+            out = rep.step()
+            if out is None:
+                continue
+            v = out[0]
+            if v >= lost:
+                break
+            if v < lo or int(masks[v]) & 0xF or not memory[STRENGTH_FLAGS] & STRENGTH_ON:
+                continue
+            for k, (face, dy, dx) in D_PAD.items():
+                ended = next((e for e in range(v - 1, max(v - PUSH_SETTLE, 0) - 1, -1)
+                              if int(masks[e]) & 0xF), None)
+                if ended is None or not int(masks[ended]) >> k & 1:
+                    continue
+                if memory[PLAYER_FACING] != face or any(e == ended for e, _, _ in found):
+                    continue
+                y, x = int(memory[PLAYER_Y]) + dy, int(memory[PLAYER_X]) + dx
+                if any(memory[SPRITE_PICTURES + 16 * j]
+                       and memory[MOVEMENT_BYTE_2 + 2 * (j - 1)] == BOULDER
+                       and (int(memory[SPRITE_MAP_Y + 16 * j]) - 4,
+                            int(memory[SPRITE_MAP_X + 16 * j]) - 4) == (y, x)
+                       for j in range(1, PIKACHU_SPRITE)):
+                    first = ended
+                    while first > 0 and int(masks[first - 1]) >> k & 1:
+                        first -= 1
+                    found.append((ended, k, first))
+        return sorted(found)
 
     def arrivals(self, masks: np.ndarray, lo: int, lost: int) -> list[tuple]:
         """(frame, slot, write frame, movement, place), the latest first: each
@@ -2593,6 +2645,98 @@ def stepped(search: Search, masks: np.ndarray, lost: int, limit: int, window: in
     return None
 
 
+PUSH_BACK = 600     # frames before a loss a STRENGTH push cut short is looked for in
+PUSH_SETTLE = 24    # frames after a d-pad run the player may still be stepping in
+PUSH_HOLDS = (8, 16, 32)    # frames a push's button is held on for
+PUSH_SOONER = (3, 6)        # ... and frames sooner it may start, alone
+PUSH_NEAR = 4       # pushes nearer the video that lose sooner, each followed by the next
+PUSH_DEPTH = 3      # pushes in a row at most
+
+
+def pushed(search: Search, masks: np.ndarray, lost: int, limit: int, window: int = 300,
+           exclude: frozenset = frozenset()) -> Candidate | None:
+    """A STRENGTH push the labels cut short (`Search.pushes`): its button
+    held on PUSH_HOLDS frames more, alone (the run's other buttons let go,
+    and started PUSH_SOONER frames sooner) or not. The furthest that plays
+    MARGIN past `lost`, no farther from the video before it than the
+    labels' (LUCKY) -- the nearest of those -- or None. At 1,338,944 in
+    Victory Road the video's player held RIGHT into a boulder and pushed
+    it; the labels let go as the step before ended, the emulator's boulder
+    stayed, a boulder's patch off the video's 300 frames under the share's
+    slack. Held on, it loses sooner: the next push (UP, read late as a tap
+    with an A) is now in the way -- so one nearer the video up to where it
+    loses (PUSH_NEAR, the most gained first) is followed by the next push,
+    PUSH_DEPTH in a row at most. Started at the labels' tap, the walk after
+    it is a frame off the video's, and plays on by luck; 5 frames sooner it
+    is the video's."""
+    found = _pushed(search, masks, lost, limit, window, exclude, PUSH_DEPTH, 0)
+    return found[0] if found else None
+
+
+def _pushed(search: Search, masks: np.ndarray, lost: int, limit: int, window: int,
+            exclude: frozenset, depth: int, after: int) -> list:
+    # Each that passes, the furthest first, then the nearest the video.
+    stop = min(limit, lost + HORIZON)
+    since = forgiven(search, lost, window)
+    cost_from = lost - COST_SPAN if since is None else min(lost - COST_SPAN, since)
+    before = sum(c for u, c in search.base_cost.items() if cost_from <= u < lost)
+    passed, near = [], []
+    for ended, k, first in search.pushes(masks, max(lost - PUSH_BACK, search.judge_from, after),
+                                         lost):
+        name = BUTTONS[k]
+        tries = [(hold, False, 0) for hold in PUSH_HOLDS]
+        tries += [(hold, True, sooner) for hold in PUSH_HOLDS for sooner in (0,) + PUSH_SOONER]
+        for hold, alone, sooner in tries:
+            if search.out_of_time():
+                return sorted(passed, key=lambda c: (-c.reach, c.before))
+            what = (f"push {name} {first}-{ended}+{hold}" + (" alone" if alone else "")
+                    + (f" {sooner} sooner" if sooner else ""))
+            if what in exclude:
+                continue
+            m = masks.copy()
+            end = ended + 1 + hold
+            m[ended + 1:end] = (m[ended + 1:end] & ~0xF) | 1 << k
+            at = first - sooner if alone else ended + 1
+            if alone:
+                m[at:end] = 1 << k
+            reach = search.reach(m, at, lost, stop, cost_from=cost_from)
+            if reach >= lost + MARGIN and search.last_before <= before + LUCKY:
+                c = Candidate(what, masks=m, first=at, reach=reach)
+                c.cost, c.before = search.last_cost, search.last_before
+                passed.append(c)
+            elif depth > 1 and ended < reach < lost + MARGIN and reach != lost:
+                # How far from the video up to where it loses, against the
+                # labels' over the same frames.
+                search.reach(m, at, reach, stop, cost_from=ended)
+                gain = sum(c for u, c in search.base_cost.items() if ended <= u < reach) \
+                    - search.last_before
+                if gain > LUCKY:
+                    p = Candidate(what, masks=m, first=at, reach=reach)
+                    p.cost, p.after = gain, end
+                    near.append(p)
+    if passed:
+        return sorted(passed, key=lambda c: (-c.reach, c.before))
+    out = []
+    for p in sorted(near, key=lambda c: -c.cost)[:PUSH_NEAR]:
+        if search.out_of_time():
+            break
+        start = search.base(p.masks, p.first)
+        found = _pushed(search, p.masks, start, limit, window, frozenset(), depth - 1, p.after)
+        search.base(masks, p.first)
+        for f in found[:PUSH_NEAR]:
+            if search.out_of_time() or f.reach < lost + MARGIN:
+                break
+            at = min(p.first, f.first)
+            reach = search.reach(f.masks, at, lost, stop, cost_from=cost_from)
+            if reach >= lost + MARGIN and search.last_before <= before + LUCKY:
+                both = Candidate(f"{p.what} + {f.what}", masks=f.masks, first=at, reach=reach)
+                both.cost, both.before = search.last_cost, search.last_before
+                out.append(both)
+        if out:
+            break
+    return sorted(out, key=lambda c: (-c.reach, c.before))
+
+
 ARRIVE_BACK = 600   # frames before a loss an NPC coming into view is looked for in
 ARRIVE_LEAD = 40    # frames before it shows its place is written, while it is hidden
 # A tile an NPC may have stepped to: (name, map y, map x, the way it then faces).
@@ -3234,6 +3378,13 @@ def repair(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.nd
                     found = written(m, at, past, exclude, avoid, few)
                     if found is not None or search.out_of_time():
                         return found
+                # A STRENGTH push the labels cut short, far back: a few replays,
+                # only where a boulder is in front of the player (1,338,944).
+                found = pushed(search, m, at, limit, window, exclude)
+                if found is not None and found.reach != avoid:
+                    return found
+                if search.out_of_time():
+                    return None
                 # A run of taps the IDM read as a hold of another button, before
                 # the resyncs: a replay a frame tried, where a sweep is thousands
                 # (372,194: DOWN down a bag's list, read as UP held).
