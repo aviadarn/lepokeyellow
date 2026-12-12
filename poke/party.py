@@ -296,10 +296,43 @@ def bag_writes(memory, rom: bytes, symbols, items: list[tuple[str, int]],
         if [item for item, _ in held[k:k + len(shown)]] == kinds:
             return [(at + 2 * (k + j) + 1, q) for j, (_, q) in enumerate(shown)
                     if held[k + j][1] != q]
-    rest = [(item, q) for item, q in held if item not in {i for i, _ in shown}]
+    # What it holds between two the list shows next to each other, held in
+    # that order, was put away in a cut (1,337,740: HM02 between SUPER REPEL
+    # and HYPER POTION, the video's list goes from one to the other): into
+    # the PC's item box, not moved below (1,359,509: a kind too many, no
+    # room for TM47). Where it holds any two of them the other way round,
+    # the list was reordered: nothing put away.
+    where = {item: k for k, (item, _) in enumerate(held)}
+    order = [where[item] for item in kinds if item in where]
+    away = []
+    if not box and order == sorted(order):
+        for (first, _), (then, _) in zip(shown, shown[1:]):
+            if first in where and then in where and where[first] < where[then]:
+                away += [pair for pair in held[where[first] + 1:where[then]]
+                         if pair[0] not in kinds and pair not in away]
+    rest = [(item, q) for item, q in held if item not in {i for i, _ in shown} and (item, q) not in away]
     bag = (shown + rest)[:room]
     out = [(at + 2 * i + k, value) for i, pair in enumerate(bag) for k, value in enumerate(pair)]
-    return out + [(at + 2 * len(bag), 0xFF), (count, len(bag))]
+    out += [(at + 2 * len(bag), 0xFF), (count, len(bag))]
+    if away:
+        out += _put_away(memory, symbols, away)
+    return out
+
+
+def _put_away(memory, symbols, items: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    """[(address, value)] that add `items` ((id, quantity)) to the PC's item
+    box (50 kinds at most), each onto its stack where it holds one."""
+    count, at = symbols["wNumBoxItems"][1], symbols["wBoxItems"][1]
+    stored = [[int(memory[at + 2 * i]), int(memory[at + 2 * i + 1])]
+              for i in range(min(int(memory[count]), 50))]
+    for item, q in items:
+        same = next((pair for pair in stored if pair[0] == item), None)
+        if same is not None:
+            same[1] = min(same[1] + q, 99)
+        elif len(stored) < 50:
+            stored.append([item, q])
+    out = [(at + 2 * i + k, value) for i, pair in enumerate(stored) for k, value in enumerate(pair)]
+    return out + [(at + 2 * len(stored), 0xFF), (count, len(stored))]
 
 
 def moves_writes(memory, rom: bytes, symbols, slot: int, names: list[str]

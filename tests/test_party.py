@@ -623,3 +623,64 @@ def test_a_bag_shown_scrolled_down_its_list_keeps_the_bags_order():
     # Shown with a quantity it does not hold, that slot's quantity only.
     assert bag_writes(memory, rom, symbols, [("TOWN MAP", 1), ("POKé BALL", 6)]) == [
         (at + 2 * 2 + 1, 6)]
+
+
+@pytest.mark.skipif(not ROM.exists(), reason="needs the ROM")
+def test_an_item_a_bag_list_skips_between_two_it_shows_was_put_away_in_the_pc():
+    # 1,337,740: after a cut (shopping, the PC), the video's bag lists
+    # SUPER REPEL then HYPER POTION x31; the emulator's held HM02 between
+    # them. Kept and moved below, the bag stayed a kind too full, and TM47
+    # found 22,000 frames on had no room (1,359,509). Put away: in the PC's
+    # item box, the bag closed up.
+    from poke.party import bag_writes, items_by_name
+    from poke.symbols import load
+
+    rom, symbols = ROM.read_bytes(), load()
+    ids = items_by_name(rom, symbols)
+    count, at = symbols["wNumBagItems"][1], symbols["wBagItems"][1]
+    boxed, box = symbols["wNumBoxItems"][1], symbols["wBoxItems"][1]
+    memory = np.zeros(0x10000, np.uint8)
+    held = [("BICYCLE", 1), ("SUPER POTION", 1), ("GREAT BALL", 7), ("REVIVE", 5),
+            ("SUPER REPEL", 2), ("HM02", 1), ("HYPER POTION", 16), ("POKé FLUTE", 1)]
+    memory[count] = len(held)
+    for i, (name, q) in enumerate(held):
+        memory[at + 2 * i:at + 2 * i + 2] = (ids[name], q)
+    memory[at + 2 * len(held)] = 0xFF
+    memory[boxed] = 1
+    memory[box:box + 3] = (ids["POTION"], 3, 0xFF)
+    shown = [("BICYCLE", 1), ("SUPER POTION", 1), ("GREAT BALL", 6), ("REVIVE", 11),
+             ("SUPER REPEL", 1), ("HYPER POTION", 31)]
+    for a, v in bag_writes(memory, rom, symbols, shown):
+        memory[a] = v
+    assert memory[count] == 7
+    assert memory[at:at + 15].tolist() == [
+        ids["BICYCLE"], 1, ids["SUPER POTION"], 1, ids["GREAT BALL"], 6, ids["REVIVE"], 11,
+        ids["SUPER REPEL"], 1, ids["HYPER POTION"], 31, ids["POKé FLUTE"], 1, 0xFF]
+    assert memory[boxed] == 2
+    assert memory[box:box + 5].tolist() == [ids["POTION"], 3, ids["HM02"], 1, 0xFF]
+    assert bag_writes(memory, rom, symbols, shown) == []
+
+
+@pytest.mark.skipif(not ROM.exists(), reason="needs the ROM")
+def test_an_item_between_two_a_list_shows_the_other_way_round_is_kept():
+    # The two shown in the order the emulator does not hold them: the list
+    # was reordered (SELECT), so what lies between them may be moved, not
+    # put away.
+    from poke.party import bag_writes, items_by_name
+    from poke.symbols import load
+
+    rom, symbols = ROM.read_bytes(), load()
+    ids = items_by_name(rom, symbols)
+    count, at = symbols["wNumBagItems"][1], symbols["wBagItems"][1]
+    boxed = symbols["wNumBoxItems"][1]
+    memory = np.zeros(0x10000, np.uint8)
+    held = [("BICYCLE", 1), ("HYPER POTION", 16), ("HM02", 1), ("SUPER REPEL", 2)]
+    memory[count] = len(held)
+    for i, (name, q) in enumerate(held):
+        memory[at + 2 * i:at + 2 * i + 2] = (ids[name], q)
+    memory[at + 2 * len(held)] = 0xFF
+    for a, v in bag_writes(memory, rom, symbols, [("BICYCLE", 1), ("SUPER REPEL", 2),
+                                                   ("HYPER POTION", 16)]):
+        memory[a] = v
+    assert memory[count] == 4 and memory[boxed] == 0
+    assert memory[at + 6] == ids["HM02"]
