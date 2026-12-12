@@ -378,6 +378,33 @@ def test_the_replayer_counts_an_hp_bar_filled_otherwise_as_text():
     assert out[15][1] >= 0.98 and out[15][2] >= TEXT_LIMIT
 
 
+def test_the_replayer_counts_a_boulder_the_video_does_not_show_as_text():
+    # 1,338,872: a boulder's box under the share's slack (see
+    # boulder_mismatch), judged from BOULDERS_FROM on.
+    from scripts.sync_opening import BOULDERS_FROM, TEXT_LIMIT
+
+    assert BOULDERS_FROM <= 1_338_872
+    pyboy = _FakePyBoy()
+    pyboy.memory.update({0xD4E3 + 2 * (j - 1): 0 for j in range(1, 15)})
+    for j in range(1, 16):
+        pyboy.memory.update({0xC100 + 16 * j: 0, 0xC102 + 16 * j: 0xFF, 0xC104 + 16 * j: 0,
+                             0xC106 + 16 * j: 0})
+    pyboy.memory.update({0xD4E3 + 4: 0x10, 0xC130: 4, 0xC132: 0, 0xC134: 40, 0xC136: 48})
+    frame = np.full((144, 160), 3, np.uint8)
+    frame[40:56, 48:64] = 2
+    rgba = np.full((144, 160, 4), 255, np.uint8)
+    rgba[..., :3] = COLOURS[frame]
+    pyboy.screen = type("Cave", (), {"ndarray": rgba})()
+    video = np.full((40, 144, 160), 3, np.uint8)
+    replayer = Replayer(pyboy, Snapper(COLOURS), video, np.zeros(40, np.int64), 0)
+    out = [replayer.step() for _ in range(20)]
+    assert out[15][1] >= 0.98 and out[15][2] < TEXT_LIMIT       # before BOULDERS_FROM
+    replayer = Replayer(pyboy, Snapper(COLOURS), video, np.zeros(40, np.int64), 0)
+    replayer.boulders_from = 0
+    out = [replayer.step() for _ in range(20)]
+    assert out[15][1] >= 0.98 and out[15][2] >= TEXT_LIMIT
+
+
 class _Reads(_FakePyBoy):
     """Random called from the VBlank handler every frame (stirring
     hRandomAdd by 7), and by the game on DRAWS -- a battle's effect, whose

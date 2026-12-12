@@ -25,7 +25,7 @@ from pyboy import PyBoy
 
 from poke.env import SRAM_BYTES
 from poke.video import Snapper
-from scripts.sync_opening import HP_BARS_FROM, ROM, TEXT_LIMIT, TEXT_SLACK, Replayer, in_sync
+from scripts.sync_opening import BOULDERS_FROM, HP_BARS_FROM, ROM, TEXT_LIMIT, TEXT_SLACK, Replayer, in_sync
 
 RANDOM_ADD = 0xFFD3
 RANDOM_SUB = 0xFFD4
@@ -46,10 +46,12 @@ def _window(video, first: int, last: int):
 def _worker(colours, video, masks, tracker, slack: int, patience: int, first: int):
     """A worker's emulator and replayer, on video frames counted from
     `first`: what the judge holds from an absolute frame (the HP bars, from
-    HP_BARS_FROM) is counted from it too (137,691)."""
+    HP_BARS_FROM, the boulders from BOULDERS_FROM) is counted from it
+    too (137,691)."""
     pyboy = PyBoy(ROM, window="null", ram_file=io.BytesIO(bytes(SRAM_BYTES)))
     replayer = Replayer(pyboy, Snapper(colours), video, masks, tracker[1], slack, patience)
     replayer.bars_from = HP_BARS_FROM - first
+    replayer.boulders_from = BOULDERS_FROM - first
     return pyboy, replayer
 
 

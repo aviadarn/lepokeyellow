@@ -100,6 +100,21 @@ DRAW = -2
 # (59,680, 82,051, ONIX from 117,768), verified under the share alone.
 HP_BARS = ((18, 32, 79), (74, 96, 143))
 HP_BARS_FROM = 120_000
+# STRENGTH's boulders: a map sprite (1..BOULDER_SPRITES) whose movement
+# byte 2 in wMapSpriteData is BOULDER, drawn 16x16 at its screen pixel y, x
+# (wSpriteStateData1: picture +0, image +2 -- 0xFF hidden --, y +4, x +6).
+# A box is 1.1 % of the screen, under the share's slack: at 1,338,872 in
+# Victory Road the labels let go of UP before the video's second push, and
+# the emulator's boulder a tile short of the video's played "in sync"
+# 1,450 frames, to 1,340,329, where no fix near the loss could reach it. A
+# shown boulder (at least BOULDER_SEEN of its pixels on screen) that no
+# video frame within BOULDER_SLACK matches in BOULDER_SHARE of its box
+# counts as text from BOULDERS_FROM on (verified before it on the share
+# alone). There a wrong box matched 0.15-0.6, a right one 1.0 but for a
+# text box opening over it (a few frames).
+BOULDER, MAP_SPRITE_DATA, SPRITE_STATE = 0x10, 0xD4E3, 0xC100
+BOULDER_SPRITES, BOULDER_SEEN, BOULDER_SLACK, BOULDER_SHARE = 14, 128, 2, 0.8
+BOULDERS_FROM = 1_338_000
 
 
 def boot() -> PyBoy:
@@ -368,6 +383,44 @@ def hp_bar_mismatch(frame: np.ndarray, video, v: int, classes: np.ndarray,
     return False
 
 
+def boulders(memory) -> list[tuple[int, int]]:
+    """Screen (y, x) of each boulder the map shows (see BOULDER); none when
+    `memory` has no such bytes (a test's)."""
+    out = []
+    try:
+        for k in range(1, BOULDER_SPRITES + 1):
+            if int(memory[MAP_SPRITE_DATA + 2 * (k - 1)]) != BOULDER:
+                continue
+            at = SPRITE_STATE + 16 * k
+            if int(memory[at]) == 0 or int(memory[at + 2]) == 0xFF:
+                continue
+            y, x = int(memory[at + 4]), int(memory[at + 6])
+            out.append((y - 256 if y >= 200 else y, x - 256 if x >= 200 else x))
+    except KeyError:
+        return []
+    return out
+
+
+def boulder_mismatch(mine: np.ndarray, theirs, v: int, memory,
+                     slack: int = BOULDER_SLACK) -> bool:
+    """True when a boulder the emulator shows (`boulders`) matches no video
+    frame within `slack` of v in BOULDER_SHARE of its box: `mine` the
+    emulator's frame, `theirs(u)` video frame u, both in the same classes."""
+    for y, x in boulders(memory):
+        y0, y1, x0, x1 = max(y, 0), min(y + 16, 144), max(x, 0), min(x + 16, 160)
+        if (y1 - y0) * (x1 - x0) < BOULDER_SEEN:
+            continue
+        box, best = mine[y0:y1, x0:x1], 0.0
+        for u in range(v - slack, v + slack + 1):
+            try:
+                best = max(best, float((box == theirs(u)[y0:y1, x0:x1]).mean()))
+            except IndexError:            # outside the window the run judges
+                continue
+        if best < BOULDER_SHARE:
+            return True
+    return False
+
+
 def in_sync(share: float, text: int | None) -> bool:
     """`text` is None when the share already failed and text was not judged."""
     return share >= SYNC_SHARE and text is not None and text < TEXT_LIMIT
@@ -535,6 +588,7 @@ class Replayer:
         self.slack, self.patience = slack, patience
         self.e, self.offset, self.streak, self.pending = 0, offset, 0, 0
         self.bars_from = HP_BARS_FROM
+        self.boulders_from = BOULDERS_FROM
         # The last frame judged was in sync on the text check's slack alone.
         self.slacked = False
         # Hidden state the video's emulator had and PyBoy did not (tile
@@ -664,6 +718,9 @@ class Replayer:
             self.slacked = text < TEXT_LIMIT
         if (text < TEXT_LIMIT and v >= self.bars_from
                 and hp_bar_mismatch(frame, self.video, v, self.classes)):
+            text = TEXT_LIMIT
+        if (text < TEXT_LIMIT and keep is None and v >= self.boulders_from
+                and boulder_mismatch(self.same[frame], self._classes, v, self.pyboy.memory)):
             text = TEXT_LIMIT
         return v, share, text
 

@@ -349,3 +349,59 @@ def test_a_battles_wavy_screen_is_judged_row_by_row_and_only_a_battles():
         replayer.e = 15
         v, share, text = replayer.step()
         assert in_sync(share, text) == synced
+
+
+def _boulder_memory(k=3, y=40, x=48, movement=0x10, image=0):
+    """A map whose sprite k is a boulder (movement byte 2 BOULDER in
+    wMapSpriteData) drawn at screen pixel y, x (wSpriteStateData1)."""
+    memory = {0xD4E3 + 2 * (j - 1): 0 for j in range(1, 15)}
+    for j in range(1, 16):
+        memory.update({0xC100 + 16 * j: 0, 0xC102 + 16 * j: 0xFF, 0xC104 + 16 * j: 0, 0xC106 + 16 * j: 0})
+    memory[0xD4E3 + 2 * (k - 1)] = movement
+    memory.update({0xC100 + 16 * k: 4, 0xC102 + 16 * k: image, 0xC104 + 16 * k: y, 0xC106 + 16 * k: x})
+    return memory
+
+
+def _boulder_at(y, x):
+    """A boulder's box at screen pixel y, x: half its pixels art, as a
+    sprite's mix of shades and the floor showing through."""
+    frame = screen()
+    rows, cols = np.mgrid[0:144, 0:160]
+    box = (rows >= y) & (rows < y + 16) & (cols >= x) & (cols < x + 16) & ((rows + cols) % 2 == 0)
+    frame[box] = ART
+    return frame
+
+
+def test_a_boulder_the_video_does_not_show_where_the_emulator_has_it_is_a_mismatch():
+    # 1,338,872 in Victory Road: the labels let go of UP before the video's
+    # second push; the emulator's boulder stayed a tile short of the
+    # video's. Its 16x16 box is under 1 % of the screen, under the share's
+    # slack, and the replay stayed "in sync" 1,450 frames, to 1,340,329.
+    from scripts.sync_opening import boulder_mismatch
+
+    classes = lambda frames: (lambda u: frames[u])
+    emulator = _boulder_at(40, 48)
+    elsewhere = np.stack([_boulder_at(24, 48)] * 30)
+    assert match(emulator, elsewhere[15]) >= SYNC_SHARE
+    assert boulder_mismatch(emulator, classes(elsewhere), 15, _boulder_memory())
+    assert not boulder_mismatch(emulator, classes(np.stack([emulator] * 30)), 15, _boulder_memory())
+
+
+def test_a_boulder_the_video_moves_a_frame_or_two_off_is_timing():
+    from scripts.sync_opening import boulder_mismatch
+
+    video = np.stack([_boulder_at(24, 48)] * 17 + [_boulder_at(40, 48)] * 13)
+    assert not boulder_mismatch(_boulder_at(40, 48), lambda u: video[u], 15, _boulder_memory())
+    assert boulder_mismatch(_boulder_at(40, 48), lambda u: video[u], 14, _boulder_memory())
+
+
+def test_only_a_shown_boulder_mostly_on_screen_is_judged():
+    from scripts.sync_opening import boulder_mismatch
+
+    video = np.stack([screen()] * 30)
+    frame = _boulder_at(40, 48)
+    assert not boulder_mismatch(frame, lambda u: video[u], 15, _boulder_memory(movement=0xFF))
+    assert not boulder_mismatch(frame, lambda u: video[u], 15, _boulder_memory(image=0xFF))
+    assert not boulder_mismatch(_boulder_at(-12, 48), lambda u: video[u], 15, _boulder_memory(y=256 - 12))
+    assert boulder_mismatch(_boulder_at(-4, 48), lambda u: video[u], 15, _boulder_memory(y=256 - 4))
+    assert not boulder_mismatch(frame, lambda u: video[u], 15, {})        # no such bytes: no map

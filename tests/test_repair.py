@@ -5618,6 +5618,18 @@ def test_a_sweep_worker_judges_hp_bars_from_the_same_video_frame(monkeypatch):
     assert replayer.bars_from == HP_BARS_FROM - 137_000
 
 
+def test_a_sweep_worker_judges_boulders_from_the_same_video_frame(monkeypatch):
+    # As the HP bars (137,691): a worker counts video frames from its
+    # window's first.
+    import scripts.rng_sync as rs
+    from scripts.sync_opening import BOULDERS_FROM
+
+    monkeypatch.setattr(rs, "PyBoy", lambda *args, **kw: object())
+    _, replayer = rs._worker(np.zeros((4, 3), np.uint8), np.zeros((10, 144, 160), np.uint8),
+                             np.zeros(10, np.int64), (0, 5, 0, 0, 0), 2, 3, first=1_338_000)
+    assert replayer.boulders_from == BOULDERS_FROM - 1_338_000
+
+
 def test_a_winner_that_gains_nothing_when_replayed_is_not_taken_again(capsys):
     # 137,691: the sweep's reach for FFD3=27 FFD4=193 was not the search's,
     # and the same write was taken six times over, sync 137,691 -> 137,691.
