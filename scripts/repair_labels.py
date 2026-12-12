@@ -131,6 +131,7 @@ CRITICAL_DAMAGE.small = True
 
 ENEMY_HP, ENEMY_DVS_AT, ENEMY_MAX_HP, ENEMY_BASE_STATS = 0xCFE5, 0xCFF0, 0xCFF3, 0xD001
 # wEnemyMonHP, wEnemyMonDVs, wEnemyMonMaxHP, wEnemyMonBaseStats
+BATTLE_HP = 0xD014                      # wBattleMonHP
 ENEMY_UNMODIFIED_MAX_HP, ENEMY_STAT_MODS = 0xCD24, 0xCD2E
 # wEnemyMonUnmodifiedMaxHP (the stats follow), wEnemyMonStatMods
 NO_MOD = 7
@@ -1105,6 +1106,9 @@ class Search:
         self.checks: set[int] = set()
         # ... and worked a move's damage out on (wDamage changed).
         self.worked: set[int] = set()
+        # ... of those, the ones it cut the damage down to the HP left on, as
+        # a POKéMON fainted (an HP went to 0).
+        self.cut: set[int] = set()
         # ... and came into a map on (wCurMap changed).
         self.entered: set[int] = set()
         # ... and met a wild POKéMON on (wIsInBattle went to 1).
@@ -1131,6 +1135,10 @@ class Search:
 
     def _damage(self) -> int:
         return self._byte(DAMAGE)
+
+    def _hps(self) -> tuple:
+        """The enemy's HP and the player's in battle."""
+        return tuple(self._byte(a) << 8 | self._byte(a + 1) for a in (ENEMY_HP, BATTLE_HP))
 
     def _byte(self, address: int) -> int:
         memory = getattr(getattr(self.rep, "pyboy", self.rep), "memory", None)
@@ -1181,10 +1189,13 @@ class Search:
             if record:
                 now, damage, place = self._next(), self._damage(), self._byte(CUR_MAP)
                 fighting = self._byte(IN_BATTLE)
+                hps = self._hps()
             out = self.rep.step()
             self.played += 1
             if record and self._damage() != damage:
                 self.worked.add(now)
+                if any(hp and not after for hp, after in zip(hps, self._hps())):
+                    self.cut.add(now)
             if record and self._byte(CUR_MAP) != place:
                 self.entered.add(now)
             if record and not fighting and self._byte(IN_BATTLE) == 1:
@@ -1277,6 +1288,7 @@ class Search:
         self.draws = {v for v in self.draws if v < start}
         self.checks = {v for v in self.checks if v < start}
         self.worked = {v for v in self.worked if v < start}
+        self.cut = {v for v in self.cut if v < start}
         self.entered = {v for v in self.entered if v < start}
         self.met = {v for v in self.met if v < start}
         self.base_cost = {v: c for v, c in self.base_cost.items() if v < start}
@@ -1722,6 +1734,17 @@ def parse_tiers(text: str) -> tuple:
     if unknown:
         raise ValueError(f"unknown resync tier(s) {unknown}; known: {sorted(TIERS)}")
     return tuple(TIERS[t] for t in names)
+
+
+def _cut(search, end: int) -> bool:
+    """Whether the run of frames the damage changed on that ends at `end`
+    cut it down to the HP left."""
+    v = end - 1
+    while v in search.worked:
+        if v in search.cut:
+            return True
+        v -= 1
+    return False
 
 
 def _read(memory, address):
@@ -3148,10 +3171,14 @@ def repair(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.nd
         # whole budget before the full resync reached it (507,265: SLOWPOKE's
         # HP after THUNDERSHOCK, 39 in the video, 47 in the emulator). Only
         # the last: a turn's further back replays the most frames (128,356).
+        # Not where a damage more than the HP left was cut down to it as it
+        # was taken, too late to write (1,373,389: THUNDERBOLT's critical hit
+        # KO'd DEWGONG, 318 frames after the roll).
         if tiers:
             deepest = at - RESYNC_LEADS[-1]
             ends = sorted((d + 1 for d in search.worked
-                           if d + 1 not in search.worked and deepest <= d + 1 < at),
+                           if d + 1 not in search.worked and deepest <= d + 1 < at
+                           and not _cut(search, d + 1)),
                           reverse=True)[:1]
             if ends:
                 found = resync(search, m, at, limit, (((DAMAGE, range(256)),),), exclude,

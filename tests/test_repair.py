@@ -3957,6 +3957,50 @@ def test_the_damage_is_written_with_the_critical_hit_the_video_shows():
     assert lost == n and edits[0]["edit"].startswith("write D0D7+D05D=") and "@101" in edits[0]["edit"]
 
 
+class _ClampedCritWall(_DamageWall):
+    """1,373,389: PIKACHU's THUNDERBOLT on DEWGONG, a critical hit in the
+    emulator (12, rolled at 100), none in the video (8, the HP 2 left). The
+    emulator's KOs: at 200, taking it, the game cuts the damage down to the
+    HP there was, so it changes there too -- the last place it was worked
+    out, too late to write it, and the only one the damage step tried."""
+
+    def step(self):
+        from scripts.sync_opening import TEXT_LIMIT
+
+        v = self.e
+        for address, value in self.writes.get(v, ()):
+            self.memory[address] = value
+        if v == 100:
+            self.memory[0xD0D7], self.memory[0xD05D] = 12, 1
+        if v == 200:
+            self.memory[0xD0D7] = min(self.memory[0xD0D7], self.memory[0xCFE6])
+            self.memory[0xCFE6] -= self.memory[0xD0D7]
+        self.e += 1
+        stuck = v >= 300 and (self.memory[0xCFE6] != 2 or self.memory[0xD05D] != 0)
+        return v, 1.0, TEXT_LIMIT if stuck else 0
+
+
+def test_the_damage_is_written_where_it_was_rolled_not_where_it_was_cut_to_the_hp(monkeypatch):
+    import scripts.repair_labels as rl
+
+    n = 1000
+    wall = _ClampedCritWall()
+    search = rl.Search(wall, (0, {0xFFD8: 0, 0xD084: 0, 0xD0D7: 0, 0xD05D: 0, 0xCFF2: 0,
+                                  0xCFE5: 0, 0xCFE6: 10}), n)
+    masks = np.zeros(n, np.int64)
+    lost = search.base(masks, 0)
+    assert lost == 300 and {100, 200} <= search.worked and search.cut == {200}
+    beams = []
+    real = rl.beam
+    monkeypatch.setattr(rl, "beam", lambda *a, **k: beams.append(a[4]) or real(*a, **k))
+    _, lost, edits = rl.repair(search, masks, _held(n), np.zeros((n, 8), np.float32), lost, n,
+                               max_edits=5, max_backtracks=1, max_window=300,
+                               tiers=(((0xD0D7, range(256)), (0xCFF2, range(256))),),
+                               sweep=lambda *a, **k: [])
+    assert lost == n and edits[0]["edit"] == "write D0D7+D05D=8/0 @101"
+    assert beams == []
+
+
 class _MovePickWall(_HiddenWall):
     """129,568: the BUG CATCHER's CATERPIE picks its move on a draw at 50, as
     the turn starts; the turn's damage is worked out from 70; the move it
