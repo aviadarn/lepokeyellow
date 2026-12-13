@@ -4053,6 +4053,45 @@ def test_a_damage_of_256_or_more_is_written_whole_with_the_critical_hit_the_othe
     assert lost == 1000 and edits[0]["edit"] == "write D0D6+D0D7+D05D=0/125/0 @101"
 
 
+class _OneOffHpWall(_DamageWall):
+    """1,417,861: AERODACTYL's hit on BLASTOISE (145 HP), 89 in the video
+    (56 left), a critical hit for 180 in the emulator. 88, 89 and 90 all
+    play on: the 1 HP the others leave off shows as one digit, text under
+    TEXT_LIMIT. The write nearest the emulator's 180, 90, was taken, and
+    the HP 1 off lost sync 1,300 frames on, with SURF's damage."""
+
+    def step(self):
+        from scripts.sync_opening import TEXT_LIMIT
+
+        v = self.e
+        for address, value in self.writes.get(v, ()):
+            self.memory[address] = value
+        if v == 100:
+            self.memory[0xD0D7] = 50
+        if v == 200:
+            self.memory["hp"] = 100 - self.memory[0xD0D7]
+        self.e += 1
+        if v < 300:
+            return v, 1.0, 0
+        off = abs(self.memory["hp"] - 81)
+        return (v, 1.0, 0) if off == 0 else (v, 0.9995, 3) if off == 1 else (v, 1.0, TEXT_LIMIT)
+
+
+def test_of_the_damages_that_play_as_far_the_one_nearest_the_video_is_written():
+    import scripts.repair_labels as rl
+
+    n = 1000
+    search = rl.Search(_OneOffHpWall(), (0, {0xFFD8: 0, 0xD084: 0, 0xD0D7: 0, 0xCFF2: 0}), n)
+    masks = np.zeros(n, np.int64)
+    lost = search.base(masks, 0)
+    assert lost == 300 and 100 in search.worked
+    _, lost, edits = rl.repair(search, masks, _held(n), np.zeros((n, 8), np.float32), lost, n,
+                               max_edits=5, max_backtracks=1, max_window=300,
+                               tiers=(((0xD0D7, range(256)), (0xCFF2, range(256))),),
+                               sweep=lambda *a, **k: [])
+    assert lost == n and edits[0]["edit"] == "write D0D7=19 @101"
+
+
 class _MovePickWall(_HiddenWall):
     """129,568: the BUG CATCHER's CATERPIE picks its move on a draw at 50, as
     the turn starts; the turn's damage is worked out from 70; the move it
@@ -4485,6 +4524,56 @@ def test_a_negative_shift_plays_the_frames_the_capture_dropped():
     _, lost, edits = repair(search, masks, _held(n), np.zeros((n, 8), np.float32), lost, n,
                             max_edits=5, max_backtracks=1, max_window=300, tiers=(TIMING,))
     assert lost == n and edits[0]["edit"] == "shift -5 @260"
+
+
+class _SlowWaveWall(_LateWall):
+    """1,419,207: BLASTOISE's SURF on AERODACTYL, 118 in the emulator, about
+    137 in the video, which also took longer over the wave than PyBoy's
+    (the 959,587 kind). The damage is worked out at 100 and taken at 120;
+    from 250 this emulator shows each video frame 5 frames early, which the
+    judge forgives till 310, where the text changes. The damage alone plays
+    to 310, short of MARGIN, and the shift alone no further."""
+
+    def step(self):
+        from scripts.sync_opening import SHIFT, TEXT_LIMIT
+
+        v = self.e + self.offset
+        for address, value in self.writes.get(v, ()):
+            if address != SHIFT:
+                self.memory[address] = value
+        k = sum(value for address, value in self.writes.get(v, ()) if address == SHIFT)
+        if k > 0:
+            self.offset += k
+            v += k
+        if self.e == 100:
+            self.memory[0xD0D7] = 6
+        if self.e == 120:
+            self.memory["hp"] = 10 - self.memory[0xD0D7]
+        shows = self.e + 5 if self.e >= 250 else self.e
+        self.e += 1
+        stuck = (v >= 300 and self.memory.get("hp") != 2) or (v >= 310 and shows != v)
+        return v, 1.0, TEXT_LIMIT if stuck else 0
+
+
+def test_a_damage_short_of_the_margin_is_given_the_small_tiers_where_it_loses(monkeypatch):
+    """... before the narrow beam: at 1,419,207 the beams and the tiers at
+    the loss took the whole budget, and the damage was never tried again."""
+    import scripts.repair_labels as rl
+
+    n = 1000
+    search = rl.Search(_SlowWaveWall(), (0, 0, {0xFFD8: 0, 0xD084: 0, 0xD0D7: 0, 0xCFF2: 0}), n)
+    masks = np.zeros(n, np.int64)
+    lost = search.base(masks, 0)
+    assert lost == 300 and 100 in search.worked
+    beams = []
+    real = rl.beam
+    monkeypatch.setattr(rl, "beam", lambda *a, **k: beams.append(a[4]) or real(*a, **k))
+    _, lost, edits = rl.repair(search, masks, _held(n), np.zeros((n, 8), np.float32), lost, n,
+                               max_edits=5, max_backtracks=1, max_window=300,
+                               tiers=(rl.TIMING, ((0xD0D7, range(256)), (0xCFF2, range(256)))),
+                               sweep=lambda *a, **k: [])
+    assert lost == n and edits[0]["edit"].startswith("write D0D7=8 @101 + shift 5 @")
+    assert beams == []
 
 
 class _ParalysisWall(_LateWall):

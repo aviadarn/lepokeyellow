@@ -1887,10 +1887,35 @@ def resync(search: Search, masks: np.ndarray, lost: int, limit: int, tiers,
                 best = (key, reach, combo, what)
         if best and best[1] >= lost + MARGIN:
             _, reach, combo, what = best
+            combo = nearest(tier, now, ranked, at, writes, reach, combo)
+            what = write(tier, combo, at) + also
             found = Candidate(what, masks=masks, first=first_of(at), prior=0.0, reach=reach)
             found.writes = _with(writes, at, ((a, v) for (a, _), v in zip(tier, combo)))
             return found
         return None
+
+    def nearest(tier, now, ranked, at, writes, reach, combo):
+        # Of the writes tied furthest, the one that keeps nearest the video
+        # from the write on, the nearest the old value first: a damage 1 off
+        # shows as one digit of the HP, text under TEXT_LIMIT (1,417,861:
+        # AERODACTYL's hit on BLASTOISE, 89 in the video, 88 to 90 playing
+        # as far; 90, nearest the emulator's 180, was taken, and the HP 1
+        # off lost sync 1,300 frames on, with SURF's damage).
+        tied = sorted({c for r, c in ranked if r == reach and write(tier, c, at) not in exclude},
+                      key=lambda c: change(c, now))[:PARTIAL_TIES]
+        if len(tied) < 2:
+            return combo
+        best = None
+        for c in tied:
+            if search.out_of_time():
+                break
+            w = _with(writes, at, ((a, v) for (a, _), v in zip(tier, c)))
+            if search.reach(masks, first_of(at), lost, cap, last=max(at, until or at),
+                            writes=w, cost_from=at) != reach:
+                continue
+            if best is None or search.last_cost < best[0] - COST_EPS:
+                best = (search.last_cost, c)
+        return combo if best is None else best[1]
 
     def short(tier, now, ranked, at):
         # The writes tied furthest, if that is past the loss at all, played
@@ -3085,6 +3110,36 @@ def repair(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.nd
             return None
         return complete
 
+    def topped(m, at, exclude, avoid):
+        # A write that gains less than MARGIN, then the small tiers where it
+        # loses and each lead back from there, no beam: at 1,419,207 SURF's
+        # damage played 21 frames on, into the text the video's game, slower
+        # over the wave (959,587), printed 18 frames later -- a shift before
+        # the HP bar's drain, 80 frames back, plays 900 frames on. The
+        # beams and the tiers at the loss took the budget, and the damage
+        # was never tried again.
+        def complete(partials, until=None):
+            for p in partials[:SHALLOW]:
+                if search.out_of_time() or (until is not None and search.clock() >= until):
+                    return None
+                kept = search.writes
+                search.writes = p.writes
+                start = search.base(m, p.first)
+                prefix = p.what + " + "
+                skip = frozenset(e[len(prefix):] for e in exclude if e.startswith(prefix))
+                found = resync(search, m, start, limit, cheap, skip, avoid, small=True, later=[],
+                               leads=tuple(dict.fromkeys((start - at, *RESYNC_LEADS))))
+                search.writes = kept
+                search.base(m, p.first)
+                if found is not None and found.reach >= at + MARGIN:
+                    both = Candidate(prefix + found.what, masks=found.masks,
+                                     first=min(p.first, found.first), prior=found.prior,
+                                     reach=found.reach)
+                    both.writes = found.writes if found.writes is not None else p.writes
+                    return both
+            return None
+        return complete if cheap else None
+
     def written(m, at, nearer, exclude, avoid, which=None, large=False, complete=False):
         # An edit that got nearer the video but no further, then a write of
         # a small tier (of `which`, or of all): at 52,257 an A 7 frames
@@ -3201,14 +3256,14 @@ def repair(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.nd
                           reverse=True)[:1]
             if ends:
                 found = resync(search, m, at, limit, (DAMAGE_ALONE,), exclude,
-                               avoid, workers, sweep, None, small=True, later=[],
-                               leads=tuple(at - e for e in ends))
+                               avoid, workers, sweep, topped(m, at, exclude, avoid), small=True,
+                               later=[], leads=tuple(at - e for e in ends))
                 if found is not None or search.out_of_time():
                     return found
                 # ... then with the critical hit the other way (723,725).
                 found = resync(search, m, at, limit, (CRITICAL_DAMAGE,), exclude,
-                               avoid, workers, sweep, None, small=True, later=[],
-                               leads=tuple(at - e for e in ends))
+                               avoid, workers, sweep, topped(m, at, exclude, avoid), small=True,
+                               later=[], leads=tuple(at - e for e in ends))
                 if found is not None or search.out_of_time():
                     return found
             # ... then hRandomAdd alone at the draws just before that turn's
