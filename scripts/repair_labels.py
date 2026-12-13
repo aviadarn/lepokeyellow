@@ -114,6 +114,21 @@ def ENEMY_STATS(memory) -> tuple:
 
 
 CRITICAL = 0xD05D                       # wCriticalHitOrOHKO: 1 a critical hit
+DAMAGE_HIGH = 0xD0D6                    # wDamage's high byte
+
+
+def DAMAGE_ALONE(memory) -> tuple:
+    """The damage of the move in flight, its low byte; and where the high
+    byte is not 0, the whole damage under 256 too: at 1,405,776 GENGAR's
+    PSYCHIC was 303 in the emulator (a critical hit), 125 in the video, and
+    every low byte left NIDOQUEEN KO'd."""
+    high = _read(memory, DAMAGE_HIGH)
+    if not high:
+        return ((DAMAGE, range(256)),)
+    return (((DAMAGE_HIGH, DAMAGE), tuple((h, d) for h in (0, high) for d in range(256))),)
+
+
+DAMAGE_ALONE.small = True
 
 
 def CRITICAL_DAMAGE(memory) -> tuple:
@@ -121,9 +136,13 @@ def CRITICAL_DAMAGE(memory) -> tuple:
     did not roll (or did): rolled with the damage and shown only by it and
     "Critical hit!". At 723,725 the video's WATER GUN on VULPIX was one,
     the emulator's not: the damage alone matched the HP bar and lost at the
-    text."""
+    text. The whole damage, as DAMAGE_ALONE, where it is 256 or more."""
     flipped = 0 if _read(memory, CRITICAL) == 1 else 1
-    return (((DAMAGE, CRITICAL), tuple((d, flipped) for d in range(256))),)
+    high = _read(memory, DAMAGE_HIGH)
+    if not high:
+        return (((DAMAGE, CRITICAL), tuple((d, flipped) for d in range(256))),)
+    return (((DAMAGE_HIGH, DAMAGE, CRITICAL),
+             tuple((h, d, flipped) for h in (0, high) for d in range(256))),)
 
 
 CRITICAL_DAMAGE.small = True
@@ -3181,7 +3200,7 @@ def repair(search: Search, masks: np.ndarray, held_p: np.ndarray, onset_p: np.nd
                            and not _cut(search, d + 1)),
                           reverse=True)[:1]
             if ends:
-                found = resync(search, m, at, limit, (((DAMAGE, range(256)),),), exclude,
+                found = resync(search, m, at, limit, (DAMAGE_ALONE,), exclude,
                                avoid, workers, sweep, None, small=True, later=[],
                                leads=tuple(at - e for e in ends))
                 if found is not None or search.out_of_time():

@@ -4001,6 +4001,58 @@ def test_the_damage_is_written_where_it_was_rolled_not_where_it_was_cut_to_the_h
     assert beams == []
 
 
+class _BigHitWall(_DamageWall):
+    """1,405,776: GENGAR's PSYCHIC on NIDOQUEEN (153 HP), 303 in the emulator
+    (a critical hit: wDamage 01 2F), 125 in the video (28 left). Writing the
+    damage's low byte alone leaves 256 or more: a KO whatever is written."""
+
+    crit = 1
+
+    def step(self):
+        from scripts.sync_opening import TEXT_LIMIT
+
+        v = self.e
+        for address, value in self.writes.get(v, ()):
+            self.memory[address] = value
+        if v == 100:
+            self.memory[0xD0D6], self.memory[0xD0D7], self.memory[0xD05D] = 1, 0x2F, 1
+        if v == 200:
+            damage = min(self.memory[0xD0D6] << 8 | self.memory[0xD0D7], 153)
+            self.memory["hp"] = 153 - damage
+        self.e += 1
+        stuck = v >= 300 and (self.memory.get("hp") != 28 or self.memory[0xD05D] != self.crit)
+        return v, 1.0, TEXT_LIMIT if stuck else 0
+
+
+class _BigCritWall(_BigHitWall):
+    crit = 0
+
+
+def _big_hit(wall):
+    import scripts.repair_labels as rl
+
+    n = 1000
+    search = rl.Search(wall, (0, {0xFFD8: 0, 0xD084: 0, 0xD0D6: 0, 0xD0D7: 0, 0xD05D: 0, 0xCFF2: 0}), n)
+    masks = np.zeros(n, np.int64)
+    lost = search.base(masks, 0)
+    assert lost == 300 and 100 in search.worked
+    _, lost, edits = rl.repair(search, masks, _held(n), np.zeros((n, 8), np.float32), lost, n,
+                               max_edits=5, max_backtracks=1, max_window=300,
+                               tiers=(((0xD0D7, range(256)), (0xCFF2, range(256))),),
+                               sweep=lambda *a, **k: [])
+    return lost, edits
+
+
+def test_a_damage_of_256_or_more_is_written_whole():
+    lost, edits = _big_hit(_BigHitWall())
+    assert lost == 1000 and edits[0]["edit"] == "write D0D6+D0D7=0/125 @101"
+
+
+def test_a_damage_of_256_or_more_is_written_whole_with_the_critical_hit_the_other_way():
+    lost, edits = _big_hit(_BigCritWall())
+    assert lost == 1000 and edits[0]["edit"] == "write D0D6+D0D7+D05D=0/125/0 @101"
+
+
 class _MovePickWall(_HiddenWall):
     """129,568: the BUG CATCHER's CATERPIE picks its move on a draw at 50, as
     the turn starts; the turn's damage is worked out from 70; the move it
