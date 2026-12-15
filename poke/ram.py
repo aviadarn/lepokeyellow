@@ -9,6 +9,7 @@ from __future__ import annotations
 import numpy as np
 
 from poke.games import EMPTY_SPECIES, PARTY_MON_BYTES
+from poke.profile import addr
 
 
 def party_count(env) -> int:
@@ -78,7 +79,7 @@ def has_pokemon(env) -> bool:
 
 # wTileMap: the 20x18 tile buffer the game copies to the screen. Below
 # $CF1A, so the same address in Red and Yellow (pret sym agrees).
-TILE_MAP = 0xC3A0
+TILE_MAP = addr("wTileMap")
 TILE_MAP_ROWS, TILE_MAP_COLS = 18, 20
 
 # Gen-1 box-border tiles, top-left and bottom-right corners.

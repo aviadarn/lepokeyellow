@@ -44,6 +44,7 @@ from pathlib import Path
 import h5py
 import numpy as np
 
+from poke.profile import HAS_PIKACHU, SYM_PATH, addr
 from poke.synth import BUTTONS
 from poke.video import Snapper
 from scripts.edits import Candidate, _group, _peaks, _set, again, candidates, runs, screen, screened  # noqa: F401
@@ -66,19 +67,20 @@ LUCKY = 0.1         # a set this much farther from the video before the loss tha
                     # labels plays on by luck: taken only if no nearer one does ...
 LUCKY_ROUNDS = 2    # ... within this many more rounds
 # Hidden state a button cannot reach, tried in this order where no edit helps:
-TILE_ANIMATION = ((0xFFD8, range(21)), (0xD084, range(8)))   # flowers and water (13,048)
-STILL_TILES = ((0xFFD7, (0,)),)       # hTileAnimations off: the tiles stop turning ...
+TILE_ANIMATION = ((addr("hMovingBGTilesCounter1"), range(21)),           # flowers and water (13,048)
+                  (addr("wMovingBGTilesCounter2"), range(8)))
+STILL_TILES = ((addr("hTileAnimations"), (0,)),)       # hTileAnimations off: the tiles stop turning ...
 STILL_AFTER = range(0, 32, 2)         # ... frames after a battle began (1,161,566)
-RANDOM = ((0xFFD3, range(256)), (0xFFD4, range(256)))         # hRandomAdd, hRandomSub
-MENU_CURSOR = ((0xCC2D, range(7)),)   # wBattleAndStartSavedMenuItem: where START opens
-BADGES = ((0xD355, range(256)),)      # wObtainedBadges: a door's state has its own
+RANDOM = ((addr("hRandomAdd"), range(256)), (addr("hRandomSub"), range(256)))
+MENU_CURSOR = ((addr("wBattleAndStartSavedMenuItem"), range(7)),)   # where START opens
+BADGES = ((addr("wObtainedBadges"), range(256)),)      # wObtainedBadges: a door's state has its own
 # Frames the video's game took longer than PyBoy's (`SHIFT`), as many as text
 # may run early: from the A on DOUBLE KICK to ONIX's SCREECH 7 (119,023), the
 # screen's shake no time for the tracker to catch up in. And as many fewer,
 # the capture dropping them: from 194,502 the video's evolution ran 6 frames
 # ahead, its text changing every 3 frames, which holds the tracker.
 TIMING = ((SHIFT, (*range(-TEXT_SLACK, 0), *range(1, TEXT_SLACK + 1))),)
-PARTY_COUNT, PARTY_DVS_AT, MON_BYTES = 0xD162, 0xD185, 44   # wPartyCount, wPartyMon1DVs
+PARTY_COUNT, PARTY_DVS_AT, MON_BYTES = addr("wPartyCount"), addr("wPartyMon1DVs"), 44
 
 
 def PARTY_DVS(memory) -> tuple:
@@ -90,9 +92,10 @@ def PARTY_DVS(memory) -> tuple:
                  for k in range(min(int(memory[PARTY_COUNT]), 6)) for i in range(2))
 
 
-IN_BATTLE, ENEMY_LEVEL, ENEMY_STATS_AT, DAMAGE = 0xD056, 0xCFF2, 0xCFF5, 0xD0D7
+IN_BATTLE, ENEMY_LEVEL = addr("wIsInBattle"), addr("wEnemyMonLevel")
+ENEMY_STATS_AT, DAMAGE = addr("wEnemyMonAttack"), addr("wDamage", 1)
 # wIsInBattle, wEnemyMonLevel, wEnemyMonAttack, wDamage's low byte
-CUR_MAP = 0xD35D     # wCurMap
+CUR_MAP = addr("wCurMap")
 
 
 def ENEMY_STATS(memory) -> tuple:
@@ -113,8 +116,8 @@ def ENEMY_STATS(memory) -> tuple:
             *((ENEMY_STATS_AT + 2 * k + 1, range(256)) for k in range(4)))
 
 
-CRITICAL = 0xD05D                       # wCriticalHitOrOHKO: 1 a critical hit
-DAMAGE_HIGH = 0xD0D6                    # wDamage's high byte
+CRITICAL = addr("wCriticalHitOrOHKO")   # wCriticalHitOrOHKO: 1 a critical hit
+DAMAGE_HIGH = addr("wDamage")           # wDamage's high byte
 
 
 def DAMAGE_ALONE(memory) -> tuple:
@@ -148,10 +151,11 @@ def CRITICAL_DAMAGE(memory) -> tuple:
 CRITICAL_DAMAGE.small = True
 
 
-ENEMY_HP, ENEMY_DVS_AT, ENEMY_MAX_HP, ENEMY_BASE_STATS = 0xCFE5, 0xCFF0, 0xCFF3, 0xD001
+ENEMY_HP, ENEMY_DVS_AT = addr("wEnemyMonHP"), addr("wEnemyMonDVs")
+ENEMY_MAX_HP, ENEMY_BASE_STATS = addr("wEnemyMonMaxHP"), addr("wEnemyMonBaseStats")
 # wEnemyMonHP, wEnemyMonDVs, wEnemyMonMaxHP, wEnemyMonBaseStats
-BATTLE_HP = 0xD014                      # wBattleMonHP
-ENEMY_UNMODIFIED_MAX_HP, ENEMY_STAT_MODS = 0xCD24, 0xCD2E
+BATTLE_HP = addr("wBattleMonHP")
+ENEMY_UNMODIFIED_MAX_HP, ENEMY_STAT_MODS = addr("wEnemyMonUnmodifiedMaxHP"), addr("wEnemyMonStatMods")
 # wEnemyMonUnmodifiedMaxHP (the stats follow), wEnemyMonStatMods
 NO_MOD = 7
 
@@ -193,10 +197,12 @@ def ENEMY_DVS(memory) -> tuple:
     return ((addresses, tuple(values)),)
 
 
-PLAYER_MON_NUMBER, PARTY_MON_SPEED, BATTLE_MON_SPEED = 0xCC2F, 0xD192, 0xD028
+PLAYER_MON_NUMBER, PARTY_MON_SPEED = addr("wPlayerMonNumber"), addr("wPartyMon1Speed")
+BATTLE_MON_SPEED = addr("wBattleMonSpeed")
 # wPlayerMonNumber, wPartyMon1Speed, wBattleMonSpeed
-PLAYER_SPEED_MOD, BATTLE_MON_STATUS, OBTAINED_BADGES = 0xCD1C, 0xD017, 0xD355
-ENEMY_SPEED = 0xCFF9                    # wEnemyMonSpeed
+PLAYER_SPEED_MOD, BATTLE_MON_STATUS = addr("wPlayerMonSpeedMod"), addr("wBattleMonStatus")
+OBTAINED_BADGES = addr("wObtainedBadges")
+ENEMY_SPEED = addr("wEnemyMonSpeed")
 SOULBADGE, PARALYZED = 0x10, 0x40       # its bit in wObtainedBadges; in a status
 
 
@@ -237,22 +243,33 @@ def PLAYER_SPEED(memory) -> tuple:
 PLAYER_SPEED.small = True
 
 
-SPRITE_PICTURES, SPRITE_MOVEMENTS, SPRITE_DELAYS = 0xC100, 0xC206, 0xC208
 # x#SPRITESTATEDATA1_PICTUREID, x#SPRITESTATEDATA2_MOVEMENTBYTE1, _MOVEMENTDELAY
-RANDOM_MOVEMENTS, PIKACHU_SPRITE = (0xFE, 0xFF), 15     # WALK, STAY; PIKACHU_SPRITE_INDEX
+SPRITE_PICTURES = addr("wSpritePlayerStateData1PictureID")
+SPRITE_MOVEMENTS = addr("wSpritePlayerStateData2MovementByte1")
+SPRITE_DELAYS = addr("wSpritePlayerStateData2MovementDelay")
+RANDOM_MOVEMENTS = (0xFE, 0xFF)        # WALK, STAY
+# PIKACHU_SPRITE_INDEX: the sprites before it are the map's. Red has no
+# follower: every slot after the player's is a map sprite, up to
+# NUM_SPRITESTATEDATA_STRUCTS (16).
+PIKACHU_SPRITE = 15 if HAS_PIKACHU else 16
 # x#SPRITESTATEDATA1_IMAGEINDEX, $FF while the sprite is off the screen; and its
 # place: screen y and x, the way it faces, how far it strayed from home (from
 # 8) down and right, its map y and x (+ 4).
-SPRITE_IMAGE, SPRITE_HIDDEN = 0xC102, 0xFF
-SPRITE_PLACE = (0xC104, 0xC106, 0xC109, 0xC202, 0xC203, 0xC204, 0xC205)
+SPRITE_IMAGE, SPRITE_HIDDEN = addr("wSpritePlayerStateData1ImageIndex"), 0xFF
+SPRITE_PLACE = tuple(addr(name) for name in (
+    "wSpritePlayerStateData1YPixels", "wSpritePlayerStateData1XPixels",
+    "wSpritePlayerStateData1FacingDirection", "wSpritePlayerStateData2YDisplacement",
+    "wSpritePlayerStateData2XDisplacement", "wSpritePlayerStateData2MapY",
+    "wSpritePlayerStateData2MapX"))
 # STRENGTH's boulders (TryPushingBoulder): wStatusFlags1's bit for STRENGTH
 # on, the way the player faces (down, up, left, right: 0, 4, 8, 12) and its
 # map y and x, and a sprite's movement byte 2 (wMapSpriteData, two bytes a
 # sprite from the first after the player's) BOULDER_MOVEMENT_BYTE_2 for a boulder.
-STRENGTH_FLAGS, STRENGTH_ON = 0xD727, 0x01
-PLAYER_FACING, PLAYER_Y, PLAYER_X = 0xC109, 0xD360, 0xD361
-MOVEMENT_BYTE_2, BOULDER = 0xD4E3, 0x10
-SPRITE_MAP_Y, SPRITE_MAP_X = 0xC204, 0xC205
+STRENGTH_FLAGS, STRENGTH_ON = addr("wStatusFlags1"), 0x01
+PLAYER_FACING = addr("wSpritePlayerStateData1FacingDirection")
+PLAYER_Y, PLAYER_X = addr("wYCoord"), addr("wXCoord")
+MOVEMENT_BYTE_2, BOULDER = addr("wMapSpriteData"), 0x10
+SPRITE_MAP_Y, SPRITE_MAP_X = addr("wSpritePlayerStateData2MapY"), addr("wSpritePlayerStateData2MapX")
 # Each d-pad button: (bit, the way it faces the player, map y and x a step goes).
 D_PAD = {BUTTONS.index("up"): (4, -1, 0), BUTTONS.index("down"): (0, 1, 0),
          BUTTONS.index("left"): (8, 0, -1), BUTTONS.index("right"): (12, 0, 1)}
@@ -272,9 +289,9 @@ def NPC_DELAYS(memory) -> tuple:
 
 
 VERMILION_GYM = 92
-LOCKS = (0xD742, 0xD743)   # wFirstLockTrashCanIndex, wSecondLockTrashCanIndex
+LOCKS = (addr("wFirstLockTrashCanIndex"), addr("wSecondLockTrashCanIndex"))
 GYM_CANS = 15
-LOCKS_OPENED = 0xD772      # event flags: bit 1 the first lock opened, bit 0 the second
+LOCKS_OPENED = addr("wEventFlags", 44)      # event flags: bit 1 the first lock opened, bit 0 the second
 
 
 def TRASH(memory) -> tuple:
@@ -293,7 +310,7 @@ def TRASH(memory) -> tuple:
 TRASH.small = True
 
 
-REPEL_STEPS, REPEL_SPAN = 0xD0DA, 3     # wRepelRemainingSteps
+REPEL_STEPS, REPEL_SPAN = addr("wRepelRemainingSteps"), 3
 
 
 def REPEL(memory) -> tuple:
@@ -310,7 +327,7 @@ def REPEL(memory) -> tuple:
 REPEL.small = True
 
 
-ENEMY_SELECTED_MOVE, ENEMY_MOVES = 0xCCDD, 0xCFEC     # wEnemySelectedMove, wEnemyMonMoves
+ENEMY_SELECTED_MOVE, ENEMY_MOVES = addr("wEnemySelectedMove"), addr("wEnemyMonMoves")
 
 
 def ENEMY_MOVE(memory) -> tuple:
@@ -329,10 +346,10 @@ def ENEMY_MOVE(memory) -> tuple:
 ENEMY_MOVE.small = True
 
 
-MENU_ITEM_AT, MAX_MENU_ITEM = 0xCC26, 0xCC28     # wCurrentMenuItem, wMaxMenuItem
-TOP_MENU_ITEM_Y, TOP_MENU_ITEM_X = 0xCC24, 0xCC25
-UI_LAYOUT_FLAGS = 0xFFFA        # hUILayoutFlags: bit 1, a menu single-spaced
-TILE_MAP_AT, TILE_ROWS, TILE_COLS = 0xC3A0, 18, 20      # wTileMap
+MENU_ITEM_AT, MAX_MENU_ITEM = addr("wCurrentMenuItem"), addr("wMaxMenuItem")
+TOP_MENU_ITEM_Y, TOP_MENU_ITEM_X = addr("wTopMenuItemY"), addr("wTopMenuItemX")
+UI_LAYOUT_FLAGS = addr("hUILayoutFlags")   # hUILayoutFlags: bit 1, a menu single-spaced
+TILE_MAP_AT, TILE_ROWS, TILE_COLS = addr("wTileMap"), 18, 20
 FONT_FROM = 0x80                # the font's letters and digits on
 
 
@@ -364,7 +381,7 @@ def MENU_ITEM(memory) -> tuple:
 MENU_ITEM.small = True
 
 
-MOVE_MISSED_AT = 0xD05E                  # wMoveMissed
+MOVE_MISSED_AT = addr("wMoveMissed")
 
 
 def MOVE_MISSED(memory) -> tuple:
@@ -381,7 +398,8 @@ MOVE_MISSED.small = True
 
 
 # wPlayerSelectedMove, wPlayerMoveListIndex (the slot its PP comes from), wBattleMonMoves
-PLAYER_SELECTED_MOVE, PLAYER_MOVE_SLOT, PLAYER_MOVES = 0xCCDC, 0xCC2E, 0xD01B
+PLAYER_SELECTED_MOVE, PLAYER_MOVE_SLOT = addr("wPlayerSelectedMove"), addr("wPlayerMoveListIndex")
+PLAYER_MOVES = addr("wBattleMonMoves")
 
 
 def PLAYER_MOVE(memory) -> tuple:
@@ -444,11 +462,12 @@ SLEEP.small = True
 
 ATTACKS_LEFT = 4   # a multi-turn move's further turns the game draws at most
 # (w(Player|Enemy)BattleStatus1, w(Player|Enemy)NumAttacksLeft); THRASHING_ABOUT, USING_TRAPPING_MOVE
-MULTI_TURN = ((0xD061, 0xD069), (0xD066, 0xD06E))
+MULTI_TURN = ((addr("wPlayerBattleStatus1"), addr("wPlayerNumAttacksLeft")),
+              (addr("wEnemyBattleStatus1"), addr("wEnemyNumAttacksLeft")))
 MULTI_TURN_BITS = 1 << 1 | 1 << 5
 # ATTACKING_MULTIPLE_TIMES, and w(Player|Enemy)NumHits: its hits in all, by side.
 MULTI_HIT_BIT = 1 << 2
-NUM_HITS = (0xD073, 0xCD05)
+NUM_HITS = (addr("wPlayerNumHits"), addr("wEnemyNumHits"))
 
 
 def TRAPPING(memory) -> tuple:
@@ -475,7 +494,8 @@ TRAPPING.small = True
 
 # w(Player|Enemy)BattleStatus1's CONFUSED bit, w(Player|Enemy)ConfusedCounter
 # by side; the game draws 2 to CONFUSED_TURNS turns, counting down each.
-CONFUSION = ((0xD061, 0xD06A), (0xD066, 0xD06F))
+CONFUSION = ((addr("wPlayerBattleStatus1"), addr("wPlayerConfusedCounter")),
+             (addr("wEnemyBattleStatus1"), addr("wEnemyConfusedCounter")))
 CONFUSED_BIT, CONFUSED_TURNS = 1 << 7, 5
 
 
@@ -493,7 +513,7 @@ CONFUSED.small = True
 
 # w(Player|Enemy)DisabledMove by side: the move's slot in the high nibble,
 # the turns left in the low; the game draws 1 to DISABLED_TURNS.
-DISABLE, DISABLED_TURNS = (0xD06C, 0xD071), 8
+DISABLE, DISABLED_TURNS = (addr("wPlayerDisabledMove"), addr("wEnemyDisabledMove")), 8
 
 
 def DISABLED(memory) -> tuple:
@@ -509,7 +529,9 @@ def DISABLED(memory) -> tuple:
 DISABLED.small = True
 
 
-PIKACHU_HAPPINESS, PIKACHU_MOOD = 0xD46F, 0xD470      # wPikachuHappiness, wPikachuMood
+# Yellow only: Red has no Pikachu following the player, and no `pikachu` tier.
+if HAS_PIKACHU:
+    PIKACHU_HAPPINESS, PIKACHU_MOOD = addr("wPikachuHappiness"), addr("wPikachuMood")
 # The bands GetPikaPicAnimationScriptIndex reads them in.
 HAPPINESS_BANDS = ((0, 50), (51, 100), (101, 130), (131, 160), (161, 200), (201, 250), (251, 255))
 MOOD_BANDS = ((0, 40), (41, 127), (128, 128), (129, 210), (211, 255))
@@ -927,6 +949,9 @@ TIERS = {"tile": TILE_ANIMATION, "menu": MENU_CURSOR, "badges": BADGES, "random"
          "npc": NPC_DELAYS,
          # Made in main, from the video and the ROM's font.
          "shown": Shown}
+GAME_ONLY_TIERS = ("pikachu",)
+if not HAS_PIKACHU:
+    del TIERS["pikachu"]     # no Pikachu to read: `parse_tiers` passes the name over
 # Frames before the loss a write goes in: just before it, and further back,
 # doubling, before what the judge forgives has decided it -- an NPC a tile
 # off (22,760: 120 frames); the water's turn, whose counter only a write 60
@@ -936,7 +961,7 @@ RESYNC_LEADS = (40, 80, 160, 320, 640)
 # the nearest DRAWS within DRAW_SPAN before the loss: the game's own stirring
 # undoes a write made earlier (61,714: a miss drawn at 61,663, shown 51
 # frames later).
-RANDOM_BYTES, DRAW_SPAN, DRAWS = (0xFFD3, 0xFFD4), 160, 4
+RANDOM_BYTES, DRAW_SPAN, DRAWS = (addr("hRandomAdd"), addr("hRandomSub")), 160, 4
 # ... and on those nearest where the difference that ran into the loss began
 # (`onset`): NPCs that walked off on the draws just after the player came in
 # stood in the way 900 frames later (70,174), the judge forgiving them till
@@ -953,11 +978,13 @@ WORKED = 2
 # NPC is and faces: wSpriteStateData1 and 2), KINDS at most, goes to the
 # narrow beam: at 73,829 a trainer turned to face the player on one draw,
 # and only an A after a value that keeps it facing away reached the sign.
-OUTCOME, KINDS, SPRITES = 12, 6, range(0xC100, 0xC300)
+OUTCOME, KINDS, SPRITES = 12, 6, range(addr("wSpriteDataStart"), addr("wSpriteDataEnd"))
 # ... and, in a battle, what they do to each side's status: wEnemyMonStatus,
 # wBattleMonStatus, w(Player|Enemy)BattleStatus1-3 (219,161: THUNDERSHOCK's
 # paralysis, the sprites the same either way).
-STATUSES = (0xCFE8, 0xD017, 0xD061, 0xD062, 0xD063, 0xD066, 0xD067, 0xD068)
+STATUSES = tuple(addr(name) for name in (
+    "wEnemyMonStatus", "wBattleMonStatus", "wPlayerBattleStatus1", "wPlayerBattleStatus2",
+    "wPlayerBattleStatus3", "wEnemyBattleStatus1", "wEnemyBattleStatus2", "wEnemyBattleStatus3"))
 # A side effect leaves one of them, or a disabled move: DISABLE's slot is
 # drawn after the turn's damage (1,190,216: GRIMER's DISABLE took the video's
 # WATER GUN, the emulator's SURF).
@@ -1749,6 +1776,8 @@ def parse_tiers(text: str) -> tuple:
     if text.strip() in ("", "none"):
         return ()
     names = [t.strip() for t in text.split(",")]
+    # A tier the game has none of (Red: pikachu) is left out, not refused.
+    names = [t for t in names if t in TIERS or t not in GAME_ONLY_TIERS]
     unknown = [t for t in names if t not in TIERS]
     if unknown:
         raise ValueError(f"unknown resync tier(s) {unknown}; known: {sorted(TIERS)}")
@@ -3889,7 +3918,7 @@ def main() -> None:
                 from poke.symbols import load as load_symbols
 
                 rebuilt = rebuild_from_screens(pyboy, h5, first_frame, args.frames,
-                                               Path(ROM).read_bytes(), load_symbols())
+                                               Path(ROM).read_bytes(), load_symbols(SYM_PATH))
                 print(f"rebuilt from the window's screens: {json.dumps(rebuilt)}", flush=True)
         else:
             offset, _ = align(h5, snapper)
@@ -3924,7 +3953,7 @@ def main() -> None:
         from poke.symbols import load as load_symbols
         from scripts.sync_opening import text_classes
 
-        rom, symbols = Path(ROM).read_bytes(), load_symbols()
+        rom, symbols = Path(ROM).read_bytes(), load_symbols(SYM_PATH)
         glyphs, classes = font(rom, symbols), text_classes(snapper.colours)
         items = items_by_name(rom, symbols)
         shown = Shown(video, lambda frame: battle_hud(frame, classes, glyphs), rom, symbols,
@@ -3951,7 +3980,7 @@ def main() -> None:
                 from poke.symbols import load as load_symbols
 
                 apply_rebuilt(fresh_envs[-1].pyboy, rebuilt, Path(ROM).read_bytes(),
-                              load_symbols())
+                              load_symbols(SYM_PATH))
             return Replayer(fresh_envs[-1].pyboy, snapper, video, masks, offset)
         fresh_envs.append(boot())
         return Replayer(fresh_envs[-1], snapper, video, masks, offset)

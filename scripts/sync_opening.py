@@ -37,10 +37,10 @@ import numpy as np
 from pyboy import PyBoy
 
 from poke.env import SRAM_BYTES
+from poke.profile import HAS_PIKACHU, ROM, SYM_PATH, VBLANK_RANDOM_RETURN_OFFSET, addr, bank_addr
 from poke.synth import Pad
 from poke.video import Snapper, correct
 
-ROM = "pokeyellow.gbc"
 SYNC_SHARE = 0.98
 # A video frame with more of its pixels far from every palette colour than
 # the judge forgives is not judged: the first wild battle's flash and wipe
@@ -112,8 +112,10 @@ HP_BARS_FROM = 120_000
 # counts as text from BOULDERS_FROM on (verified before it on the share
 # alone). There a wrong box matched 0.15-0.6, a right one 1.0 but for a
 # text box opening over it (a few frames).
-BOULDER, MAP_SPRITE_DATA, SPRITE_STATE = 0x10, 0xD4E3, 0xC100
-BOULDER_SPRITES, BOULDER_SEEN, BOULDER_SLACK, BOULDER_SHARE = 14, 128, 2, 0.8
+BOULDER, MAP_SPRITE_DATA, SPRITE_STATE = 0x10, addr("wMapSpriteData"), addr("wSpriteStateData1")
+# Yellow's sprite 15 is Pikachu (PIKACHU_SPRITE_INDEX); Red's maps can use it.
+BOULDER_SPRITES = 14 if HAS_PIKACHU else 15
+BOULDER_SEEN, BOULDER_SLACK, BOULDER_SHARE = 128, 2, 0.8
 BOULDERS_FROM = 1_338_000
 
 
@@ -195,7 +197,7 @@ WAVE = 8
 # Yellow's wIsInBattle (Red's is 0xD057, Yellow's wPartyGainExpFlags, set on
 # the overworld after a battle: 978,349's Cycling Road was judged as a wave,
 # the emulator's walk 4 px behind the video's in sync for 15 frames).
-IN_BATTLE_AT = 0xD056
+IN_BATTLE_AT = addr("wIsInBattle")
 
 
 def rows_shifted(a: np.ndarray, b: np.ndarray, most: int) -> float:
@@ -463,7 +465,7 @@ def anchored(state: str):
 
     env = PokeEnv(ROM, state, color=True)
     env.reset()
-    symbols = load()
+    symbols = load(SYM_PATH)
     set_names(env, symbols)
     set_text_speed(env, symbols, TEXT_FAST)
     return env
@@ -555,15 +557,19 @@ def rows_from_writes(writes: dict) -> np.ndarray:
 # frames while Random_ holds the old byte is stored over. Where a frame ended
 # between the load and the store (PC as listed), the byte is written again
 # where Random_ returns into Random.
-RANDOM_BANK, LOADED_BANK = 0x3D, 0xFFB8          # Random_'s bank, hLoadedROMBank
-RANDOM_WINDOWS = {0xFFD3: (0x67E1, 0x67E2), 0xFFD4: (0x67E9, 0x67EA)}
-RANDOM_RESUME = (0x00, 0x3E78)                   # Random, after its farcall
+RANDOM_BANK, LOADED_BANK = bank_addr("Random_")[0], addr("hLoadedROMBank")
+# Random_ + 5 / + 13: `adc b` / `sbc b`, then the store (Yellow 0x67E1 ...).
+RANDOM_WINDOWS = {addr("hRandomAdd"): (addr("Random_", 5), addr("Random_", 6)),
+                  addr("hRandomSub"): (addr("Random_", 13), addr("Random_", 14))}
+RANDOM_RESUME = bank_addr("Random", 0x0B)        # Random, after its farcall
 # Random's entry, and where the VBlank handler's call to it returns: any other
 # call draws a number the game decides with (61,663: an accuracy check).
-RANDOM_ENTRY, VBLANK_RANDOM_RETURN = (0x00, 0x3E6D), 0x1E2B
+RANDOM_ENTRY = bank_addr("Random")
+VBLANK_RANDOM_RETURN = addr("VBlank", VBLANK_RANDOM_RETURN_OFFSET)
 # The wild-encounter check reads hRandomAdd itself, calling no Random: its
 # read (TryDoWildEncounter.CanEncounter + 1) is a draw too (80,644).
-ENCOUNTER_READ = (0x04, 0x788F)
+ENCOUNTER_READ = bank_addr("TryDoWildEncounter.CanEncounter", 1)
+RANDOM_ADD = addr("hRandomAdd")                  # what a draw reads
 
 
 class Replayer:
@@ -637,9 +643,9 @@ class Replayer:
 
     def _read_drawing(self) -> None:
         if self.drawing is not None:
-            self.pyboy.memory[0xFFD3] = self.drawing
+            self.pyboy.memory[RANDOM_ADD] = self.drawing
             self.drawing = None
-        self.reads.append((self.e + self.offset, int(self.pyboy.memory[0xFFD3])))
+        self.reads.append((self.e + self.offset, int(self.pyboy.memory[RANDOM_ADD])))
 
     def _lost(self, address: int) -> bool:
         """Whether a write to `address` now would be stored over (see

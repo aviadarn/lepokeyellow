@@ -24,11 +24,12 @@ import numpy as np
 from pyboy import PyBoy
 
 from poke.env import SRAM_BYTES
+from poke.profile import addr
 from poke.video import Snapper
 from scripts.sync_opening import BOULDERS_FROM, HP_BARS_FROM, ROM, TEXT_LIMIT, TEXT_SLACK, Replayer, in_sync
 
-RANDOM_ADD = 0xFFD3
-RANDOM_SUB = 0xFFD4
+RANDOM_ADD = addr("hRandomAdd")
+RANDOM_SUB = addr("hRandomSub")
 STRICT_SHARE = 0.995
 
 
