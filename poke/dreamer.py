@@ -195,7 +195,8 @@ def check(arrays: dict[str, np.ndarray]) -> None:
         raise ValueError("action index out of range")
 
 
-def pack(episode_files: list[Path], out_dir: Path, chunk: int = CHUNK_STEPS) -> list[Path]:
+def pack(episode_files: list[Path], out_dir: Path, chunk: int = CHUNK_STEPS,
+         extra: dict | None = None) -> list[Path]:
     """Concatenate episode files into PokeDreamer-style fixed-size chunks.
 
     transitions_0001.npz, ... each `chunk` steps except the last. Episodes
@@ -204,7 +205,8 @@ def pack(episode_files: list[Path], out_dir: Path, chunk: int = CHUNK_STEPS) -> 
     """
     out_dir.mkdir(parents=True, exist_ok=True)
     written: list[Path] = []
-    pending: dict[str, list[np.ndarray]] = {key: [] for key in SCHEMA}
+    keys = list(SCHEMA) + list(extra or {})
+    pending: dict[str, list[np.ndarray]] = {key: [] for key in keys}
     held = 0
 
     def flush(n: int) -> None:
@@ -221,7 +223,7 @@ def pack(episode_files: list[Path], out_dir: Path, chunk: int = CHUNK_STEPS) -> 
 
     for path in episode_files:
         with np.load(path) as episode:
-            for key in SCHEMA:
+            for key in keys:
                 pending[key].append(episode[key])
             held += len(episode["actions"])
         while held >= chunk:
