@@ -110,6 +110,21 @@ def pick_states(rows: list[dict], count: int | None) -> list[int]:
     return sorted({int(round(k)) for k in np.linspace(0, len(rows) - 1, count)})
 
 
+def plan_branches(states: list[dict], branches: int,
+                  battle_branches: int | None = None) -> list[tuple[int, int]]:
+    """(state index, policy) per branch: `branches` per state, or
+    `battle_branches` for a state saved mid-battle (most of a battle start's
+    branch is battle). The policy alternates over all branches, so each
+    policy gets half whatever the counts."""
+    plan = []
+    for k, state in enumerate(states):
+        count = battle_branches if (battle_branches is not None
+                                    and state.get("in_battles")) else branches
+        for _ in range(count):
+            plan.append((k, len(plan) % 2))
+    return plan
+
+
 def main() -> None:
     from poke.dreamer_policies import POLICY_NAMES
 
@@ -118,6 +133,8 @@ def main() -> None:
     parser.add_argument("--states", default=f"states/longplay/{GAME}")
     parser.add_argument("--pick", type=int, default=None, help="states spread evenly (default all)")
     parser.add_argument("--branches", type=int, default=2, help="episodes per state")
+    parser.add_argument("--battle-branches", type=int, default=None,
+                        help="episodes per state saved mid-battle (default: --branches)")
     parser.add_argument("--steps", type=int, default=500, help="steps per episode")
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--seed", type=int, default=0)
@@ -133,15 +150,10 @@ def main() -> None:
     (out / "episodes").mkdir(parents=True, exist_ok=True)
     states = [dict({k: v for k, v in rows[i].items()}, state=str(states_dir / rows[i]["file"]))
               for i in chosen]
-    jobs = []
-    for s, row in enumerate(states):
-        for b in range(args.branches):
-            k = len(jobs)
-            # Alternate the policy per branch and per state, so one branch per
-            # state still covers both policies across the states.
-            policy = (b + s) % len(POLICY_NAMES)
-            jobs.append((k, s, row["state"], row["video_frame"], policy, args.steps,
-                         args.seed * 1_000_003 + k, str(out)))
+    jobs = [(k, s, states[s]["state"], states[s]["video_frame"], policy, args.steps,
+             args.seed * 1_000_003 + k, str(out))
+            for k, (s, policy) in enumerate(plan_branches(states, args.branches,
+                                                         args.battle_branches))]
     print(f"{GAME}: {len(jobs)} branches x {args.steps} steps from {len(states)} longplay states, "
           f"{args.workers} workers", flush=True)
     results, started = [], time.time()
