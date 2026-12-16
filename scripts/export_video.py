@@ -19,9 +19,12 @@ frame is unreadable (labels state 255); no step spans a split.
      * action = the step's press: the earliest A / B / START onset, else the
        direction held longest if held >= 8 frames, else pass. SELECT is not
        in PokeDreamer's action set and becomes pass (counted);
-     * RAM probes cannot be read off a video: map_ids / xs / ys / facings /
-       badges are 255 and the HP arrays -1, with `probes_known` False.
-       rewards are 0;
+     * RAM probes cannot be read off a video: without `--probes`, map_ids /
+       xs / ys / facings / badges are 255 and the HP arrays -1, with
+       `probes_known` False, and rewards are 0. With `--probes` (the labels
+       replayed in the emulator, scripts/longplay_states.py) every probe of
+       poke.dreamer is filled, plus party_counts / party_levels /
+       event_flag_counts and real rewards with their components;
      * extra: `frame_index` (video frame of obs), `segment_ids`,
        `held_masks` (N, 24) u1 -- the per-frame labels the action was
        chosen from, nothing thrown away -- `action_confidence`,
@@ -162,7 +165,21 @@ def _step_mode(modes: np.ndarray) -> int:
     return 0 if (modes == 0).any() else int(modes.max())
 
 
-def export_dreamer(video, labels, bounds, out: Path) -> dict:
+RAM_KEYS = ("map_ids", "xs", "ys", "facings", "in_battles", "dialog_opens", "badges",
+            "party_hps", "party_max_hps", "party_counts", "party_levels", "event_flag_counts")
+
+
+def export_dreamer(video, labels, bounds, out: Path, probes=None) -> dict:
+    """`probes`: per video frame RAM probes from replaying the labels
+    (scripts/longplay_states.py's h5: poke.longplay.PROBES plus `probed`).
+    With them every step carries its RAM fields (`probes_known` where that
+    frame was read, not passed by a frame shift) and real rewards, as
+    poke.dreamer's: rewards[t] is what the step earned, from its first frame
+    to the next step's."""
+    from poke.dreamer import REWARD_WEIGHTS, RewardTracker
+
+    if probes is not None:
+        probes = {k: np.asarray(probes[k][:]) for k in RAM_KEYS + ("probed",)}
     refs = video["frame_ref"][:]
     colours = video["colours"][:]
     held, held_p, verified, changed, events, unexplained = label_arrays(labels)
@@ -171,7 +188,9 @@ def export_dreamer(video, labels, bounds, out: Path) -> dict:
     rows: dict[str, list] = {k: [] for k in ("obs", "actions", "episode_starts", "frame_index",
                                                "segment_ids", "held_masks", "action_confidence",
                                                "verified", "verified_mode", "rule_events",
-                                               "rule_fixed", "rule_unexplained")}
+                                               "rule_fixed", "rule_unexplained",
+                                               "probes_known", "reward_explore", "reward_level",
+                                               "reward_badge", "reward_event", "probe_frame")}
     written, select_dropped, steps = [], 0, 0
 
     def flush(final=False):
@@ -190,7 +209,7 @@ def export_dreamer(video, labels, bounds, out: Path) -> dict:
                 "badges": np.full(take, 255, np.uint8),
                 "party_hps": np.full((take, 6), -1, np.int16),
                 "party_max_hps": np.full((take, 6), -1, np.int16),
-                "probes_known": np.zeros(take, bool),
+                "probes_known": np.array(rows["probes_known"][:take], bool),
                 "frame_index": np.array(rows["frame_index"][:take], np.int32),
                 "segment_ids": np.array(rows["segment_ids"][:take], np.int32),
                 "held_masks": np.stack(rows["held_masks"][:take]).astype(np.uint8),
@@ -201,6 +220,15 @@ def export_dreamer(video, labels, bounds, out: Path) -> dict:
                 "rule_fixed": np.array(rows["rule_fixed"][:take], np.uint8),
                 "rule_unexplained": np.array(rows["rule_unexplained"][:take], np.uint8),
             }
+            if probes is not None:
+                at = np.array(rows["probe_frame"][:take], np.int64)
+                for key in RAM_KEYS:
+                    arrays[key] = probes[key][at]
+                for c in ("explore", "level", "badge", "event"):
+                    arrays[f"reward_{c}"] = np.array(rows[f"reward_{c}"][:take], np.float32)
+                arrays["rewards"] = sum(np.float32(REWARD_WEIGHTS[c]) * arrays[f"reward_{c}"]
+                                        for c in ("explore", "level", "badge", "event")
+                                        ).astype(np.float32)
             path = out / f"transitions_{len(written) + 1:04d}.npz"
             np.savez_compressed(path, **arrays)
             written.append(str(path))
@@ -212,6 +240,10 @@ def export_dreamer(video, labels, bounds, out: Path) -> dict:
         starts = np.arange(start, stop - STEP + 1, STEP)
         if not len(starts):
             continue
+        tracker = None
+        if probes is not None:
+            tracker = RewardTracker()
+            tracker.start({key: probes[key][start] for key in RAM_KEYS})
         for k, s in enumerate(starts):
             # Read OBS_BATCH steps' frames at a time and flush full chunks as
             # they fill: one read per segment spans every unique frame in it
@@ -236,6 +268,13 @@ def export_dreamer(video, labels, bounds, out: Path) -> dict:
             rows["rule_events"].append(int(events[s:s + STEP].sum()))
             rows["rule_fixed"].append(int(changed[s:s + STEP].sum()))
             rows["rule_unexplained"].append(int(unexplained[s:s + STEP].sum()))
+            rows["probe_frame"].append(int(s))
+            rows["probes_known"].append(bool(probes is not None and probes["probed"][s]))
+            earned = (tracker.step({key: probes[key][min(s + STEP, stop - 1)] for key in RAM_KEYS})
+                      if tracker is not None else dict.fromkeys(("explore", "level", "badge",
+                                                                 "event"), 0.0))
+            for c, value in earned.items():
+                rows[f"reward_{c}"].append(value)
             steps += 1
         flush()
     flush(final=True)
@@ -296,6 +335,9 @@ def main() -> None:
     parser.add_argument("--labels", default="data/longplay/labels.h5")
     parser.add_argument("--out", default="data/longplay")
     parser.add_argument("--min-segment", type=int, default=240, help="frames")
+    parser.add_argument("--probes", default=None,
+                        help="per-frame RAM probes from replaying the labels "
+                             "(scripts/longplay_states.py: data/longplay/probes_<game>.h5)")
     args = parser.parse_args()
 
     out = Path(args.out)
@@ -310,7 +352,9 @@ def main() -> None:
         report = {"segments": len(bounds),
                   "frames_in_segments": int(sum(b - a for a, b in bounds)),
                   "frames": int(n)}
-        report["pokedreamer"] = export_dreamer(video, labels, bounds, out / "pokedreamer")
+        probes = h5py.File(args.probes) if args.probes else None
+        report["pokedreamer"] = export_dreamer(video, labels, bounds, out / "pokedreamer", probes)
+        report["probes"] = args.probes
         print("pokedreamer:", report["pokedreamer"], flush=True)
         report["schema3"] = export_schema3(video, labels, bounds, out / "longplay_schema3.h5")
         print("schema3:", report["schema3"], flush=True)
