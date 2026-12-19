@@ -16,7 +16,7 @@ import h5py
 import numpy as np
 
 from poke.profile import ROM
-from poke.script.legs import leg_class, target_of
+from poke.script.legs import leg_class, leg_writes, target_of
 
 
 def badge2_leg(badges_at_end: list[int]) -> int:
@@ -58,8 +58,10 @@ def main() -> None:
     legs = []
     for k in range(len(rows) - 1):
         f0, f1 = rows[k]["video_frame"], rows[k + 1]["video_frame"]
-        lo, hi = np.searchsorted(frames, [f0, f1])
-        cls = leg_class([tuple(w) for w in writes[lo:hi]], (counts[f0:f1], hps[f0:f1]))
+        # (f0, f1]: the write at f is already inside the state saved at f; the HP probe of
+        # frame f is read after that frame too, so the HP scan takes the same frames
+        cls = leg_class([tuple(w) for w in leg_writes(frames, writes, f0, f1)],
+                        (counts[f0 + 1:f1 + 1], hps[f0 + 1:f1 + 1]))
         legs.append({"k": k, "state": rows[k]["file"], "f0": f0, "f1": f1, "cls": cls,
                      "target": target(k + 1), "badges_at_end": rows[k + 1]["badges"]})
         targets.pop(k, None)

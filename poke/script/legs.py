@@ -84,3 +84,11 @@ def _facing(env) -> int:
         return facing(env)
     except AttributeError:      # a fake env without .game
         return 0
+
+
+def leg_writes(frames, writes, f0: int, f1: int):
+    """The state_writes rows belonging to the leg f0 -> f1."""
+    import numpy as np
+
+    lo, hi = np.searchsorted(frames, [f0, f1], side="right")     # (f0, f1]
+    return writes[lo:hi]

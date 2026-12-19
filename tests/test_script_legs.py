@@ -110,3 +110,15 @@ def test_hm_ids_follow_get_machine_name():
     assert "fe c9" in code and "c6 05" in code and "d6 c8" in code    # cp TM01, add 5, sub 0xC8
     for n, key in enumerate(("HM01", "HM02", "HM03", "HM04", "HM05"), 1):
         assert legs.ITEM_IDS[key] < 0xC9 and legs.ITEM_IDS[key] + 5 - 0xC8 == n
+
+
+def test_leg_writes_are_taken_in_f0_exclusive_f1_inclusive():
+    """A frame-v write is applied before the tick that draws v, and the state saved at v is
+    taken after it: the write is already in state v, so it belongs to the leg ending at v."""
+    rows = np.array([[100, addr("wXCoord"), 1], [150, addr("wYCoord"), 2], [200, -1, 3]])
+    frames = rows[:, 0]
+    at_f0 = legs.leg_writes(frames, rows, 100, 200)
+    assert [r[0] for r in at_f0] == [150, 200]
+    assert legs.leg_class([tuple(r) for r in legs.leg_writes(frames, rows, 100, 100 + 49)], ALIVE) == "play"
+    assert legs.leg_class([tuple(r) for r in legs.leg_writes(frames, rows, 150, 200)], ALIVE) == "cut"   # write at f1
+    assert legs.leg_class([tuple(r) for r in legs.leg_writes(frames, rows, 100, 149)], ALIVE) == "play"  # write only at f0
