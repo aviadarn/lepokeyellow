@@ -669,3 +669,36 @@ def test_battles_are_claimed_by_the_plan_or_free():
                 assert leg.charged() == leg.rec.frames - leg.free
         finally:
             env.close()
+
+
+def test_losing_the_first_rival_battle_in_oaks_lab_is_no_blackout():
+    """HandlePlayerBlackOut (checked in the ROM: cp OPP_RIVAL1, cp OAKS_LAB, ret z)
+    lets the player lose the rival battle in Oak's lab: the game goes on, so a
+    fainted party there must not stop the leg as a blackout (leg 23 did, once C1
+    made it fight)."""
+    from poke.profile import addr
+    from poke.script.exec import start_env
+
+    env = start_env(BEDROOM)
+    try:
+        leg = _bare_leg(env)
+        m = env.pyboy.memory
+        m[addr("wCurOpponent")], m[addr("wCurMap")] = 0xE1, 0x28        # OPP_RIVAL1, OAKS_LAB
+        assert leg.loss_allowed()
+        m[addr("wCurMap")] = 0x0C                                       # the rival on Route 22
+        assert not leg.loss_allowed()
+        m[addr("wCurOpponent")], m[addr("wCurMap")] = 0xE2, 0x28        # another opponent in the lab
+        assert not leg.loss_allowed()
+    finally:
+        env.close()
+
+
+@pytest.mark.skipif(not (LEGS.exists() and PLANS.exists() and GRAPH.exists() and LABELS.exists()),
+                    reason="needs the leg table, plans, walk graph and labels")
+def test_leg_23_lost_lab_battle_goes_on():
+    from scripts.script_legs import context, play
+
+    table = json.loads(LEGS.read_text())["legs"]
+    info = {}
+    ok, reason, _ = play(table[23], table[24], 0, context(), info=info)
+    assert reason != "blackout" and info["battle_log"] and info["battle_log"][0]["kind"] == 2

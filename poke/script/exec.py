@@ -174,6 +174,9 @@ _WALK, _JOY_IGNORE = addr("wWalkCounter"), addr("wJoyIgnore")
 _SIMULATED = addr("wSimulatedJoypadStatesIndex")
 _BATTLE, _TILES, _ENEMY = addr("wIsInBattle"), addr("wTileMap"), addr("wEnemyMonSpecies")
 _LAST_MAP, _GRASS = addr("wLastMap"), addr("wGrassTile")
+_OPPONENT = addr("wCurOpponent")
+#: HandlePlayerBlackOut: the rival's first battle (OPP_RIVAL1) in OAKS_LAB may be lost
+OPP_RIVAL1, OAKS_LAB = 0xE1, 0x28
 _GRASS_RATE, _WATER_RATE, _SURF = addr("wGrassRate"), addr("wWaterRate"), addr("wWalkBikeSurfState")
 SURFING = 2          # wWalkBikeSurfState
 _PARTY_COUNT, _PARTY_SPECIES, _PARTY_HP = (addr("wPartyCount"), addr("wPartySpecies"),
@@ -581,6 +584,11 @@ class _Leg:
     def settled(self) -> bool:
         return quiet(self.env) and not self.window()
 
+    def loss_allowed(self) -> bool:
+        """The game goes on after losing this battle: the rival's first, in Oak's
+        lab (HandlePlayerBlackOut returns before the blackout there)."""
+        return self.mem[_OPPONENT] == OPP_RIVAL1 and self.mem[_MAP] == OAKS_LAB
+
     def fainted(self) -> bool:
         n = min(int(self.mem[_PARTY_COUNT]), 6)
         hp = [self.mem[_PARTY_HP + k * PARTY_MON_BYTES] | self.mem[_PARTY_HP + k * PARTY_MON_BYTES + 1]
@@ -622,7 +630,8 @@ class _Leg:
                 catch = self.catch if self.owes_catch() else None
                 for mask in choose_battle_input(self.env, self.rng, catch, self.run_p):
                     self.press(mask, "battle")
-                if self.stop_on_blackout and self.fainted():
+                if (self.stop_on_blackout and self.mem[_BATTLE] and self.fainted()
+                        and not self.loss_allowed()):          # the battle's end clears wCurOpponent
                     raise _Stop("blackout")
         finally:
             if phase is None:
@@ -1153,7 +1162,8 @@ def run_leg(state_path, plan, target: dict, pace, rng, budget: int, graph, *,
     windows: `human_windows` of the leg (choice/menu alignment; else 0).
     catch_species: the species battles try to catch (battle.CATCH_ANY: any);
     with `target_state` and no catch_species, `catch_target(plan, ...)`.
-    stop_on_blackout: a whole party at 0 HP ends the attempt ("blackout").
+    stop_on_blackout: a whole party at 0 HP ends the attempt ("blackout"),
+    except in the one battle the game lets the player lose (`loss_allowed`).
     leg_cls: the leg's class (legs.json "cls"); "cutscene" drops map and tile
     from the success test (flags, key items, owned gates, party only);
     "pregame" replays the plan's `replay` buttons verbatim from the state as
