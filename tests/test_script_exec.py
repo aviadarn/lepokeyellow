@@ -430,3 +430,46 @@ def test_same_state_plan_and_seed_play_the_same_frames():
     for key in ("held_masks", "obs", "actions", "controller_ids", "ys", "xs"):
         assert np.array_equal(a[3][key], b[3][key]), key
     assert not np.array_equal(a[3]["held_masks"], c[3]["held_masks"]) or a[2]["pace"] != c[2]["pace"]
+
+
+def test_success_is_checked_again_at_the_end_of_the_last_step():
+    """The recorder keeps whole 24-frame steps, so a leg that meets its target
+    mid-step is padded with released frames. B checkpoints on the recorded end
+    state: the target is tested again after the padding, and the leg goes on
+    if it no longer holds (here forced: the first re-test fails)."""
+    import poke.script.exec as ex
+    from poke.script.exec import TICKS_PER_ACTION, reached, run_leg, start_env
+    from poke.script.pace import Pace
+    from poke.script.plan import Phase
+
+    plan = [Phase("walk", 0, 50, dest=(38, 3, 2)), Phase("walk", 50, 100, dest=(38, 3, 1))]
+    target = _target_at(BEDROOM, x=1)
+    quiet_pace = Pace(idle_p=0, peek_p=0, grass_p=0, turn_p=0, epsilon=0)
+    env = start_env(BEDROOM)
+    try:
+        info = {}
+        ok, reason, _ = run_leg(BEDROOM, plan, target, quiet_pace, np.random.default_rng(0),
+                                budget=1800, graph=_bedroom_graph(), env=env, info=info)
+        assert (ok, reason) == (True, "at_target")
+        assert info["frames"] % TICKS_PER_ACTION == 0   # success taken at a step boundary
+        assert reached(env, target)                      # ... on the state that was recorded
+    finally:
+        env.close()
+
+    calls = []
+
+    def flaky(env, target, place=True):
+        calls.append(env.pyboy.memory[ex._X])
+        return len(calls) != 2 and reached(env, target, place)   # the re-test after padding fails once
+
+    import pytest as _pytest
+    mp = _pytest.MonkeyPatch()
+    mp.setattr(ex, "reached", flaky)
+    try:
+        info = {}
+        ok, reason, _ = run_leg(BEDROOM, plan, target, quiet_pace, np.random.default_rng(0),
+                                budget=1800, graph=_bedroom_graph(), info=info)
+    finally:
+        mp.undo()
+    assert (ok, reason) == (True, "at_target")
+    assert len(calls) >= 3 and info["padding_lost"] == 1

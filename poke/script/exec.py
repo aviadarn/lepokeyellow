@@ -81,7 +81,10 @@ heals, shopping and talk that sets no flag, and stopping early would drop
 exactly that. Only then is success checked: after the last phase, then on
 arriving on the target tile and once a step while on it, as the run walks
 to the target tile and keeps serving battles and text (and, in a leg that
-must catch, hunting) until the budget runs out. A plan with no phases is
+must catch, hunting) until the budget runs out. A success found mid-step is
+padded with released frames to the end of its 24-frame step and tested again
+there (the recorded end state must meet the target: B checkpoints on it); if
+it no longer holds, the leg goes on. A plan with no phases is
 checked before the first frame. Reasons: REASONS; `no_catch` is a budget
 miss with a catch still owed (catch_species set, party short of the
 target's): luck, kept apart from the toolkit's failures.
@@ -116,7 +119,7 @@ STAT_KEYS = ("stalls", "replans", "battles", "unplanned_text", "unplanned_window
              "early_choices", "late_choices", "choice_as_text", "choice_no_window",
              "text_skipped", "battle_skipped", "walks_failed", "walk_timeouts", "no_path",
              "live_exits", "game_moves", "poke_around", "hunts", "idles", "peeks", "turns",
-             "grass")
+             "grass", "padding_lost")
 UP, DOWN, LEFT, RIGHT = BIT["up"], BIT["down"], BIT["left"], BIT["right"]
 A, B, START = BIT["a"], BIT["b"], BIT["start"]
 DELTA = {UP: (-1, 0), DOWN: (1, 0), LEFT: (0, -1), RIGHT: (0, 1)}
@@ -430,16 +433,29 @@ class _Leg:
         self.rec.press(mask, tag)
         m = self.mem
         pos = (m[_MAP], m[_Y], m[_X])
-        # reached() reads the whole target (flags, bag, dex): on the tile (anywhere,
-        # for a cutscene leg), test it on arrival and then once a step
-        if (self.armed and self.on_target(pos)
-                and (pos != self.prev_pos or self.rec.frames % TICKS_PER_ACTION == 0)
-                and reached(self.env, self.target, self.place)):
-            raise _Stop("at_target")
         prev = self.prev_pos
         if prev is not None and pos[0] != prev[0] and _is_warp_tile(prev[0], pos[1], pos[2]):
             self.last_mid = pos                           # the new map's id over the old map's warp tile
         self.prev_pos = pos
+        # reached() reads the whole target (flags, bag, dex): on the tile (anywhere,
+        # for a cutscene leg), test it on arrival and then once a step
+        if (self.armed and self.on_target(pos)
+                and (pos != prev or self.rec.frames % TICKS_PER_ACTION == 0)
+                and reached(self.env, self.target, self.place)):
+            self.succeed()
+
+    def succeed(self) -> None:
+        """The target is met: released frames to the end of the step (the
+        recorder keeps whole steps), then the target is tested again, so the
+        recorded end state meets it (B checkpoints on it). If it no longer
+        does (a trainer saw the player, an NPC spoke), the leg goes on."""
+        while self.rec.frames % TICKS_PER_ACTION:
+            self.rec.press(0, "idle")
+        m = self.mem
+        self.prev_pos = (m[_MAP], m[_Y], m[_X])
+        if reached(self.env, self.target, self.place):
+            raise _Stop("at_target")
+        self.stats["padding_lost"] += 1
 
     def on_target(self, pos) -> bool:
         return pos == self.goal or not self.place
@@ -933,7 +949,7 @@ class _Leg:
         self.armed = True
         while True:                                       # until success or the budget
             if self.on_target(self.here()) and reached(self.env, self.target, self.place):
-                raise _Stop("at_target")
+                self.succeed()
             if self.service():
                 continue
             if not self.on_target(self.here()):
@@ -967,8 +983,8 @@ def run_leg(state_path, plan, target: dict, pace, rng, budget: int, graph, *,
     leg_cls: the leg's class (legs.json "cls"); "cutscene" drops map and tile
     from the success test (flags, key items, owned gates, party only).
     env: a PokeEnv to reuse (else one is made and closed).
-    info: filled with frames used (before the last step's padding), the
-    pace, run_p, catch_species, controller frame counts, replays, counters
+    info: filled with frames used (a success's padding to the end of its
+    step included: the target holds on the last recorded frame), the pace, run_p, catch_species, controller frame counts, replays, counters
     and CPU seconds."""
     own = env is None
     cpu = time.process_time()
