@@ -3,7 +3,8 @@
   .venv/bin/python -m scripts.script_report data/scripted/legs_badge2
 
 Prints and writes <dir>/report.json: success per leg class (play, cut, blackout,
-cutscene: `play` is the headline), per badge stretch (badges at the leg's end),
+cutscene, pregame: `play` is the headline), per badge stretch (badges at the
+leg's end; every class but pregame),
 failure reasons per class (`no_catch`, luck, kept apart), walks_failed and
 walk_timeouts (sum and worst leg), steps per CPU hour, frames used / human
 frames, the legs that failed every attempt, and compare_dreamer's metrics of
@@ -17,23 +18,26 @@ import json
 from collections import Counter, defaultdict
 from pathlib import Path
 
-CLASSES = ("play", "cut", "blackout", "cutscene")
+CLASSES = ("play", "cut", "blackout", "cutscene", "pregame")
+#: classes left out of the badge stretches: pre-game legs are the human's own
+#: buttons replayed, not the toolkit playing
+NOT_IN_STRETCHES = ("pregame",)
 
 
 def trivial(r: dict) -> bool:
-    """A zero-frame attempt (a leg already at its target): nothing was played."""
-    return r["frames"] == 0
+    """A zero-frame success (the start already met the target): nothing was
+    played. A zero-frame failure (no_path on the first frame, a timeout or
+    error before or during the leg) is a failure like any other."""
+    return bool(r["success"]) and r["frames"] == 0
 
 
 def rate(rows: list[dict]) -> dict:
-    """Success of the attempts that played; zero-frame attempts counted apart."""
+    """Success of the attempts that played; zero-frame successes counted apart."""
     real = [r for r in rows if not trivial(r)]
     ok = sum(1 for r in real if r["success"])
     n = len(real)
-    skipped = [r for r in rows if trivial(r)]
     return {"attempts": n, "success": ok, "rate": ok / n if n else None,
-            "trivial_success": sum(1 for r in skipped if r["success"]),
-            "trivial_fail": sum(1 for r in skipped if not r["success"])}
+            "trivial_success": sum(1 for r in rows if trivial(r))}
 
 
 def fail_reasons(rows: list[dict]) -> dict:
@@ -60,6 +64,7 @@ def build(rows: list[dict]) -> dict:
     cpu = sum(r.get("cpu_seconds", 0) for r in rows)
     steps = sum(r.get("steps", 0) for r in rows)
     played = [r for r in rows if not trivial(r)]
+    stretch_rows = [r for r in rows if r["cls"] not in NOT_IN_STRETCHES]
     human = sum(r.get("human_frames", 0) for r in played)
     tries = max((r["attempt"] for r in rows), default=-1) + 1
     always = [{"leg": k, "cls": rs[0]["cls"], "attempts": len(rs),
@@ -69,8 +74,8 @@ def build(rows: list[dict]) -> dict:
         "attempts": len(rows), "legs": len(by_leg),
         "play": rate([r for r in rows if r["cls"] == "play"]),      # the headline
         "per_class": {c: rate([r for r in rows if r["cls"] == c]) for c in classes},
-        "per_badge_stretch": {str(b): rate([r for r in rows if r.get("badges_at_end") == b])
-                              for b in sorted({r.get("badges_at_end") for r in rows
+        "per_badge_stretch": {str(b): rate([r for r in stretch_rows if r.get("badges_at_end") == b])
+                              for b in sorted({r.get("badges_at_end") for r in stretch_rows
                                                if r.get("badges_at_end") is not None})},
         "failure_reasons": {c: fail_reasons([r for r in rows if r["cls"] == c]) for c in classes},
         "walks_failed": worst(rows, "walks_failed"),
@@ -98,7 +103,7 @@ def main() -> None:
         rep["compare_dreamer"] = summarize(root)
     (root / "report.json").write_text(json.dumps(rep, indent=1))
     pct = lambda d: ((f"{d['success']}/{d['attempts']} = {100 * d['rate']:.1f}%" if d["attempts"] else "-")
-                     + f"  (trivial, 0 frames, apart: {d['trivial_success']} ok, {d['trivial_fail']} fail)")
+                     + f"  (trivial successes, 0 frames, apart: {d['trivial_success']})")
     print(f"{rep['legs']} legs, {rep['attempts']} attempts")
     print(f"PLAY success: {pct(rep['play'])}   (headline)")
     for c, d in rep["per_class"].items():

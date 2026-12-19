@@ -91,6 +91,9 @@ def test_cpu_timeout_does_not_hang_the_driver(tmp_path, monkeypatch):
 
 
 def test_trivial_rows_are_excluded_from_rates_and_counted_apart():
+    """Only a zero-frame SUCCESS is trivial (the start already met the target).
+    A zero-frame failure is a failure: no_path on the first frame (v1 leg 179
+    attempt 2), or a timeout/error row."""
     from scripts.script_report import build
 
     rows = [row(0, 0, "play", True, "at_target"), row(1, 0, "play", False, "budget"),
@@ -98,11 +101,25 @@ def test_trivial_rows_are_excluded_from_rates_and_counted_apart():
             row(3, 0, "play", False, "no_path", frames=0, steps=0),
             row(4, 0, "cut", True, "at_target", frames=0, steps=0)]
     rep = build(rows)
-    assert rep["play"]["rate"] == 0.5 and rep["play"]["attempts"] == 2
-    assert rep["play"]["trivial_success"] == 1 and rep["play"]["trivial_fail"] == 1
+    assert rep["play"]["rate"] == 1 / 3 and rep["play"]["attempts"] == 3
+    assert rep["play"]["trivial_success"] == 1
     assert rep["per_class"]["cut"]["attempts"] == 0 and rep["per_class"]["cut"]["trivial_success"] == 1
-    assert rep["failure_reasons"]["play"]["top"] == [("budget", 1)]
-    assert rep["frames_over_human"] == 2.0          # 200 / 100: the zero-frame rows add nothing
+    assert rep["failure_reasons"]["play"]["top"] == [("budget", 1), ("no_path", 1)]
+    assert rep["frames_over_human"] == 200 / 150   # the zero-frame failure's human frames count
+
+
+def test_error_and_timeout_rows_are_failures_in_the_rates():
+    from scripts.script_report import build
+
+    rows = [row(0, 0, "play", True, "at_target"),
+            row(1, 0, "play", False, "error", frames=0, steps=0),
+            row(2, 0, "play", False, "timeout", frames=5000, steps=0),
+            row(3, 0, "cut", False, "error", frames=0, steps=0)]
+    rep = build(rows)
+    assert rep["play"]["attempts"] == 3 and rep["play"]["success"] == 1
+    assert dict(rep["failure_reasons"]["play"]["top"]) == {"error": 1, "timeout": 1}
+    assert rep["per_class"]["cut"]["attempts"] == 1 and rep["per_class"]["cut"]["rate"] == 0.0
+    assert [x["leg"] for x in rep["always_failing_legs"]] == [1, 2, 3]
 
 
 def test_always_failing_uses_the_runs_attempt_count():
