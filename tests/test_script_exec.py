@@ -132,22 +132,50 @@ def test_cutscene_success_ignores_the_place():
     assert not ok                                   # a play leg still needs map and tile
 
 
-def test_walk_to_a_dest_outside_its_map_ends_on_that_map():
-    """Leg 17: a walk's dest is a mid-warp frame (the lab's map id over Pallet's
-    door coordinates, x=12 in a 10-tile-wide room) that the walk graph happens
-    to hold. On that map, the walk is done: no tile there to reach."""
+@pytest.mark.skipif(not (LEGS.exists() and PLANS.exists() and GRAPH.exists()),
+                    reason="needs the leg table, plans and walk graph")
+def test_walk_to_a_mid_warp_frame_is_done_at_the_door():
+    """Leg 28: the first walk's dest (0, 11, 5) is the frame leaving Oak's lab, Pallet's
+    id over the lab door's tile; the human then stood at (0, 11, 12) and walked north.
+    (0, 11, 5) is also a real Pallet tile: the run must not walk over to it and back."""
     from poke.script.exec import run_leg
+    from poke.script.nav import WalkGraph
     from poke.script.pace import Pace
     from poke.script.plan import Phase
 
-    outside = (38, 3, 12)                            # the bedroom is 8 tiles wide
-    g = _bedroom_graph(((38, 3, 7), outside))
+    leg = next(x for x in json.loads(LEGS.read_text())["legs"] if x["k"] == 28)
+    state = STATES / leg["state"]
+    phases = [Phase(**p) for p in json.loads((PLANS / "leg_0028.json").read_text())["phases"]]
+    assert tuple(phases[0].dest) == (0, 11, 5)
+    plan = phases[:5]                               # out of the lab, then to (0, 12, 12)
     info = {}
-    ok, reason, _ = run_leg(BEDROOM, [Phase("walk", 0, 50, dest=outside)], _target_at(BEDROOM),
-                            Pace(idle_p=0, peek_p=0, grass_p=0, turn_p=0, epsilon=0),
-                            np.random.default_rng(0), budget=600, graph=g, info=info)
+    ok, reason, arrays = run_leg(state, plan, _target_at(state, map=0, y=12, x=12),
+                                 Pace(idle_p=0, peek_p=0, grass_p=0, turn_p=0, epsilon=0),
+                                 np.random.default_rng(0), budget=3000,
+                                 graph=WalkGraph.load(GRAPH), info=info)
     assert (ok, reason) == (True, "at_target")
-    assert info["frames"] < 10
+    xs = arrays["xs"][arrays["map_ids"] == 0].astype(int)
+    arrived = int(np.argmax(xs >= 11))              # the first probes are the mid-warp frames
+    assert xs[arrived] >= 11 and xs[arrived:].min() >= 11  # then never west towards x=5
+    assert info["frames"] < 400
+
+
+def test_a_stuck_plan_walk_gives_up_and_the_next_phase_runs():
+    """A plan walk into the TV (a wall the graph calls a tile) is abandoned after
+    WALK_CAP frames of walking; the next phase runs and the leg succeeds."""
+    from poke.script.exec import WALK_CAP_MIN, run_leg
+    from poke.script.pace import Pace
+    from poke.script.plan import Phase
+
+    g = _bedroom_graph(((38, 3, 3), (38, 4, 3)))
+    plan = [Phase("walk", 0, 50, dest=(38, 4, 3)), Phase("walk", 50, 100, dest=(38, 3, 1))]
+    info = {}
+    ok, reason, _ = run_leg(BEDROOM, plan, _target_at(BEDROOM, x=1),
+                            Pace(idle_p=0, peek_p=0, grass_p=0, turn_p=0, epsilon=0),
+                            np.random.default_rng(0), budget=1800, graph=g, info=info)
+    assert (ok, reason) == (True, "at_target")
+    assert info["walks_failed"] == 1 and info["walk_timeouts"] == 1 and info["phases_done"] == 2
+    assert WALK_CAP_MIN <= info["frames"] < WALK_CAP_MIN + 200
 
 
 def test_a_one_frame_jump_is_the_games_not_a_walk():

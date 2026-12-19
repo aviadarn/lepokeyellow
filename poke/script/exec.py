@@ -28,10 +28,14 @@ Phases:
             (wLastMap, that map's warp dest_warp), read live. A new map
             re-plans. A warp sets wCurMap ~36 frames before it moves the
             coordinates off the old map's warp tile: the walker waits that
-            out (WARP_WAIT). A dest the plan cut on such a mid-warp frame
-            counts as reached on its map: one the graph lacks, once warped
-            into, and one outside its map's bounds (leg 17's (40, 11, 12),
-            which the graph does hold) at once. A walk phase shorter than
+            out (WARP_WAIT). A plan walk whose dest is the last warp's
+            mid-warp position (the plan cut the walk on that frame: 49 dests
+            before badge 2, some of them real tiles elsewhere on the map) is
+            done once that warp has happened, during the walk or before it.
+            A plan walk gives up after max(WALK_CAP_FACTOR x its human
+            frames, WALK_CAP_MIN) frames of its own walking and the next
+            phase runs (the post-plan walk is bound by the budget only). A
+            walk phase shorter than
             MIN_STEP frames (no step is that fast: on the plans before badge
             2, all 1-frame coordinate jumps after wJoyIgnore, i.e. warp
             arrivals and scripted placements) whose dest is more than a tile
@@ -122,6 +126,11 @@ POKE_WAIT = 20       # frames after each A of `poke_around` for a box to open
 REPLAY_TAIL = 30     # released frames a replay's last press gets to close its window
 WARP_WAIT = 60       # frames to wait for a warp's new coordinates (~36 measured)
 MIN_STEP = 8         # frames of the fastest step (bike); a shorter "walk" is the game's move
+#: A plan walk phase gives up after max(WALK_CAP_FACTOR x the human's frames for it,
+#: WALK_CAP_MIN) frames of its own walking (battles and text it serves on the way
+#: not counted): 4x is past the leg budget's 3x margin, and 600 frames lets the
+#: stall / wait cycle (STALL + WAIT = 64 frames) try ~9 times for an NPC to move.
+WALK_CAP_FACTOR, WALK_CAP_MIN = 4, 600
 HOLD = 3             # frames a deliberate tap is held (a 1-frame press is not always seen)
 TEXT_HOLD = 2
 RUN_P = 0.3
@@ -325,13 +334,6 @@ def _maps() -> dict:
     return _MAPS
 
 
-def _off_map(node) -> bool:
-    """A (map, y, x) outside its map's bounds: a mid-warp frame (the new map's
-    id over the old map's coordinates), whatever the walk graph holds."""
-    info = _maps().get(node[0])
-    return info is not None and not (0 <= node[1] < 2 * info.height and 0 <= node[2] < 2 * info.width)
-
-
 def _is_warp_tile(map_id: int, y: int, x: int) -> bool:
     info = _maps().get(map_id)
     return info is not None and any((w.y, w.x) == (y, x) for w in info.warps)
@@ -413,6 +415,7 @@ class _Leg:
         self.armed = False                                # success is checked once the plan is done
         self.phases_done = 0
         self.prev_pos = None
+        self.last_mid = None                              # the last warp's mid-warp position
 
     # -- frames and reads
     def press(self, mask: int, tag: str) -> None:
@@ -427,6 +430,9 @@ class _Leg:
                 and (pos != self.prev_pos or self.rec.frames % TICKS_PER_ACTION == 0)
                 and reached(self.env, self.target, self.place)):
             raise _Stop("at_target")
+        prev = self.prev_pos
+        if prev is not None and pos[0] != prev[0] and _is_warp_tile(prev[0], pos[1], pos[2]):
+            self.last_mid = pos                           # the new map's id over the old map's warp tile
         self.prev_pos = pos
 
     def on_target(self, pos) -> bool:
@@ -537,8 +543,12 @@ class _Leg:
             self.stats["game_moves"] += 1                # a warp's arrival or a script's placement
             self.settle()
             return
-        if not self.walk(dest):
-            self.stats["walks_failed"] += 1
+        cap = max(WALK_CAP_FACTOR * (ph.f1 - ph.f0), WALK_CAP_MIN)
+        try:
+            if not self.walk(dest, cap=cap, mid_ok=True):
+                self.stats["walks_failed"] += 1
+        finally:
+            self.last_mid = None                          # a mid-warp dest belongs to this phase only
 
     def phase_interact(self, ph) -> None:
         self.settle()
@@ -840,14 +850,24 @@ class _Leg:
                 return
             self.press(0, "nav")
 
-    def walk(self, dest, give_up: int | None = None) -> bool:
-        """Walk to `dest`; False if no route exists (or a detour gave up)."""
+    def walk(self, dest, give_up: int | None = None, cap: int | None = None,
+             mid_ok: bool = False) -> bool:
+        """Walk to `dest`; False if no route exists, a detour gave up (give_up
+        stalls) or `cap` frames of walking went by (battles and text served on
+        the way not counted). mid_ok: dest == the last warp's mid-warp
+        position counts as reached."""
         blocked: set = set()
         route_next: dict = {}
-        stall = tries = stalls = 0
+        stall = tries = stalls = served = 0
+        start = self.rec.frames
         last = self.here()
         while True:
+            if cap is not None and self.rec.frames - start - served >= cap:
+                self.stats["walk_timeouts"] += 1
+                return False
+            before = self.rec.frames
             if self.service():
+                served += self.rec.frames - before
                 route_next, stall = {}, 0
                 last = self.here()
                 continue
@@ -858,12 +878,10 @@ class _Leg:
                         self.warp_wait(here)               # the new map's id over the old map's warp tile
                         here = self.here()
                     route_next = {}                        # new map: its live exits
-                    if here[0] == dest[0] and dest not in self.graph.adj:
-                        return True                        # the plan's dest was this warp's mid-warp frame
                 stall = tries = 0
                 last = here
-            if here == dest or (here[0] == dest[0] and _off_map(dest)):
-                return True                                # (a mid-warp dest: on its map is all there is)
+            if here == dest or (mid_ok and dest == self.last_mid):
+                return True
             if here not in route_next:
                 r = self.route(here, dest, blocked)
                 if r is None:
@@ -980,7 +998,8 @@ def run_leg(state_path, plan, target: dict, pace, rng, budget: int, graph, *,
                                                       "early_choices", "late_choices",
                                                       "choice_as_text",
                                                       "choice_no_window", "text_skipped",
-                                                      "battle_skipped", "walks_failed", "no_path",
+                                                      "battle_skipped", "walks_failed",
+                                                      "walk_timeouts", "no_path",
                                                       "live_exits", "game_moves", "poke_around",
                                                       "hunts",
                                                       "idles", "peeks", "turns", "grass")})
