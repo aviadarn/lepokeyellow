@@ -345,3 +345,30 @@ def test_choice_phase_replays_human_buttons():
     finally:
         env.close()
     assert seen > 0
+
+
+def test_run_leg_closes_its_emulator_and_reports_frames_on_any_exception(monkeypatch):
+    """A phase that raises (an unknown kind, after a walk) must not leak the
+    PyBoy that run_leg made, and the frames played so far reach `info`: the
+    driver's error and timeout rows keep the frames used."""
+    import poke.env
+    from poke.script.exec import run_leg
+    from poke.script.pace import Pace
+    from poke.script.plan import Phase
+
+    target = _target_at(BEDROOM)
+    closed = []
+    real_close = poke.env.PokeEnv.close
+
+    def spy(self):
+        closed.append(True)
+        return real_close(self)
+
+    monkeypatch.setattr(poke.env.PokeEnv, "close", spy)
+    plan = [Phase("walk", 0, 50, dest=(38, 3, 2)), Phase("bogus", 50, 60)]
+    info = {}
+    with pytest.raises(AttributeError):
+        run_leg(BEDROOM, plan, target, Pace(idle_p=0, peek_p=0, grass_p=0, turn_p=0, epsilon=0),
+                np.random.default_rng(0), budget=1800, graph=_bedroom_graph(), info=info)
+    assert closed == [True]
+    assert info["frames"] >= 2 * 8                  # the walk's two steps were played

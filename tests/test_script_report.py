@@ -64,12 +64,14 @@ def test_error_does_not_crash_the_driver(tmp_path, monkeypatch):
     monkeypatch.setattr(drv, "context", lambda *a: {})
     monkeypatch.setattr("poke.script.exec.start_env", lambda *a, **k: None)
 
-    def boom(*a, **k):
+    def boom(leg, nxt, attempt, ctx, env, info):
+        info["frames"] = 321                         # run_leg fills it before re-raising
         raise RuntimeError("bad plan")
 
     monkeypatch.setattr(drv, "play", boom)
     r = drv.run_attempt((_leg(), _leg(4), 1, str(tmp_path)))
     assert (r["success"], r["reason"]) == (False, "error") and "bad plan" in r["error"]
+    assert r["frames"] == 321                        # the frames used stay on the row
     assert "bad plan" in (tmp_path / "errors.log").read_text()
 
 

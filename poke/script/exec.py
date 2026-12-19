@@ -111,6 +111,12 @@ from poke.script.record import Recorder
 from poke.synth import BIT, BUTTONS
 
 REASONS = ("at_target", "budget", "no_catch", "blackout", "no_path")
+#: _Leg.stats counters copied into run_leg's info
+STAT_KEYS = ("stalls", "replans", "battles", "unplanned_text", "unplanned_windows",
+             "early_choices", "late_choices", "choice_as_text", "choice_no_window",
+             "text_skipped", "battle_skipped", "walks_failed", "walk_timeouts", "no_path",
+             "live_exits", "game_moves", "poke_around", "hunts", "idles", "peeks", "turns",
+             "grass")
 UP, DOWN, LEFT, RIGHT = BIT["up"], BIT["down"], BIT["left"], BIT["right"]
 A, B, START = BIT["a"], BIT["b"], BIT["start"]
 DELTA = {UP: (-1, 0), DOWN: (1, 0), LEFT: (0, -1), RIGHT: (0, 1)}
@@ -966,25 +972,34 @@ def run_leg(state_path, plan, target: dict, pace, rng, budget: int, graph, *,
     and CPU seconds."""
     own = env is None
     cpu = time.process_time()
-    env = start_env(state_path, env)
-    if catch_species is None and target_state is not None:
-        catch_species = new_species(state_path, target_state, env)   # env back at the start
-    rec = Recorder(env.pyboy, env, leg_id, attempt_id,
-                   _state_index(state_path) if state_id is None else state_id)
-    leg = _Leg(env, rec, plan, target, pace, rng, budget, graph, windows, catch_species,
-               run_p, stop_on_blackout, place=leg_cls != "cutscene")
-    reason = "budget"
+    if own:
+        from poke.env import PokeEnv
+
+        env = PokeEnv(ROM, str(state_path), color=True)
+    rec = None
+    finished = False
     try:
-        leg.play()
-    except _Stop as stop:
-        reason = stop.reason
-    if reason == "budget" and leg.owes_catch():
-        reason = "no_catch"
-    frames = rec.frames
-    success = reason == "at_target"
-    try:
+        start_env(state_path, env)
+        if catch_species is None and target_state is not None:
+            catch_species = new_species(state_path, target_state, env)   # env back at the start
+        rec = Recorder(env.pyboy, env, leg_id, attempt_id,
+                       _state_index(state_path) if state_id is None else state_id)
+        leg = _Leg(env, rec, plan, target, pace, rng, budget, graph, windows, catch_species,
+                   run_p, stop_on_blackout, place=leg_cls != "cutscene")
+        reason = "budget"
+        try:
+            leg.play()
+        except _Stop as stop:
+            reason = stop.reason
+        if reason == "budget" and leg.owes_catch():
+            reason = "no_catch"
+        frames = rec.frames
+        success = reason == "at_target"
         arrays = rec.arrays(success)
+        finished = True
     finally:
+        if not finished and info is not None and rec is not None:
+            info.update(frames=rec.frames, controllers=rec.controller_frames())  # what was played
         if own:
             env.close()
     if info is not None:
@@ -993,14 +1008,5 @@ def run_leg(state_path, plan, target: dict, pace, rng, budget: int, graph, *,
                     catch_species=catch_species, controllers=rec.controller_frames(),
                     phases_done=leg.phases_done, replays=leg.replays,
                     battle_log=leg.battles, cpu_seconds=round(time.process_time() - cpu, 3),
-                    **{k: int(leg.stats[k]) for k in ("stalls", "replans", "battles",
-                                                      "unplanned_text", "unplanned_windows",
-                                                      "early_choices", "late_choices",
-                                                      "choice_as_text",
-                                                      "choice_no_window", "text_skipped",
-                                                      "battle_skipped", "walks_failed",
-                                                      "walk_timeouts", "no_path",
-                                                      "live_exits", "game_moves", "poke_around",
-                                                      "hunts",
-                                                      "idles", "peeks", "turns", "grass")})
+                    **{k: int(leg.stats[k]) for k in STAT_KEYS})
     return success, reason, arrays
