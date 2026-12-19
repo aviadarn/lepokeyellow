@@ -144,3 +144,17 @@ def test_change_between_two_exits_is_credited_to_neither():
     near.add_trace([2, 2, 3, 3], [7, 7, 5, 5], [3, 3, 6, 6], info)
     near.add_warps(info)
     assert near.adj[(2, 7, 3)] == {(3, 5, 6)}
+
+
+def test_change_from_normal_warp_is_not_credited_to_neighbouring_exit():
+    from poke.warp import MapInfo, Warp
+
+    info = _exit_info()
+    info[2] = MapInfo(2, "In", 1, 4, 4, (Warp(7, 3, 0, 0xFF), Warp(7, 4, 0, 5)))
+    info[5] = MapInfo(5, "C", 1, 4, 4, (Warp(1, 1, 0, 2),))
+    g = WalkGraph()                    # maps 1 and 3 both lead in, so no unique outer map
+    g.add_trace([2, 2, 3, 3], [7, 7, 5, 5], [4, 4, 6, 6], info)   # leaves from the normal warp (7,4)
+    g.add_warps(info)
+    assert not g.adj.get((2, 7, 3))
+    assert g.last_exits["trace"] == 0 and g.last_exits["unresolved"] == 1
+    assert g.skipped_normal == 1

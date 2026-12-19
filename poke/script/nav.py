@@ -33,7 +33,8 @@ class WalkGraph:
         self.mask: dict[tuple[Node, Node], int] = {}
         self._rev: dict[Node, set[Node]] | None = None
         self.changes: set[tuple[Node, int]] = set()   # (source tile, destination map) seen in the trace
-        self.last_exits = {"trace": 0, "unique": 0, "unresolved": 0}
+        self.last_exits = {"trace": 0, "unique": 0, "unresolved": 0, "multi": 0}
+        self.skipped_normal = 0
 
     # ---- construction -------------------------------------------------
     def add_edge(self, a: Node, b: Node, source: str = "trace") -> None:
@@ -106,7 +107,13 @@ class WalkGraph:
         exits_of = {mid: [(w.y, w.x) for w in inf.warps if w.dest_map == LAST_MAP]
                     for mid, inf in map_info.items()}
         credited: dict[tuple[int, int, int], set[int]] = {}
+        normal = {(mid, w.y, w.x) for mid, inf in map_info.items()
+                  for w in inf.warps if w.dest_map != LAST_MAP}
+        self.skipped_normal = 0
         for (s, d) in self.changes:
+            if s in normal:                    # left by a normal warp, not by an exit
+                self.skipped_normal += 1
+                continue
             near = sorted((abs(s[1] - ey) + abs(s[2] - ex), (ey, ex)) for ey, ex in exits_of.get(s[0], []))
             if near and near[0][0] <= 1 and (len(near) == 1 or near[1][0] > near[0][0]):
                 credited.setdefault((s[0],) + near[0][1], set()).add(d)
