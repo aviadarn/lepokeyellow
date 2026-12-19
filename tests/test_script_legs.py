@@ -59,3 +59,54 @@ def test_target_reads_key_items_only():
     assert (t["map"], t["y"], t["x"], t["party"], t["owned"]) == (7, 4, 9, 2, 2)
     assert t["event_flags"].startswith("81") and len(t["event_flags"]) == 2 * legs.EVENT_FLAG_BYTES
     assert legs.EVENT_FLAG_BYTES == 320
+
+
+# --- item ids against the ROM's own name table -----------------------------------------------
+import os  # noqa: E402
+
+import pytest  # noqa: E402
+
+from poke.profile import PROFILE, ROM  # noqa: E402
+
+EXPECTED = {"TOWN_MAP": "TOWN MAP", "BICYCLE": "BICYCLE", "OLD_AMBER": "OLD AMBER",
+            "DOME_FOSSIL": "DOME FOSSIL", "HELIX_FOSSIL": "HELIX FOSSIL",
+            "SECRET_KEY": "SECRET KEY", "BIKE_VOUCHER": "BIKE VOUCHER", "CARD_KEY": "CARD KEY",
+            "S_S_TICKET": "S.S.TICKET", "GOLD_TEETH": "GOLD TEETH", "COIN_CASE": "COIN CASE",
+            "OAKS_PARCEL": "OAK's PARCEL", "SILPH_SCOPE": "SILPH SCOPE",
+            "POKE_FLUTE": "POKé FLUTE", "LIFT_KEY": "LIFT KEY"}
+CHARS = {0x7F: " ", 0xE8: ".", 0xBA: "é", 0xE0: "'", 0xBD: "'s"}   # 0xBD is the single 's glyph of OAK's
+
+
+def _decode(raw: bytes) -> str:
+    return "".join(CHARS.get(b) or (chr(b - 0x80 + 65) if 0x80 <= b <= 0x99 else
+                                    chr(b - 0xA0 + 97) if 0xA0 <= b <= 0xB9 else "?")
+                   for b in raw)
+
+
+@pytest.mark.skipif(not os.path.exists(ROM), reason="ROM absent")
+def test_item_ids_decode_to_their_names_in_the_rom():
+    rom = open(ROM, "rb").read()
+    bank, address = PROFILE.symbols["ItemNames"]
+    offset, names, cur = bank * 0x4000 + address - 0x4000, [], bytearray()
+    while len(names) < 0x4C:               # names are 0x50-terminated, ids start at 1
+        b = rom[offset]
+        offset += 1
+        if b == 0x50:
+            names.append(bytes(cur))
+            cur = bytearray()
+        else:
+            cur.append(b)
+    for key, want in EXPECTED.items():
+        assert _decode(names[legs.ITEM_IDS[key] - 1]) == want, key
+
+
+@pytest.mark.skipif(not os.path.exists(ROM), reason="ROM absent")
+def test_hm_ids_follow_get_machine_name():
+    """HMs have no ItemNames entry: GetMachineName (bank 0) prints ids below TM01
+    (0xC9) as HM, numbered (id + 5) - 0xC8; check those instructions in the ROM."""
+    rom = open(ROM, "rb").read()
+    start = PROFILE.symbols["GetMachineName"][1]
+    code = rom[start:start + 0x30].hex(" ")
+    assert "fe c9" in code and "c6 05" in code and "d6 c8" in code    # cp TM01, add 5, sub 0xC8
+    for n, key in enumerate(("HM01", "HM02", "HM03", "HM04", "HM05"), 1):
+        assert legs.ITEM_IDS[key] < 0xC9 and legs.ITEM_IDS[key] + 5 - 0xC8 == n
