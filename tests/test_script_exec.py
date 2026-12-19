@@ -401,3 +401,32 @@ def test_a_game_move_phase_forgets_the_last_warps_mid_position():
         assert leg.stats["game_moves"] == 1 and leg.last_mid is None
     finally:
         env.close()
+
+
+def test_same_state_plan_and_seed_play_the_same_frames():
+    """B rolls back to a checkpoint and replays from it: an attempt must be a
+    pure function of (state, plan, seed). Pace sampled as the driver does, with
+    idles, peeks, turns and detours on."""
+    from poke.script.exec import run_leg
+    from poke.script.pace import Pace
+    from poke.script.plan import Phase
+
+    plan = [Phase("walk", 0, 60, dest=(38, 3, 2)), Phase("idle", 60, 90),
+            Phase("walk", 90, 160, dest=(38, 6, 5)), Phase("walk", 160, 220, dest=(38, 2, 6))]
+    target = _target_at(BEDROOM, y=2, x=6)
+    graph = _bedroom_graph()
+
+    def attempt(seed):
+        rng = np.random.default_rng(seed)
+        pace = Pace().sample(rng)
+        info = {}
+        ok, reason, arrays = run_leg(BEDROOM, plan, target, pace, rng, budget=1800, graph=graph,
+                                     info=info)
+        return ok, reason, info, arrays
+
+    a, b, c = attempt(7), attempt(7), attempt(8)
+    assert a[:2] == b[:2] == (True, "at_target")
+    assert a[2]["frames"] == b[2]["frames"] and a[2]["pace"] == b[2]["pace"]
+    for key in ("held_masks", "obs", "actions", "controller_ids", "ys", "xs"):
+        assert np.array_equal(a[3][key], b[3][key]), key
+    assert not np.array_equal(a[3]["held_masks"], c[3]["held_masks"]) or a[2]["pace"] != c[2]["pace"]
