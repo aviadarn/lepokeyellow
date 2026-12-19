@@ -544,13 +544,13 @@ class _Leg:
 
     def phase_walk(self, ph) -> None:
         dest, here = tuple(int(v) for v in ph.dest), self.here()
-        if ph.f1 - ph.f0 < MIN_STEP and (dest[0] != here[0]
-                                         or abs(dest[1] - here[1]) + abs(dest[2] - here[2]) > 1):
-            self.stats["game_moves"] += 1                # a warp's arrival or a script's placement
-            self.settle()
-            return
-        cap = max(WALK_CAP_FACTOR * (ph.f1 - ph.f0), WALK_CAP_MIN)
         try:
+            if ph.f1 - ph.f0 < MIN_STEP and (dest[0] != here[0]
+                                             or abs(dest[1] - here[1]) + abs(dest[2] - here[2]) > 1):
+                self.stats["game_moves"] += 1            # a warp's arrival or a script's placement
+                self.settle()
+                return
+            cap = max(WALK_CAP_FACTOR * (ph.f1 - ph.f0), WALK_CAP_MIN)
             if not self.walk(dest, cap=cap, mid_ok=True):
                 self.stats["walks_failed"] += 1
         finally:

@@ -372,3 +372,32 @@ def test_run_leg_closes_its_emulator_and_reports_frames_on_any_exception(monkeyp
                 np.random.default_rng(0), budget=1800, graph=_bedroom_graph(), info=info)
     assert closed == [True]
     assert info["frames"] >= 2 * 8                  # the walk's two steps were played
+
+
+def _bare_leg(env, plan=(), target=None, budget=1800, graph=None, **kw):
+    """A _Leg on a started env, for single-phase tests."""
+    from poke.script.exec import _Leg
+    from poke.script.pace import Pace
+    from poke.script.record import Recorder
+
+    rec = Recorder(env.pyboy, env)
+    target = target or _target_at(BEDROOM)
+    return _Leg(env, rec, list(plan), target, Pace(idle_p=0, peek_p=0, grass_p=0, turn_p=0, epsilon=0),
+                np.random.default_rng(0), budget, graph or _bedroom_graph(), None, None, 0.3, True, **kw)
+
+
+def test_a_game_move_phase_forgets_the_last_warps_mid_position():
+    """phase_walk's 1-frame game-move branch returned before clearing last_mid:
+    a later walk whose dest equals that stale mid-warp position would count as
+    done without a step."""
+    from poke.script.exec import start_env
+    from poke.script.plan import Phase
+
+    env = start_env(BEDROOM)
+    try:
+        leg = _bare_leg(env)
+        leg.last_mid = (37, 1, 7)                   # an earlier warp's mid-warp position
+        leg.phase_walk(Phase("walk", 0, 1, dest=(38, 7, 5)))
+        assert leg.stats["game_moves"] == 1 and leg.last_mid is None
+    finally:
+        env.close()
