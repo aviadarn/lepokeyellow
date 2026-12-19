@@ -1,0 +1,914 @@
+"""Leg executor: one leg's plan (poke/script/plan.py) played closed-loop on the
+emulator, one held-button mask per frame, every frame recorded (record.py).
+
+`run_leg` loads the leg's start state, then runs the plan's phases in order.
+Before each decision the game gets its say (`_Leg.service`):
+
+  battle   wIsInBattle != 0, whatever phase is running: reset_battle, then
+           choose_battle_input (the attempt's one Generator, run_p, the species
+           to catch) until the battle is over. No timeout but the leg budget.
+  window   a menu cursor (tile CURSOR in wTileMap) outside a choice/menu
+           phase: the next choice/menu phase of the plan (within LOOKAHEAD
+           phases) runs now; else B, at text pace (never A).
+  dialog   a message box outside a text/choice phase (an NPC or a trainer
+           stopped the player): advanced at text pace, then the phase resumes.
+  scripted the game moves the player (D-pad ignored, or a simulated joypad
+           script running): nothing is pressed until it hands control back.
+
+Phases:
+  walk      `nav.path` to `dest`, tile by tile. A position that does not change
+            for STALL frames (standing, not mid-step, joypad live) re-plans:
+            the tile in the way joins a blocked set kept for the whole phase
+            (a warp or map-edge step first tries the other directions). When
+            the blocked set cuts every route the walker waits WAIT frames and
+            forgets it (NPCs move). path() None with epsilon > 0 is retried
+            with epsilon 0; a start or goal missing from the graph snaps to
+            the nearest node of its map. Before planning inside a map with a
+            LAST_MAP exit the graph has no edge for, the exit gets an edge to
+            (wLastMap, that map's warp dest_warp), read live. A new map
+            re-plans. A warp sets wCurMap ~36 frames before it moves the
+            coordinates off the old map's warp tile: the walker waits that
+            out (WARP_WAIT), and a dest the graph lacks on the map just
+            warped into (the plan cut a walk on that mid-warp frame) counts
+            as reached.
+  interact  face `facing` (a tap of that direction: blocked tiles only turn
+            the player) and press A.
+  text      wait (<= TEXT_WAIT) for a message box, then A, or B with
+            b_for_text_p, held TEXT_HOLD frames with pace.text_gap released
+            frames between, until the box closes or a cursor window opens.
+            A box that never comes while the game is settled gets one
+            `poke_around` (the plan often lacks the human's interact: the
+            labels' A lands on the box's first frame, after plan.py's
+            INTERACT_LAG look-back): A facing each adjacent NPC sprite, as
+            faced, then facing each side the walk graph has no edge to.
+  choice,   the human's exact buttons (see `masked_slice`), aligned on the
+  menu      window. A slice whose first press is START while the game is
+            settled opens its own menu: replayed from its first frame at once.
+            Else the phase waits for a cursor window in this run (advancing
+            text, fighting battles, <= OPEN_WAIT frames of nothing), then
+            replays the slice from `w`, the human's own window-open offset
+            (`human_windows`; 0 when unknown): the human's presses before
+            their window opened were text presses this run has made its own
+            way. A slice with no window in the human run (stray D-pad presses
+            in plain text) is advanced as text. Never A through a prompt.
+            After the slice, up to REPLAY_TAIL released frames for its window
+            to close (the last press acts a frame or two late).
+  battle    waits (<= BATTLE_WAIT) for the battle, which `service` fights. In
+            a leg that must catch (party short of the target's), a battle
+            that never comes starts a hunt: grass tile to grass tile in view.
+  idle      not replayed: while the game has control, nothing is pressed;
+            otherwise skipped.
+Between phases, when the game is settled: an idle (idle_p, idle_frames), a
+menu peek (peek_p: START, a pause, B), a turn toward a blocked side (turn_p)
+and, before a walk, a detour onto a grass tile in view (grass_p).
+
+Success (`reached`): exact tile, settled (quiet and no cursor window), event
+flags a superset of the target's, key items a superset, the Pokedex owned
+count at every OWNED_GATES threshold the target has passed, party count at
+least the target's. Checked before the first frame, on every frame the tile
+matches, and after the plan (which ends with a walk to the target tile).
+Reasons: REASONS.
+"""
+
+from __future__ import annotations
+
+import random
+import re
+import time
+import weakref
+from collections import Counter
+from pathlib import Path
+
+import numpy as np
+
+from poke.games import PARTY_MON_BYTES
+from poke.profile import HAS_PIKACHU, PROFILE, ROM, addr
+from poke.ram import dialog_open, facing
+from poke.script.battle import choose_battle_input, reset_battle
+from poke.script.legs import target_of
+from poke.script.nav import LAST_MAP
+from poke.script.nav import path as find_path
+from poke.script.quiet import quiet
+from poke.script.record import Recorder
+from poke.synth import BIT, BUTTONS
+
+REASONS = ("at_target", "budget", "blackout", "plan_done", "no_path")
+UP, DOWN, LEFT, RIGHT = BIT["up"], BIT["down"], BIT["left"], BIT["right"]
+A, B, START = BIT["a"], BIT["b"], BIT["start"]
+DELTA = {UP: (-1, 0), DOWN: (1, 0), LEFT: (0, -1), RIGHT: (0, 1)}
+FACING_DIR = {0: DOWN, 4: UP, 8: LEFT, 12: RIGHT}        # poke.ram.facing values
+
+STALL = 32           # frames standing still (not mid-step, joypad live) before a re-plan
+WAIT = 32            # frames the walker waits when its blocked tiles cut every route
+TEXT_WAIT = 30       # frames a text phase waits for its message box
+OPEN_WAIT = 90       # frames of nothing a choice/menu phase waits for its window
+BATTLE_WAIT = 60     # frames a battle phase waits for its battle
+LOOKAHEAD = 3        # phases an unplanned window may look ahead for its choice
+POKE_WAIT = 20       # frames after each A of `poke_around` for a box to open
+REPLAY_TAIL = 30     # released frames a replay's last press gets to close its window
+WARP_WAIT = 60       # frames to wait for a warp's new coordinates (~36 measured)
+HOLD = 3             # frames a deliberate tap is held (a 1-frame press is not always seen)
+TEXT_HOLD = 2
+RUN_P = 0.3
+#: Oak's aides check the Pokedex owned count: HM05 Flash (Route 2 gate), ITEMFINDER
+#: (Route 11 gate), AMULET COIN (Route 16 gate), EXP. ALL (Route 15 gate).
+OWNED_GATES = (10, 30, 40, 50)
+CURSOR = 0xED        # the menu cursor tile; on screen only while a menu is live
+NO_GRASS = 0xFF      # wGrassTile of a tileset without grass
+DPAD_IGNORED = 0xF0  # wJoyIgnore bits of the four directions (game joypad order)
+SCREEN_ROWS, SCREEN_COLS = 18, 20
+
+_MAP, _Y, _X = addr("wCurMap"), addr("wYCoord"), addr("wXCoord")
+_WALK, _JOY_IGNORE = addr("wWalkCounter"), addr("wJoyIgnore")
+_SIMULATED = addr("wSimulatedJoypadStatesIndex")
+_BATTLE, _TILES, _ENEMY = addr("wIsInBattle"), addr("wTileMap"), addr("wEnemyMonSpecies")
+_LAST_MAP, _GRASS = addr("wLastMap"), addr("wGrassTile")
+_PARTY_COUNT, _PARTY_SPECIES, _PARTY_HP = (addr("wPartyCount"), addr("wPartySpecies"),
+                                           addr("wPartyMon1HP"))
+_SPRITES1, _SPRITES2 = addr("wSpriteStateData1"), addr("wSpriteStateData2")
+# pret sprite_state_data structs: 16 sprites of 16 bytes; slot 0 is the player and,
+# in Yellow, slot 15 the following Pikachu. Map coordinates are stored + 4.
+SPRITES, SPRITE_BYTES, PIKACHU_SLOT = 16, 16, 15
+PICTURE_ID, IMAGE_INDEX, MAP_Y, MAP_X, MAP_COORD_BIAS = 0x0, 0x2, 0x4, 0x5, 4
+OFFSCREEN = 0xFF
+
+
+class _Stop(Exception):
+    def __init__(self, reason: str):
+        super().__init__(reason)
+        self.reason = reason
+
+
+# ---- emulator --------------------------------------------------------------
+
+def start_env(state_path, env=None):
+    """A PokeEnv (CGB, blank SRAM) at `state_path`: the state loaded, every
+    button the state held let go, one frame ticked with nothing held (so the
+    screen is drawn; not recorded). `env.memory` is the PyBoy memory, which
+    poke.script.battle reads."""
+    from poke.env import PokeEnv
+
+    if env is None:
+        env = PokeEnv(ROM, str(state_path), color=True)
+    env.init_state = str(state_path)
+    with open(state_path, "rb") as f:
+        env.pyboy.load_state(f)
+    for name in BUTTONS:
+        env.pyboy.button_release(name)
+    env.pyboy.tick(1, True)
+    env.memory = env.pyboy.memory
+    return env
+
+
+def window_open(env) -> bool:
+    """A menu cursor on screen: YES/NO, lists, the START menu, naming keyboards."""
+    return CURSOR in env.pyboy.memory[_TILES:_TILES + SCREEN_ROWS * SCREEN_COLS]
+
+
+def party_species(env) -> list[int]:
+    n = min(int(env.pyboy.memory[_PARTY_COUNT]), 6)
+    return [int(env.pyboy.memory[_PARTY_SPECIES + k]) for k in range(n)]
+
+
+def new_species(start_state, target_state, env=None) -> int | None:
+    """The first species of the target state's party that the start state's
+    party lacks (what the leg should catch), else None. Leaves `env` at the
+    start state."""
+    env = start_env(target_state, env)
+    want = party_species(env)
+    have = set(party_species(start_env(start_state, env)))
+    return next((s for s in want if s not in have), None)
+
+
+def reached(env, target: dict) -> bool:
+    """The success test (module docstring)."""
+    m = env.pyboy.memory
+    if (m[_MAP], m[_Y], m[_X]) != (target["map"], target["y"], target["x"]):
+        return False
+    if not quiet(env) or window_open(env):
+        return False
+    live = target_of(env)
+    want = bytes.fromhex(target["event_flags"])
+    have = bytes.fromhex(live["event_flags"])
+    if any(w & ~h for w, h in zip(want, have)):
+        return False
+    if not set(target["key_items"]) <= set(live["key_items"]):
+        return False
+    if any(live["owned"] < g for g in OWNED_GATES if target["owned"] >= g):
+        return False
+    return live["party"] >= target["party"]
+
+
+def npc_sides(env, here) -> tuple[list[int], list[int]]:
+    """(directions to on-screen NPC sprites next to the player, directions to
+    those two tiles off in a straight line: across a counter, or a step away)."""
+    m = env.pyboy.memory
+    near, far = [], []
+    for k in range(1, SPRITES):
+        if HAS_PIKACHU and k == PIKACHU_SLOT:
+            continue
+        one, two = _SPRITES1 + k * SPRITE_BYTES, _SPRITES2 + k * SPRITE_BYTES
+        if m[one + PICTURE_ID] == 0 or m[one + IMAGE_INDEX] == OFFSCREEN:
+            continue
+        dy = m[two + MAP_Y] - MAP_COORD_BIAS - here[1]
+        dx = m[two + MAP_X] - MAP_COORD_BIAS - here[2]
+        for d, (ey, ex) in DELTA.items():
+            if (dy, dx) == (ey, ex):
+                near.append(d)
+            elif (dy, dx) == (2 * ey, 2 * ex):
+                far.append(d)
+    return near, far
+
+
+def masked_slice(buttons, w: int = 0, keep: int = 0) -> list[int]:
+    """buttons[w:], with every button already down on frame w (except `keep`)
+    held back until the human lets go of it. A held button is no new press to
+    the game, which acts on edges; pressed from released here it would be one
+    (a held A becoming a fresh A on a YES/NO picks the default)."""
+    out = [int(b) for b in list(buttons)[w:]]
+    carry = (out[0] & ~keep) if out else 0
+    for i, b in enumerate(out):
+        carry &= b
+        if not carry:
+            break
+        out[i] = b & ~carry
+    return out
+
+
+def human_windows(state_path, plan, buttons, env=None) -> dict[int, int | None]:
+    """{choice/menu phase f0: offset in its slice of the first frame the human
+    pressed with a cursor window up, or None when none showed}. From the human's
+    buttons (`buttons[v]` = mask of video frame v) replayed from the leg's start
+    state, which was saved after frame plan[0].f0; the window test is
+    `window_open`, the one the executor uses. Cheap (one replay of the leg):
+    compute it once per leg."""
+    from poke.synth import Pad
+
+    slices = [p for p in plan if p.kind in ("choice", "menu")]
+    if not slices:
+        return {}
+    f0, end = plan[0].f0, max(p.f1 for p in slices)
+    own = env is None
+    env = start_env(state_path, env)
+    try:
+        with open(state_path, "rb") as f:             # no released frame: the human's own
+            env.pyboy.load_state(f)
+        pad = Pad(env.pyboy)
+        pad.held = (1 << len(BUTTONS)) - 1
+        pad.set(0)
+        pad.set(int(buttons[f0]))                     # what the human held as the state was saved
+        seen = {f0: window_open(env)}
+        for v in range(f0 + 1, end):
+            pad.set(int(buttons[v]))
+            env.pyboy.tick(1, False)
+            seen[v] = window_open(env)
+    finally:
+        if own:
+            env.close()
+    out = {}
+    for p in slices:                    # frame v is pressed on the screen tick v - 1 left
+        hits = [i for i in range(p.f1 - p.f0)
+                if seen.get(p.f0 + i - 1, seen.get(p.f0 + i))]
+        out[p.f0] = hits[0] if hits else None
+    return out
+
+
+def leg_budget(human_frames: int) -> int:
+    return max(3 * int(human_frames), 1800)
+
+
+# ---- the map tables and the walk graph -----------------------------------------
+
+_MAPS: dict | None = None
+_BY_MAP: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+
+
+def _maps() -> dict:
+    global _MAPS
+    if _MAPS is None:
+        from poke.warp import read_maps
+
+        _MAPS = read_maps(Path(ROM).read_bytes(), PROFILE.symbols)
+    return _MAPS
+
+
+def _is_warp_tile(map_id: int, y: int, x: int) -> bool:
+    info = _maps().get(map_id)
+    return info is not None and any((w.y, w.x) == (y, x) for w in info.warps)
+
+
+def _nodes_of(graph, map_id: int) -> np.ndarray:
+    table = _BY_MAP.get(graph)
+    if table is None:
+        table = {}
+        for m, y, x in graph.adj:
+            table.setdefault(m, []).append((y, x))
+        table = {m: np.array(v, np.int32) for m, v in table.items()}
+        _BY_MAP[graph] = table
+    return table.get(map_id, np.zeros((0, 2), np.int32))
+
+
+def _nearest(graph, node):
+    yx = _nodes_of(graph, node[0])
+    if not len(yx):
+        return None
+    k = int(np.argmin(np.abs(yx[:, 0] - node[1]) + np.abs(yx[:, 1] - node[2])))
+    return (node[0], int(yx[k, 0]), int(yx[k, 1]))
+
+
+class _Union:
+    """A read-only adjacency: the graph's sets plus a few extra edges."""
+
+    def __init__(self, base, extra):
+        self.base, self.extra = base, extra
+
+    def __contains__(self, n):
+        return n in self.base or n in self.extra
+
+    def __getitem__(self, n):
+        more = self.extra.get(n)
+        have = self.base.get(n, frozenset())
+        return (set(have) | more) if more else have
+
+    def get(self, n, default=None):
+        return self[n] if n in self else default
+
+
+class _Overlay:
+    """The walk graph with live LAST_MAP exit edges, for nav.path."""
+
+    def __init__(self, graph, extra: dict):
+        self.graph = graph
+        self.adj = _Union(graph.adj, extra)
+        rev: dict = {}
+        for a, bs in extra.items():
+            for b in bs:
+                rev.setdefault(b, set()).add(a)
+        self._rev = _Union(graph.reverse(), rev)
+
+    def reverse(self):
+        return self._rev
+
+
+# ---- the executor ------------------------------------------------------------
+
+class _Leg:
+    def __init__(self, env, rec: Recorder, plan, target, pace, rng, budget, graph, windows,
+                 catch, run_p, stop_on_blackout):
+        self.env, self.rec, self.plan, self.target = env, rec, list(plan), target
+        self.pace, self.rng, self.budget, self.graph = pace, rng, int(budget), graph
+        self.windows, self.catch, self.run_p = windows, catch, run_p
+        self.stop_on_blackout = stop_on_blackout
+        self.mem = env.pyboy.memory
+        self.goal = (target["map"], target["y"], target["x"])
+        self.path_rng = random.Random(int(rng.integers(1 << 62)))
+        self.stats: Counter = Counter()
+        self.replays: list[dict] = []
+        self.battles: list[dict] = []
+        self.consumed: set[int] = set()
+        self.owed: list[int] = []                         # choice phases whose window never came
+        self.index = -1
+        self.last_dir = 0
+
+    # -- frames and reads
+    def press(self, mask: int, tag: str) -> None:
+        if self.rec.frames >= self.budget:
+            raise _Stop("budget")
+        self.rec.press(mask, tag)
+        m = self.mem
+        if (m[_MAP], m[_Y], m[_X]) == self.goal and reached(self.env, self.target):
+            raise _Stop("at_target")
+
+    def hold(self, mask: int, frames: int, tag: str) -> None:
+        for _ in range(frames):
+            self.press(mask, tag)
+
+    def here(self):
+        m = self.mem
+        return (int(m[_MAP]), int(m[_Y]), int(m[_X]))
+
+    def window(self) -> bool:
+        return window_open(self.env)
+
+    def dialog(self) -> bool:
+        return dialog_open(self.env)
+
+    def scripted(self) -> bool:
+        """The game moves the player: the D-pad ignored or a joypad script on."""
+        return ((self.mem[_JOY_IGNORE] & DPAD_IGNORED) == DPAD_IGNORED
+                or self.mem[_SIMULATED] != 0)
+
+    def settled(self) -> bool:
+        return quiet(self.env) and not self.window()
+
+    def fainted(self) -> bool:
+        n = min(int(self.mem[_PARTY_COUNT]), 6)
+        hp = [self.mem[_PARTY_HP + k * PARTY_MON_BYTES] | self.mem[_PARTY_HP + k * PARTY_MON_BYTES + 1]
+              for k in range(n)]
+        return n > 0 and not any(hp)
+
+    # -- what the game forces
+    def service(self) -> bool:
+        if self.mem[_BATTLE]:
+            self.battle()
+        elif self.window():
+            self.unplanned_window()
+        elif self.dialog():
+            self.stats["unplanned_text"] += 1
+            self.text_step()
+        elif self.scripted():
+            self.press(0, "idle")
+        else:
+            return False
+        return True
+
+    def settle(self) -> None:
+        while self.service():
+            pass
+
+    def battle(self) -> None:
+        self.stats["battles"] += 1
+        self.battles.append({"kind": int(self.mem[_BATTLE]), "species": int(self.mem[_ENEMY]),
+                             "start": self.rec.frames})
+        reset_battle(self.env)
+        while self.mem[_BATTLE]:
+            for mask in choose_battle_input(self.env, self.rng, self.catch, self.run_p):
+                self.press(mask, "battle")
+            if self.stop_on_blackout and self.fainted():
+                raise _Stop("blackout")
+        self.battles[-1].update(frames=self.rec.frames - self.battles[-1]["start"],
+                                party=int(self.mem[_PARTY_COUNT]))
+
+    def text_step(self, tag: str = "text") -> None:
+        button = B if self.rng.random() < self.pace.b_for_text_p else A
+        self.hold(button, TEXT_HOLD, tag)
+        lo, hi = self.pace.text_gap
+        self.hold(0, int(self.rng.integers(lo, hi + 1)), tag)
+
+    def unplanned_window(self) -> None:
+        """A window no choice phase is waiting for: the oldest owed choice (one
+        whose window did not come in its phase, at most LOOKAHEAD phases ago),
+        else the next choice within LOOKAHEAD phases, gets it; else B."""
+        self.owed = [k for k in self.owed if self.index - k <= LOOKAHEAD]
+        if self.owed:
+            k = self.owed.pop(0)
+            self.stats["late_choices"] += 1
+            self.choice(self.plan[k], window_now=True)
+            return
+        for k in range(self.index + 1, min(self.index + 1 + LOOKAHEAD, len(self.plan))):
+            ph = self.plan[k]
+            if k in self.consumed or ph.kind not in ("choice", "menu"):
+                continue
+            if self.windows is not None and self.windows.get(ph.f0, 0) is None:
+                continue
+            self.consumed.add(k)
+            self.stats["early_choices"] += 1
+            self.choice(ph, window_now=True)
+            return
+        self.stats["unplanned_windows"] += 1
+        self.hold(B, TEXT_HOLD, "menu")
+        lo, hi = self.pace.text_gap
+        self.hold(0, int(self.rng.integers(lo, hi + 1)), "menu")
+
+    # -- phases
+    def run_phase(self, ph) -> None:
+        getattr(self, "phase_" + ph.kind)(ph)
+
+    def phase_walk(self, ph) -> None:
+        if not self.walk(tuple(int(v) for v in ph.dest)):
+            self.stats["walks_failed"] += 1
+
+    def phase_interact(self, ph) -> None:
+        self.settle()
+        want = FACING_DIR.get(ph.facing)
+        if want is not None and facing(self.env) != ph.facing:
+            self.hold(want, HOLD, "nav")
+            while self.mem[_WALK]:                       # the tile was free: it stepped
+                self.press(0, "nav")
+        self.hold(A, HOLD, "nav")
+        self.hold(0, HOLD, "nav")
+
+    def phase_text(self, ph) -> None:
+        seen, waited, poked = False, 0, False
+        while True:
+            if self.mem[_BATTLE]:
+                self.battle()
+            elif self.window():
+                return                                   # a prompt: a choice phase's, or unplanned
+            elif self.dialog():
+                seen = True
+                self.text_step()
+            elif seen:
+                return
+            elif self.scripted():
+                self.press(0, "idle")
+            elif waited >= TEXT_WAIT and not poked and self.settled():
+                poked = True
+                self.poke_around()
+            elif waited >= TEXT_WAIT:
+                self.stats["text_skipped"] += 1
+                return
+            else:
+                self.press(0, "text")
+                waited += 1
+
+    def poke_around(self) -> bool:
+        """Open the box the human opened with an A the plan has no interact for
+        (the labels' A often lands on the box's first frame, after plan.py's
+        INTERACT_LAG look-back): A facing each NPC next to the player (or across
+        a counter), then as the player faces, then facing each side the walk
+        graph has no edge to (a sign, a PC). Stops at a box, a window or a
+        battle (True), or if a turn stepped instead."""
+        self.stats["poke_around"] += 1
+        here = self.here()
+        nbrs = self.graph.adj.get(here, ())
+        sides = [d for d, (dy, dx) in DELTA.items()
+                 if (here[0], here[1] + dy, here[2] + dx) not in nbrs]
+        near, far = npc_sides(self.env, here)
+        order: list[tuple[int, bool]] = []                # (direction, step first)
+        for d, step in ([(d, False) for d in near] + [(0, False)]
+                        + [(d, (here[0], here[1] + DELTA[d][0], here[2] + DELTA[d][1]) in nbrs)
+                           for d in far]
+                        + [(sides[k], False) for k in self.rng.permutation(len(sides))]):
+            if all(d != o for o, _ in order):
+                order.append((d, step))
+        for d, step in order:
+            if d:
+                self.hold(d, HOLD, "nav")                 # a turn, or (step) the first of a step
+                while self.mem[_WALK]:
+                    self.press(0, "nav")
+                if self.here() != here and not step:
+                    return False
+            if self.talk():
+                return True
+            if self.here() != here:
+                return False
+        return False
+
+    def talk(self) -> bool:
+        """A, then up to POKE_WAIT frames for a box, a window or a battle."""
+        self.hold(A, HOLD, "nav")
+        for _ in range(POKE_WAIT):
+            if self.dialog() or self.window() or self.mem[_BATTLE]:
+                return True
+            self.press(0, "nav")
+        return False
+
+    def phase_choice(self, ph) -> None:
+        self.choice(ph)
+
+    phase_menu = phase_choice
+
+    def choice(self, ph, window_now: bool = False) -> None:
+        buttons = list(ph.buttons or [])
+        if not buttons:
+            return
+        first = next((b for b in buttons if b), 0)
+        if first & START and self.settled():             # the human opens their own menu
+            self.replay(ph, masked_slice(buttons, 0, keep=START), 0)
+            return
+        w = 0 if self.windows is None else self.windows.get(ph.f0, 0)
+        if w is None:                                    # no window in the human run: plain text
+            self.stats["choice_as_text"] += 1
+            self.phase_text(ph)
+            return
+        if not window_now and self.owed and self.window():
+            self.unplanned_window()                      # an older choice's window came first
+        seen, waited, poked = False, 0, False
+        while not self.window():
+            if self.mem[_BATTLE]:
+                self.battle()
+            elif self.dialog():
+                seen = True
+                self.text_step()
+            elif seen:
+                self.stats["choice_no_window"] += 1
+                self.owed.append(self.index)
+                return
+            elif self.scripted():
+                self.press(0, "idle")
+            elif waited >= TEXT_WAIT and not poked and self.settled():
+                poked = True
+                self.poke_around()
+            elif waited >= OPEN_WAIT:
+                self.stats["choice_no_window"] += 1
+                self.owed.append(self.index)
+                return
+            else:
+                self.press(0, "replay")
+                waited += 1
+        if w >= len(buttons):
+            return
+        self.replay(ph, masked_slice(buttons, w), w)
+
+    def replay(self, ph, frames: list[int], w: int) -> None:
+        """The slice, then up to REPLAY_TAIL released frames while its window
+        is still up: the human's last press may act a frame or two after the
+        slice ends, and a window still open then is not this phase's."""
+        self.replays.append({"f0": ph.f0, "w": w, "start": self.rec.frames, "frames": len(frames)})
+        for mask in frames:
+            self.press(mask, "replay")
+        for _ in range(REPLAY_TAIL):
+            if not self.window():
+                break
+            self.press(0, "replay")
+
+    def phase_battle(self, ph) -> None:
+        waited = 0
+        while not self.mem[_BATTLE]:
+            if self.window():
+                return
+            if self.dialog():
+                self.text_step()
+            elif self.scripted():
+                self.press(0, "idle")
+            elif waited >= BATTLE_WAIT:
+                if self.catch is not None and self.mem[_PARTY_COUNT] < self.target["party"]:
+                    self.hunt()
+                else:
+                    self.stats["battle_skipped"] += 1
+                return
+            else:
+                self.press(0, "idle")
+                waited += 1
+        self.battle()
+
+    def hunt(self) -> None:
+        """The human's battle (a catch) never came: walk from grass tile to grass
+        tile in view until the party has grown to the target's (battles are
+        fought by `service`, which throws balls at the species to catch)."""
+        self.stats["hunts"] += 1
+        misses = 0
+        while self.mem[_PARTY_COUNT] < self.target["party"] and misses < 3:
+            if self.service():
+                continue
+            misses = 0 if self.grass() else misses + 1
+
+    def phase_idle(self, ph) -> None:
+        self.settle()
+
+    # -- variation between phases
+    def vary(self, ph) -> None:
+        p, r = self.pace, self.rng
+        rolls = r.random(4)                              # always four draws: seeds stay aligned
+        if not self.settled() or self.here() == (0, 0, 0):
+            return
+        if rolls[0] < p.idle_p:
+            self.stats["idles"] += 1
+            lo, hi = p.idle_frames
+            self.hold(0, int(r.integers(lo, hi + 1)), "idle")
+        if rolls[1] < p.peek_p:
+            self.peek()
+        if rolls[2] < p.turn_p:
+            self.turn()
+        if ph.kind == "walk" and rolls[3] < p.grass_p:
+            self.grass()
+
+    def peek(self) -> None:
+        self.stats["peeks"] += 1
+        self.hold(START, HOLD, "menu")
+        for _ in range(30):
+            if self.window():
+                break
+            self.press(0, "menu")
+        self.hold(0, int(self.rng.integers(8, 31)), "menu")
+        for _ in range(3):
+            if not self.window():
+                break
+            self.hold(B, HOLD, "menu")
+            self.hold(0, 12, "menu")
+
+    def turn(self) -> None:
+        here = self.here()
+        nbrs = self.graph.adj.get(here, ())
+        sides = [d for d, (dy, dx) in DELTA.items() if (here[0], here[1] + dy, here[2] + dx) not in nbrs]
+        if not sides:
+            return
+        self.stats["turns"] += 1
+        self.hold(sides[int(self.rng.integers(len(sides)))], HOLD, "nav")
+        while self.mem[_WALK]:
+            self.press(0, "nav")
+
+    def grass(self) -> bool:
+        """Walk to a random grass tile in view (one the walk graph knows); False
+        if there is none or the walk gave up."""
+        grass = self.mem[_GRASS]
+        if grass == NO_GRASS:
+            return False
+        tiles = self.mem[_TILES:_TILES + SCREEN_ROWS * SCREEN_COLS]
+        here = self.here()
+        spots = []
+        for dy in range(-4, 5):                          # wTileMap (9, 9) is under the player
+            for dx in range(-4, 6):
+                node = (here[0], here[1] + dy, here[2] + dx)
+                if (dy or dx) and tiles[(9 + 2 * dy) * SCREEN_COLS + 9 + 2 * dx] == grass \
+                        and node in self.graph.adj:
+                    spots.append(node)
+        if not spots:
+            return False
+        self.stats["grass"] += 1
+        return self.walk(spots[int(self.rng.integers(len(spots)))], give_up=2)
+
+    # -- walking
+    def graph_here(self, map_id: int):
+        """The walk graph, with an edge for each LAST_MAP exit of this map the
+        graph does not resolve, to where wLastMap says it leads now."""
+        info = _maps().get(map_id)
+        if info is None:
+            return self.graph
+        last = int(self.mem[_LAST_MAP])
+        outer = _maps().get(last)
+        extra = {}
+        for w in info.warps:
+            if w.dest_map != LAST_MAP:
+                continue
+            src = (map_id, w.y, w.x)
+            if any(b[0] != map_id for b in self.graph.adj.get(src, ())):
+                continue
+            if outer is not None and w.dest_warp < len(outer.warps):
+                ow = outer.warps[w.dest_warp]
+                extra[src] = {(last, ow.y, ow.x)}
+        if extra:
+            self.stats["live_exits"] += len(extra)
+            return _Overlay(self.graph, extra)
+        return self.graph
+
+    def route(self, here, dest, blocked):
+        g = self.graph_here(here[0])
+        start = here if here in g.adj else _nearest(self.graph, here)
+        goal = dest if dest in g.adj else _nearest(self.graph, dest)
+        if start is None or goal is None:
+            return None
+        self.stats["replans"] += 1
+        r = find_path(g, start, goal, self.path_rng, self.pace.epsilon, blocked)
+        if r is None and self.pace.epsilon > 0:
+            r = find_path(g, start, goal, self.path_rng, 0.0, blocked)
+        if r is None:
+            return None
+        if start != here:
+            r = [here] + r
+        if goal != dest:
+            r = r + [dest]
+        return r
+
+    def direction(self, here, nxt, tries: int) -> int:
+        if here[0] == nxt[0]:
+            dy, dx = nxt[1] - here[1], nxt[2] - here[2]
+            if abs(dy) + abs(dx) == 1 or tries == 0:
+                if abs(dy) >= abs(dx):
+                    return DOWN if dy > 0 else UP
+                return RIGHT if dx > 0 else LEFT
+        order = []
+        info = _maps().get(here[0])
+        if info is not None:                              # a map edge leads off that side
+            for cond, d in ((here[1] == 0, UP), (here[1] == 2 * info.height - 1, DOWN),
+                            (here[2] == 0, LEFT), (here[2] == 2 * info.width - 1, RIGHT)):
+                if cond:
+                    order.append(d)
+        for d in (self.last_dir, DOWN, UP, LEFT, RIGHT):  # a warp: keep going, then the rest
+            if d and d not in order:
+                order.append(d)
+        return order[tries % len(order)]
+
+    def warp_wait(self, mid) -> None:
+        """A warp sets wCurMap ~36 frames before it moves the coordinates off the
+        old map's warp tile: wait them out."""
+        for _ in range(WARP_WAIT):
+            if self.here() != mid:
+                return
+            self.press(0, "nav")
+
+    def walk(self, dest, give_up: int | None = None) -> bool:
+        """Walk to `dest`; False if no route exists (or a detour gave up)."""
+        blocked: set = set()
+        route_next: dict = {}
+        stall = tries = stalls = 0
+        last = self.here()
+        while True:
+            if self.service():
+                route_next, stall = {}, 0
+                last = self.here()
+                continue
+            here = self.here()
+            if here != last:
+                if here[0] != last[0]:
+                    if _is_warp_tile(last[0], here[1], here[2]):
+                        self.warp_wait(here)               # the new map's id over the old map's warp tile
+                        here = self.here()
+                    route_next = {}                        # new map: its live exits
+                    if here[0] == dest[0] and dest not in self.graph.adj:
+                        return True                        # the plan's dest was this warp's mid-warp frame
+                stall = tries = 0
+                last = here
+            if here == dest:
+                return True
+            if here not in route_next:
+                r = self.route(here, dest, blocked)
+                if r is None:
+                    if blocked and give_up is None:
+                        self.hold(0, WAIT, "idle")
+                        blocked.clear()
+                        continue
+                    self.stats["no_path"] += 1
+                    return False
+                route_next = dict(zip(r, r[1:]))
+            nxt = route_next[here]
+            d = self.direction(here, nxt, tries)
+            self.press(d, "nav")
+            self.last_dir = d
+            if self.here() == here and not self.mem[_WALK] and not self.scripted():
+                stall += 1
+            if stall < STALL:
+                continue
+            self.stats["stalls"] += 1
+            stalls += 1
+            stall = 0
+            if give_up is not None and stalls >= give_up:
+                return False
+            cross = here[0] != nxt[0] or abs(nxt[1] - here[1]) + abs(nxt[2] - here[2]) != 1
+            if cross and tries < 3:
+                tries += 1                                 # a warp or map edge: another side
+                continue
+            if nxt == dest and dest not in self.graph.adj:
+                return False                               # a snapped goal's last step: close enough
+            tries = 0
+            blocked.add(nxt)
+            route_next = {}
+
+    # -- the leg
+    def play(self) -> None:
+        if self.here() == self.goal and reached(self.env, self.target):
+            raise _Stop("at_target")
+        for k, ph in enumerate(self.plan):
+            self.index = k
+            if k in self.consumed:
+                continue
+            self.vary(ph)
+            self.run_phase(ph)
+        self.index = len(self.plan)
+        self.settle()
+        if self.here() != self.goal and not self.walk(self.goal):
+            raise _Stop("no_path")
+        self.settle()
+        if self.here() == self.goal and reached(self.env, self.target):
+            raise _Stop("at_target")
+        raise _Stop("plan_done")
+
+
+def _state_index(state_path) -> int:
+    hit = re.match(r"s(\d+)_", Path(state_path).name)
+    return int(hit.group(1)) if hit else 0
+
+
+def run_leg(state_path, plan, target: dict, pace, rng, budget: int, graph, *,
+            windows: dict | None = None, catch_species: int | None = None,
+            target_state=None, run_p: float = RUN_P, leg_id: int = 0, attempt_id: int = 0,
+            state_id: int | None = None, stop_on_blackout: bool = True, env=None,
+            info: dict | None = None):
+    """Play `plan` from `state_path` until `target` is reached, the plan runs
+    out, or `budget` frames are spent. Returns (success, reason, arrays):
+    reason in REASONS, arrays in PokeDreamer's schema plus record.EXTRA.
+
+    windows: `human_windows` of the leg (choice/menu alignment; else 0).
+    catch_species: the species battles try to catch; with `target_state` and
+    no catch_species, `new_species(state_path, target_state)`.
+    stop_on_blackout: a whole party at 0 HP ends the attempt ("blackout").
+    env: a PokeEnv to reuse (else one is made and closed).
+    info: filled with frames used (before the last step's padding), the
+    pace, run_p, catch_species, controller frame counts, replays, counters
+    and CPU seconds."""
+    own = env is None
+    cpu = time.process_time()
+    env = start_env(state_path, env)
+    if catch_species is None and target_state is not None:
+        catch_species = new_species(state_path, target_state, env)   # env back at the start
+    rec = Recorder(env.pyboy, env, leg_id, attempt_id,
+                   _state_index(state_path) if state_id is None else state_id)
+    leg = _Leg(env, rec, plan, target, pace, rng, budget, graph, windows, catch_species,
+               run_p, stop_on_blackout)
+    reason = "plan_done"
+    try:
+        leg.play()
+    except _Stop as stop:
+        reason = stop.reason
+    frames = rec.frames
+    success = reason == "at_target"
+    try:
+        arrays = rec.arrays(success)
+    finally:
+        if own:
+            env.close()
+    if info is not None:
+        info.update(frames=frames, reason=reason, success=success, budget=int(budget),
+                    steps=len(arrays["actions"]), pace=pace.to_dict(), run_p=run_p,
+                    catch_species=catch_species, controllers=rec.controller_frames(),
+                    replays=leg.replays, battle_log=leg.battles, cpu_seconds=round(time.process_time() - cpu, 3),
+                    **{k: int(leg.stats[k]) for k in ("stalls", "replans", "battles",
+                                                      "unplanned_text", "unplanned_windows",
+                                                      "early_choices", "late_choices",
+                                                      "choice_as_text",
+                                                      "choice_no_window", "text_skipped",
+                                                      "battle_skipped", "walks_failed", "no_path",
+                                                      "live_exits", "poke_around", "hunts",
+                                                      "idles", "peeks", "turns", "grass")})
+    return success, reason, arrays

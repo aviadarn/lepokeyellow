@@ -1,0 +1,212 @@
+"""Leg executor and recorder on real PyBoy (poke/script/exec.py, poke/script/record.py).
+
+Slow (each test boots the emulator and plays up to a few thousand frames) but in
+the suite. They need the quiet states (states/longplay/yellow_quiet) and, for the
+choice test, the leg table, plans, walk graph and human labels; absent -> skip.
+"""
+
+import json
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from poke.profile import ROM
+
+STATES = Path("states/longplay/yellow_quiet")
+LEGS = Path("data/scripted/legs.json")
+PLANS = Path("data/scripted/plans")
+GRAPH = Path("data/scripted/walkgraph.npz")
+LABELS = Path("data/human/labels_yellow.h5")
+FIRST = STATES / "s00000_v600.state"            # the first quiet state (title screen)
+BEDROOM = STATES / "s00010_v7208.state"         # first quiet state where the player can walk: (38, 3, 0)
+
+pytestmark = [pytest.mark.slow,
+              pytest.mark.skipif(not (Path(ROM).exists() and FIRST.exists()),
+                                 reason="needs the ROM and the quiet states")]
+
+UP, DOWN, LEFT, RIGHT, A, B = 1, 2, 4, 8, 16, 32
+
+
+def _target_at(state, **over) -> dict:
+    """target_of the state itself, with some fields replaced."""
+    from poke.script.exec import start_env
+    from poke.script.legs import target_of
+
+    env = start_env(state)
+    try:
+        t = target_of(env)
+    finally:
+        env.close()
+    t.update(over)
+    return t
+
+
+def _bedroom_graph(*extra):
+    """The real bedroom (map 38) walk graph, plus invented two-way edges."""
+    from poke.script.nav import WalkGraph
+
+    g = WalkGraph()
+    if GRAPH.exists():
+        real = WalkGraph.load(GRAPH)
+        for a, bs in real.adj.items():
+            for b in bs:
+                if a[0] == 38 and b[0] == 38:
+                    g.add_edge(a, b)
+    else:                                         # the room as the graph has it
+        rows = ["########", "###.....", "........", "........",
+                "...#....", "...#....", "#.....#.", "#.....#."]
+        free = {(y, x) for y, r in enumerate(rows) for x, c in enumerate(r) if c == "."}
+        for y, x in free:
+            for dy, dx in ((0, 1), (1, 0), (0, -1), (-1, 0)):
+                if (y + dy, x + dx) in free:
+                    g.add_edge((38, y, x), (38, y + dy, x + dx))
+    for a, b in extra:
+        g.add_edge(a, b)
+        g.add_edge(b, a)
+    return g
+
+
+def test_zero_length_leg_succeeds():
+    from poke.dreamer import check
+    from poke.script.exec import run_leg
+    from poke.script.pace import Pace
+
+    info = {}
+    ok, reason, arrays = run_leg(FIRST, [], _target_at(FIRST), Pace(), np.random.default_rng(0),
+                                 budget=1800, graph=_bedroom_graph(), info=info)
+    assert (ok, reason) == (True, "at_target")
+    assert info["frames"] == 0
+    assert arrays["actions"].shape == (0,)
+    assert arrays["held_masks"].shape == (0, 24)
+    assert arrays["obs"].shape == (0, 144, 160, 3)
+    check(arrays)
+
+
+def test_recorder_arrays_shape():
+    from poke.dreamer import PASS, check
+    from poke.script.exec import start_env
+    from poke.script.record import CONTROLLERS, EXTRA, Recorder
+
+    env = start_env(FIRST)
+    try:
+        rec = Recorder(env.pyboy, env, leg_id=7, attempt_id=2, state_id=0)
+        pressed = [A if 3 <= f < 7 else 0 for f in range(24)] + [0] * 24 + [DOWN] * 2
+        for f, mask in enumerate(pressed):
+            rec.press(mask, "text" if f < 24 else "nav")
+        arrays = rec.arrays(success=True)
+    finally:
+        env.close()
+    check(arrays)
+    n = 3                                          # 50 frames, padded to 3 whole steps
+    assert arrays["actions"].shape == (n,)
+    assert arrays["obs"].shape == (n, 144, 160, 3) and arrays["obs"].dtype == np.uint8
+    for key, (dtype, shape) in EXTRA.items():
+        assert arrays[key].dtype == dtype and arrays[key].shape == (n,) + shape, key
+    held = arrays["held_masks"].reshape(-1)
+    assert held[:50].tolist() == pressed and not held[50:].any()
+    assert arrays["actions"].tolist() == [4, PASS, PASS]   # A, nothing, a 2-frame tap is no step
+    assert arrays["controller_ids"].tolist() == [CONTROLLERS.index("text"),   # the step's majority
+                                                 CONTROLLERS.index("nav"),
+                                                 CONTROLLERS.index("idle")]   # 2 nav + 22 padding
+    assert arrays["episode_starts"].tolist() == [True, False, False]
+    assert arrays["leg_ids"].tolist() == [7] * n and arrays["attempt_ids"].tolist() == [2] * n
+    assert arrays["success"].all()
+
+
+def test_budget_stops_a_stuck_leg():
+    """Walk into the bedroom's TV: (38, 4, 3) is a wall the graph claims is a tile."""
+    from poke.script.exec import run_leg
+    from poke.script.pace import Pace
+    from poke.script.plan import Phase
+
+    wall = (38, 4, 3)
+    g = _bedroom_graph(((38, 3, 3), wall))
+    budget = 600
+    info = {}
+    plan = [Phase("walk", 0, 100, dest=wall)]
+    ok, reason, arrays = run_leg(BEDROOM, plan, _target_at(BEDROOM, y=4, x=3),
+                                 Pace(idle_p=0, peek_p=0, grass_p=0, turn_p=0, epsilon=0),
+                                 np.random.default_rng(0), budget=budget, graph=g, info=info)
+    assert (ok, reason) == (False, "budget")
+    assert info["frames"] == budget
+    assert len(arrays["actions"]) == budget // 24
+    assert info["stalls"] >= 2                      # it noticed, more than once
+    held = arrays["held_masks"].reshape(-1)[:budget]
+    assert ((held & DOWN) > 0).sum() < 0.75 * budget   # waits between pushes, never only pushes
+
+
+def test_walker_replans_around_blocked_tile():
+    """The graph's shortest route (5, 2) -> (5, 4) goes through the TV at (5, 3);
+    the walker stalls once, blocks it and goes round below."""
+    from poke.script.exec import STALL, run_leg
+    from poke.script.pace import Pace
+    from poke.script.plan import Phase
+
+    g = _bedroom_graph(((38, 5, 2), (38, 5, 3)), ((38, 5, 3), (38, 5, 4)))
+    info = {}
+    plan = [Phase("walk", 0, 100, dest=(38, 5, 2)), Phase("walk", 100, 200, dest=(38, 5, 4))]
+    ok, reason, arrays = run_leg(BEDROOM, plan, _target_at(BEDROOM, y=5, x=4),
+                                 Pace(idle_p=0, peek_p=0, grass_p=0, turn_p=0, epsilon=0),
+                                 np.random.default_rng(0), budget=1800, graph=g, info=info)
+    assert (ok, reason) == (True, "at_target")
+    assert info["stalls"] == 1 and info["replans"] >= 1
+    assert info["frames"] < 10 * 17 + 2 * STALL     # ~10 tiles of walking and one stall
+
+
+@pytest.mark.skipif(not (LEGS.exists() and PLANS.exists() and GRAPH.exists() and LABELS.exists()),
+                    reason="needs the leg table, plans, walk graph and labels")
+def test_choice_phase_replays_human_buttons():
+    """Leg 115: a man in Pewter stops the player, "Did you check out the MUSEUM?"
+    YES/NO. The human answered DOWN, B (no). The run must press exactly the
+    human's slice from the frame the box opened in this run, and never press A,
+    B or a direction on its own while the box is up."""
+    import h5py
+
+    from poke.profile import addr
+    from poke.script.exec import (CURSOR, human_windows, masked_slice, run_leg, start_env)
+    from poke.script.nav import WalkGraph
+    from poke.script.pace import Pace
+    from poke.script.plan import Phase
+    from poke.synth import Pad
+
+    leg = next(x for x in json.loads(LEGS.read_text())["legs"] if x["k"] == 115)
+    state = STATES / leg["state"]
+    phases = [Phase(**p) for p in json.loads((PLANS / "leg_0115.json").read_text())["phases"]]
+    choice = next(p for p in phases if p.kind == "choice")
+    plan = phases[:phases.index(choice) + 2]        # walk, idle, text, choice, text
+    with h5py.File(LABELS) as f:
+        buttons = f["buttons_repaired"][:leg["f1"] + 1]
+    windows = human_windows(state, plan, buttons)
+    w = windows[choice.f0]
+    assert w is not None and 0 <= w < 10            # the box was up from the slice's start
+
+    info = {}
+    ok, reason, arrays = run_leg(state, plan, leg["target"], Pace(epsilon=0),
+                                 np.random.default_rng(1), budget=3000,
+                                 graph=WalkGraph.load(GRAPH), windows=windows, info=info)
+    spans = [(r["start"], r["start"] + r["frames"]) for r in info["replays"]]
+    rep = next(r for r in info["replays"] if r["f0"] == choice.f0)
+    held = arrays["held_masks"].reshape(-1)[:info["frames"]].astype(int)
+    want = masked_slice(choice.buttons, w)
+    assert held[rep["start"]:rep["start"] + len(want)].tolist() == want
+    assert any(m & DOWN for m in want) and any(m & B for m in want)
+
+    # Play the recorded frames again and look at the screen: while the YES/NO
+    # cursor is up, every new press belongs to the human's replayed slice.
+    env = start_env(state)
+    try:
+        pad, tm = Pad(env.pyboy), addr("wTileMap")
+        before, seen = 0, 0
+        for f, mask in enumerate(held):
+            up = CURSOR in env.pyboy.memory[tm:tm + 360]
+            seen += up
+            onset = mask & ~before
+            if up and onset:
+                assert any(a <= f < b for a, b in spans), f"own press {mask} at {f} on the prompt"
+            pad.set(int(mask))
+            env.pyboy.tick(1, False)
+            before = mask
+    finally:
+        env.close()
+    assert seen > 0
