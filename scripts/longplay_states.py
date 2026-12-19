@@ -138,7 +138,7 @@ def main() -> None:
     reach = replay(live, limit, judge_from=SETTLE, on_frame=on_frame)
     h5.close()
     if trace is not None:
-        print(f"trace: {trace.close(min(limit, trace.last + 1)):,} rows -> {args.trace}", flush=True)
+        print(f"trace: {trace.close(limit):,} rows -> {args.trace}", flush=True)
     rows = saver.rows[:written]
     # Video frames the replay passed without drawing (a SHIFT write moved on):
     # the probes of the frame before.
