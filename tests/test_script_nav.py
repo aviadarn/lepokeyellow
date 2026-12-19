@@ -1,0 +1,80 @@
+import random
+
+import numpy as np
+
+from poke.script.nav import WalkGraph, path
+
+
+def grid(w=5, h=3, walls=(), m=1):
+    g = WalkGraph()
+    for y in range(h):
+        for x in range(w):
+            if (y, x) in walls:
+                continue
+            for dy, dx in ((0, 1), (1, 0)):
+                if (y + dy, x + dx) in walls or y + dy >= h or x + dx >= w:
+                    continue
+                g.add_edge((m, y, x), (m, y + dy, x + dx))
+                g.add_edge((m, y + dy, x + dx), (m, y, x))
+    return g
+
+
+def test_path_respects_walls():
+    g = grid(walls={(0, 2), (1, 2)})
+    p = path(g, (1, 0, 0), (1, 0, 4), random.Random(0), 0.0)
+    assert p[0] == (1, 0, 0) and p[-1] == (1, 0, 4)
+    assert all((y, x) not in {(0, 2), (1, 2)} for _, y, x in p)
+    assert len(p) == 9
+
+
+def test_tie_break_varies_with_seed():
+    g = grid()
+    paths = {tuple(path(g, (1, 0, 0), (1, 2, 4), random.Random(s), 0.0)) for s in range(30)}
+    assert len(paths) > 1
+    assert all(len(p) == 7 for p in paths)
+
+
+def test_epsilon_detour_still_arrives():
+    g = grid()
+    lens = [len(path(g, (1, 0, 0), (1, 2, 4), random.Random(s), 0.5)) for s in range(30)]
+    assert max(lens) > 7 and all(n >= 7 for n in lens)
+
+
+def test_walker_replans_around_blocked_tile():
+    g = grid(h=2, w=4)
+    first = path(g, (1, 0, 0), (1, 0, 3), random.Random(0), 0.0)
+    assert (1, 0, 1) in first
+    second = path(g, (1, 0, 0), (1, 0, 3), random.Random(0), 0.0, blocked={(1, 0, 1)})
+    assert second and (1, 0, 1) not in second
+    wall = grid(h=1, w=4)
+    assert path(wall, (1, 0, 0), (1, 0, 3), random.Random(0), 0.0, blocked={(1, 0, 1)}) is None
+
+
+def test_warp_edge_crosses_maps():
+    from poke.warp import MapInfo, Warp
+
+    info = {1: MapInfo(1, "Out", 0, 4, 4, (Warp(3, 2, 0, 2),)),
+            2: MapInfo(2, "In", 1, 4, 4, (Warp(7, 3, 0, 0xFF),))}
+    g = grid(w=4, h=4, m=1)
+    for x in range(3):
+        g.add_edge((2, 7, x), (2, 7, x + 1)); g.add_edge((2, 7, x + 1), (2, 7, x))
+    g.add_warps(info)
+    p = path(g, (1, 3, 0), (2, 7, 0), random.Random(0), 0.0)
+    assert p is not None and {n[0] for n in p} == {1, 2}
+    back = path(g, (2, 7, 3), (1, 3, 0), random.Random(0), 0.0)
+    assert back is not None and back[-1][0] == 1
+
+
+def test_positions_respect_episode_and_adjacency(tmp_path):
+    g = WalkGraph()
+    g.add_positions([1, 1, 1, 1], [0, 0, 5, 5], [0, 1, 5, 6], [True, False, False, True], "branches")
+    assert (1, 0, 1) in g.adj[(1, 0, 0)]
+    assert (1, 5, 5) not in g.adj.get((1, 0, 1), set())     # a jump
+    assert (1, 5, 6) not in g.adj.get((1, 5, 5), set())     # across an episode start
+
+
+def test_save_load_roundtrip(tmp_path):
+    g = grid()
+    g.save(tmp_path / "g.npz")
+    h = WalkGraph.load(tmp_path / "g.npz")
+    assert h.adj == g.adj and h.mask == g.mask

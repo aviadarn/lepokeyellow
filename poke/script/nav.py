@@ -1,0 +1,207 @@
+"""Whole-game walk graph and varied paths for the scripted player.
+
+Nodes are (map, y, x) tiles. Directed edges come from five sources:
+
+  trace        one-tile moves between consecutive video frames of the human trace
+  branches     one-tile moves between consecutive PokeDreamer steps (same map, same episode)
+  teleport     the same, from the teleport chunks
+  warps        every warp in the ROM tables: (map, warp tile) -> (dest map, dest warp tile)
+  connections  walking off an outdoor map's edge, seen in the trace as a map change
+               without a warp, from a tile on the map border
+
+`path` finds a shortest route with random tie-breaking, and with probability
+`epsilon` per step takes a detour through another neighbour.
+"""
+
+from __future__ import annotations
+
+import random
+from collections import deque
+from pathlib import Path
+
+import numpy as np
+
+Node = tuple[int, int, int]
+SOURCES = ("trace", "branches", "teleport", "warps", "connections")
+_BIT = {name: 1 << i for i, name in enumerate(SOURCES)}
+LAST_MAP = 0xFF
+
+
+class WalkGraph:
+    def __init__(self) -> None:
+        self.adj: dict[Node, set[Node]] = {}
+        self.mask: dict[tuple[Node, Node], int] = {}
+        self._rev: dict[Node, set[Node]] | None = None
+
+    # ---- construction -------------------------------------------------
+    def add_edge(self, a: Node, b: Node, source: str = "trace") -> None:
+        a, b = tuple(map(int, a)), tuple(map(int, b))
+        self.adj.setdefault(a, set()).add(b)
+        self.adj.setdefault(b, set())
+        self.mask[(a, b)] = self.mask.get((a, b), 0) | _BIT[source]
+        self._rev = None
+
+    def add_array_edges(self, pairs: np.ndarray, source: str) -> None:
+        """pairs: (E, 6) int rows map,y,x,map,y,x."""
+        for row in np.unique(pairs, axis=0).tolist():
+            self.add_edge(tuple(row[:3]), tuple(row[3:]), source)
+
+    def add_positions(self, maps, ys, xs, starts, source: str) -> None:
+        """Consecutive samples: same map, same episode, one tile apart."""
+        m, y, x = (np.asarray(a).astype(np.int32) for a in (maps, ys, xs))
+        if len(m) < 2:
+            return
+        ep = np.cumsum(np.asarray(starts, bool))
+        ok = ((m[1:] == m[:-1]) & (ep[1:] == ep[:-1])
+              & (np.abs(y[1:] - y[:-1]) + np.abs(x[1:] - x[:-1]) == 1))
+        i = np.nonzero(ok)[0]
+        a = np.stack([m[i], y[i], x[i], m[i + 1], y[i + 1], x[i + 1]], 1)
+        self.add_array_edges(a, source)
+        self.add_array_edges(a[:, [3, 4, 5, 0, 1, 2]], source)   # walking is symmetric in practice
+
+    def add_trace(self, m, y, x, map_info=None) -> None:
+        m, y, x = (np.asarray(a).astype(np.int32) for a in (m, y, x))
+        same = m[1:] == m[:-1]
+        step = np.abs(y[1:] - y[:-1]) + np.abs(x[1:] - x[:-1]) == 1
+        i = np.nonzero(same & step)[0]
+        a = np.stack([m[i], y[i], x[i], m[i + 1], y[i + 1], x[i + 1]], 1)
+        self.add_array_edges(a, "trace")
+        self.add_array_edges(a[:, [3, 4, 5, 0, 1, 2]], "trace")
+        if map_info is None:
+            return
+        # Map change with no warp on the source tile, from a border tile: a connection.
+        j = np.nonzero(~same)[0]
+        warp_tiles = {(mid, w.y, w.x) for mid, inf in map_info.items() for w in inf.warps}
+        rows = []
+        for k in j.tolist():
+            src = (int(m[k]), int(y[k]), int(x[k]))
+            dst = (int(m[k + 1]), int(y[k + 1]), int(x[k + 1]))
+            inf = map_info.get(src[0])
+            if inf is None or src in warp_tiles or dst[0] not in map_info:
+                continue
+            if inf.outdoor and (src[1] in (0, 2 * inf.height - 1) or src[2] in (0, 2 * inf.width - 1)):
+                rows.append(src + dst)
+        if rows:
+            self.add_array_edges(np.array(rows, np.int32), "connections")
+
+    def add_warps(self, map_info) -> None:
+        for mid, inf in map_info.items():
+            for w in inf.warps:
+                src = (mid, w.y, w.x)
+                if w.dest_map == LAST_MAP:
+                    # exits "back outside": any map with a warp leading into this one
+                    for oid, oinf in map_info.items():
+                        for ow in oinf.warps:
+                            if ow.dest_map == mid and oid != mid:
+                                self.add_edge(src, (oid, ow.y, ow.x), "warps")
+                    continue
+                dest = map_info.get(w.dest_map)
+                if dest is None or w.dest_warp >= len(dest.warps):
+                    continue
+                dw = dest.warps[w.dest_warp]
+                self.add_edge(src, (w.dest_map, dw.y, dw.x), "warps")
+
+    @classmethod
+    def build(cls, trace_path, extra_paths, rom=None, symbols=None) -> "WalkGraph":
+        import h5py
+
+        from poke import symbols as sym
+        from poke.warp import read_maps
+
+        rom = Path(rom or "pokeyellow.gbc").read_bytes()
+        info = read_maps(rom, symbols or sym.load())
+        g = cls()
+        with h5py.File(trace_path, "r") as f:
+            g.add_trace(f["map"][:], f["y"][:], f["x"][:], info)
+        for p in _expand(extra_paths):
+            source = "teleport" if "teleport" in str(p) else "branches"
+            with np.load(p) as z:
+                g.add_positions(z["map_ids"], z["ys"], z["xs"], z["episode_starts"], source)
+        g.add_warps(info)
+        return g
+
+    # ---- stats / io ---------------------------------------------------
+    def stats(self) -> dict:
+        out = {"maps": len({n[0] for n in self.adj}), "nodes": len(self.adj),
+               "edges": len(self.mask)}
+        for name in SOURCES:
+            out[name] = sum(1 for v in self.mask.values() if v & _BIT[name])
+        return out
+
+    def save(self, path) -> None:
+        nodes = sorted(self.adj)
+        index = {n: i for i, n in enumerate(nodes)}
+        edges = np.array([(index[a], index[b], v) for (a, b), v in self.mask.items()],
+                         np.int64).reshape(-1, 3)
+        np.savez_compressed(path, nodes=np.array(nodes, np.int32).reshape(-1, 3), edges=edges)
+
+    @classmethod
+    def load(cls, path) -> "WalkGraph":
+        z = np.load(path)
+        nodes = [tuple(r) for r in z["nodes"].tolist()]
+        g = cls()
+        for n in nodes:
+            g.adj[n] = set()
+        for a, b, v in z["edges"].tolist():
+            g.adj[nodes[a]].add(nodes[b])
+            g.mask[(nodes[a], nodes[b])] = v
+        return g
+
+    def reverse(self) -> dict[Node, set[Node]]:
+        if self._rev is None:
+            rev: dict[Node, set[Node]] = {n: set() for n in self.adj}
+            for a, bs in self.adj.items():
+                for b in bs:
+                    rev[b].add(a)
+            self._rev = rev
+        return self._rev
+
+
+def _expand(paths) -> list[Path]:
+    out: list[Path] = []
+    for p in paths:
+        p = Path(p).expanduser()
+        out += sorted(p.glob("transitions_*.npz")) if p.is_dir() else [p]
+    return out
+
+
+def path(graph: WalkGraph, start: Node, goal: Node, rng: random.Random, epsilon: float = 0.0,
+         blocked=frozenset()) -> list[Node] | None:
+    """Shortest route start -> goal (inclusive) with random tie-breaking, or None.
+
+    With probability `epsilon` a step goes to a random neighbour that can still
+    reach the goal instead of a shortest-route one. `blocked` tiles are avoided.
+    """
+    start, goal = tuple(start), tuple(goal)
+    if start == goal:
+        return [start]
+    if goal not in graph.adj or start not in graph.adj or goal in blocked:
+        return None
+    rev = graph.reverse()
+    dist = {goal: 0}
+    queue = deque([goal])
+    limit = None
+    while queue:
+        n = queue.popleft()
+        if limit is not None and dist[n] > limit:
+            break
+        if n == start:
+            limit = dist[n] + 2          # enough layers for detour neighbours
+        for p in rev[n]:
+            if p not in dist and p not in blocked:
+                dist[p] = dist[n] + 1
+                queue.append(p)
+    if start not in dist:
+        return None
+    route, here = [start], start
+    cap = 4 * dist[start] + 50
+    while here != goal and len(route) < cap:
+        nxt = [n for n in graph.adj[here] if n in dist]
+        best = [n for n in nxt if dist[n] == dist[here] - 1]
+        if epsilon > 0 and rng.random() < epsilon and len(nxt) > 1:
+            pool = [n for n in nxt if n != route[-2:][0] or len(route) < 2] or nxt
+        else:
+            pool = best
+        here = rng.choice(sorted(pool))
+        route.append(here)
+    return route if here == goal else None
