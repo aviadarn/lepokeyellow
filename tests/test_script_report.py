@@ -129,3 +129,17 @@ def test_always_failing_uses_the_runs_attempt_count():
 
     rows = [row(7, a, "play", False, "budget") for a in range(2)]
     assert [x["leg"] for x in build(rows)["always_failing_legs"]] == [7]
+
+
+def test_report_flags_successes_that_skipped_a_planned_trainer_battle():
+    from scripts.script_report import build
+
+    rows = [row(135, 0, "cut", True, "at_target", plan_battles={"trainer": 1, "wild": 0},
+                battle_frames=0),
+            row(136, 0, "play", True, "at_target", plan_battles={"trainer": 1, "wild": 0},
+                battle_frames=4000, free_frames=0),
+            row(137, 0, "play", True, "at_target", plan_battles={"trainer": 0, "wild": 1},
+                battle_frames=0, free_frames=700)]
+    rep = build(rows)
+    assert rep["trainer_skipped_successes"] == [135]
+    assert rep["unplanned_battle_frames"] == 700

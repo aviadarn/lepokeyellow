@@ -101,8 +101,12 @@ def play(leg: dict, nxt: dict, attempt: int, ctx: dict, env=None, info=None):
     rng = np.random.default_rng(seed_of(k, attempt))
     pace = Pace().sample(rng)
     phases = [Phase(**p) for p in json.loads((Path(PLANS) / f"leg_{k:04d}.json").read_text())["phases"]]
+    if info is not None:
+        info["plan_battles"] = {foe: sum(1 for p in phases if p.kind == "battle" and p.foe == foe)
+                                for foe in ("trainer", "wild")}
     state = Path(STATES) / leg["state"]
-    windows = human_windows(state, phases, ctx["buttons"], env=env, writes=ctx["writes"])
+    windows = ({} if leg["cls"] == "pregame" else
+               human_windows(state, phases, ctx["buttons"], env=env, writes=ctx["writes"]))
     return run_leg(state, phases, leg["target"], pace, rng, leg_budget(leg["f1"] - leg["f0"]),
                    ctx["graph"], windows=windows, target_state=Path(STATES) / nxt["state"],
                    leg_id=k, attempt_id=attempt, env=env, leg_cls=leg["cls"], info=info)
@@ -152,9 +156,15 @@ def run_attempt(job) -> dict:
     row.update(frames=frames, steps=int(info.get("steps", 0)), budget=int(budget),
                cpu_seconds=round(time.process_time() - started, 2),
                controller_share={k: round(v / total, 4) for k, v in controllers.items()},
-               pace=info.get("pace"),
+               pace=info.get("pace"), plan_battles=info.get("plan_battles", {}),
+               battle_frames=sum(int(b.get("frames", 0)) for b in info.get("battle_log", [])),
+               planned_battles_fought=sum(1 for b in info.get("battle_log", [])
+                                          if b.get("phase") is not None),
                **{k: int(info.get(k, 0)) for k in ("walks_failed", "walk_timeouts", "hunts",
-                                                   "phases_done", "stalls", "no_path")})
+                                                   "phases_done", "stalls", "no_path",
+                                                   "battles", "unplanned_battles", "free_frames",
+                                                   "padding_lost", "encounter_walks",
+                                                   "battle_skipped")})
     return row
 
 

@@ -87,6 +87,12 @@ def build(rows: list[dict]) -> dict:
                                       / sum(r["human_frames"] for r in played if r["success"])
                                       if any(r["success"] for r in played) else None),
         "always_failing_legs": always,
+        # a success with a planned trainer battle and no battle frame is a false
+        # success (v1: legs 23, 131, 135, 168, 220); must be 0
+        "trainer_skipped_successes": sorted({r["leg"] for r in rows if r["success"]
+                                             and r.get("plan_battles", {}).get("trainer")
+                                             and not r.get("battle_frames")}),
+        "unplanned_battle_frames": sum(r.get("free_frames", 0) for r in rows),
     }
 
 
@@ -116,6 +122,9 @@ def main() -> None:
         print(f"  {k}: {rep[k]}")
     print(f"  steps/CPU-hour {rep['steps_per_cpu_hour']:.0f}, frames/human {rep['frames_over_human']:.2f}")
     print(f"  always failing: {[(a['leg'], a['cls']) for a in rep['always_failing_legs']]}")
+    print(f"  successes with a planned trainer battle but no battle frame: "
+          f"{rep['trainer_skipped_successes']}; unplanned battle frames (not charged): "
+          f"{rep['unplanned_battle_frames']}")
 
 
 if __name__ == "__main__":
