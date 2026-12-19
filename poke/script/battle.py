@@ -21,8 +21,8 @@ beside it tell the menus apart (hWY is not used):
   anything else (no cursor, or one we do not know): text, press A
 
 What each does is `_plan`, from RAM: potion (HP under a quarter, a POTION in
-the bag, and a 50% roll) beats catching (a wild battle against `catch_species`
-with a ball in the bag), which beats running (a wild battle, `run_p`), which
+the bag, and a 50% roll) beats catching (a wild battle against `catch_species`,
+or any wild species for CATCH_ANY, with a ball in the bag), which beats running (a wild battle, `run_p`), which
 beats fighting. The rolls are drawn once per turn -- when what the turn
 depends on changes (HP, PP, the bag, the enemy) -- and kept in `_Memo`, so the
 several calls a menu takes all see the same decision.
@@ -52,6 +52,8 @@ TEXT_HOLD, TEXT_GAP = 8, 2
 CURSOR = 0xED
 TILE_COLS, TILE_ROWS = 20, 18
 WILD, TRAINER = 1, 2
+#: catch_species meaning "any wild species": the leg needs the party count only
+CATCH_ANY = -1
 SAFARI_TYPE = 2
 
 # pret's item ids (the ROM's ItemNames, checked in the test and smoke run).
@@ -241,7 +243,8 @@ def _plan(env, memo: _Memo, rng, catch_species, run_p: float, bag) -> str:
     if 0 < hp and hp * LOW_HP < full and _potion_slot(bag) is not None \
             and memo.potion_roll < POTION_ROLL:
         return "potion"
-    if wild and catch_species is not None and _byte(env, "wEnemyMonSpecies") == catch_species:
+    if wild and catch_species is not None and (catch_species == CATCH_ANY
+                                               or _byte(env, "wEnemyMonSpecies") == catch_species):
         return "catch" if _best_ball(bag) is not None else "fight"
     if wild and memo.run_roll < run_p:
         return "run"

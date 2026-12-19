@@ -48,6 +48,10 @@ class Phase:
     dest: tuple[int, int, int] | None = None
     buttons: list[int] | None = None
     facing: int | None = None
+    #: battle phases: "wild" or "trainer" (wIsInBattle 1 / 2 in the human replay,
+    #: exec.human_battles), and whether the human's party grew across it
+    foe: str | None = None
+    caught: bool | None = None
 
     def to_json(self) -> dict:
         d = asdict(self)
@@ -208,35 +212,61 @@ def pregame_phase(buttons, f0: int, f1: int) -> Phase:
 
 
 def write_plans(trace_path="data/human/trace_yellow.h5", labels_path="data/human/labels_yellow.h5",
-                legs_path="data/scripted/legs.json", out_dir="data/scripted/plans") -> dict:
+                legs_path="data/scripted/legs.json", out_dir="data/scripted/plans",
+                states_dir="states/longplay/yellow_quiet",
+                probes_path="data/human/probes_yellow.h5") -> dict:
     """data/scripted/plans/leg_XXXX.json for every leg before BADGE2_LEG (a
-    pregame leg: one `replay` phase, `pregame_phase`); returns {kind: phase count}."""
+    pregame leg: one `replay` phase, `pregame_phase`). Battle phases get `foe`
+    and `caught` (exec.human_battles: the human's buttons replayed from the
+    leg's state, the party from the probes). Returns {kind: phase count} and,
+    under "battle_foes", {foe: count} and the caught count."""
     import json
     from collections import Counter
     from pathlib import Path
 
     import h5py
 
+    from poke.script.exec import human_battles, start_env
+
     meta = json.loads(Path(legs_path).read_text())
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     counts: Counter = Counter()
-    with h5py.File(trace_path, "r") as t, h5py.File(labels_path, "r") as lab:
+    foes: Counter = Counter()
+    env = None
+    with h5py.File(trace_path, "r") as t, h5py.File(labels_path, "r") as lab, \
+            h5py.File(probes_path, "r") as pr:
         buttons = lab["buttons_repaired"][:]
+        writes = lab["state_writes"][:]
+        party = pr["party_counts"][:]
         last = max(leg["f1"] for leg in meta["legs"] if leg["k"] < meta["BADGE2_LEG"])
         cols = {k: t[k][:last] for k in t}
-        for leg in meta["legs"]:
-            if leg["k"] >= meta["BADGE2_LEG"]:
-                continue
-            if leg["cls"] == "pregame":
-                ps = [pregame_phase(buttons, leg["f0"], leg["f1"])]
-            else:
-                ps = phases(cols, buttons, leg["f0"], leg["f1"])
-            counts.update(p.kind for p in ps)
-            (out / f"leg_{leg['k']:04d}.json").write_text(json.dumps(
-                {"k": leg["k"], "f0": leg["f0"], "f1": leg["f1"], "cls": leg["cls"],
-                 "phases": [p.to_json() for p in ps]}))
-    return dict(counts)
+        try:
+            for leg in meta["legs"]:
+                if leg["k"] >= meta["BADGE2_LEG"]:
+                    continue
+                if leg["cls"] == "pregame":
+                    ps = [pregame_phase(buttons, leg["f0"], leg["f1"])]
+                else:
+                    ps = phases(cols, buttons, leg["f0"], leg["f1"])
+                if any(p.kind == "battle" for p in ps):
+                    state = Path(states_dir) / leg["state"]
+                    if env is None:
+                        env = start_env(state)
+                    kinds = human_battles(state, ps, buttons, env=env, writes=writes, party=party)
+                    for p in ps:
+                        if p.kind == "battle":
+                            p.foe, p.caught = kinds[p.f0]["foe"], kinds[p.f0]["caught"]
+                            foes[str(p.foe)] += 1
+                            foes["caught"] += p.caught
+                counts.update(p.kind for p in ps)
+                (out / f"leg_{leg['k']:04d}.json").write_text(json.dumps(
+                    {"k": leg["k"], "f0": leg["f0"], "f1": leg["f1"], "cls": leg["cls"],
+                     "phases": [p.to_json() for p in ps]}))
+        finally:
+            if env is not None:
+                env.close()
+    return {**counts, "battle_foes": dict(foes)}
 
 
 if __name__ == "__main__":

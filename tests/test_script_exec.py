@@ -517,3 +517,155 @@ def test_pregame_leg_replays_the_human_buttons_verbatim():
     held = arrays["held_masks"].reshape(-1)
     assert held[:len(human)].tolist() == human and not held[len(human):].any()
     assert info["controllers"]["replay"] == len(human) and info["catch_species"] is None
+
+
+QUIET_PACE = dict(idle_p=0, peek_p=0, grass_p=0, turn_p=0, epsilon=0)
+
+
+def test_a_planned_trainer_battle_that_never_starts_fails_the_leg():
+    """v1 took legs 23, 131, 135 (Brock), 168 and 220 as successes with no
+    battle fought: a battle phase waited 60 frames, and trainer battles start
+    157-211 frames after the quiet lull before them. A planned battle now waits
+    up to BATTLE_WAIT (600) frames; a trainer battle that never starts fails the
+    leg (battle_skipped); a wild one that never comes is skipped silently."""
+    from poke.script.exec import BATTLE_WAIT, run_leg
+    from poke.script.pace import Pace
+    from poke.script.plan import Phase
+
+    info = {}
+    ok, reason, _ = run_leg(BEDROOM, [Phase("battle", 0, 300, foe="trainer")], _target_at(BEDROOM),
+                            Pace(**QUIET_PACE), np.random.default_rng(0), budget=1800,
+                            graph=_bedroom_graph(), info=info)
+    assert (ok, reason) == (False, "battle_skipped")
+    assert BATTLE_WAIT == 600 and BATTLE_WAIT <= info["frames"] < BATTLE_WAIT + 200
+    info = {}
+    ok, reason, _ = run_leg(BEDROOM, [Phase("battle", 0, 300, foe="wild")], _target_at(BEDROOM),
+                            Pace(**QUIET_PACE), np.random.default_rng(0), budget=1800,
+                            graph=_bedroom_graph(), info=info)
+    assert (ok, reason) == (True, "at_target") and info["battle_skipped"] == 1
+
+
+def test_catch_is_owed_only_after_a_wild_battle_that_grew_the_party():
+    """v1 hunted for every species the target party had and the start lacked,
+    gifts and purchases too (leg 159's Magikarp, bought). Now only a wild battle
+    in the plan after which the human's party grew owes a catch; when only the
+    party count is needed (no owned-count gate crossed) any species will do."""
+    from poke.script.battle import CATCH_ANY
+    from poke.script.exec import catch_target, start_env
+    from poke.script.plan import Phase
+
+    target = _target_at(BEDROOM)
+    target["party"] += 1
+    walk = Phase("walk", 0, 50, dest=(38, 3, 2))
+    env = start_env(BEDROOM)
+    try:
+        assert catch_target([walk], BEDROOM, BEDROOM, target, env) is None
+        assert catch_target([walk, Phase("battle", 50, 900, foe="wild", caught=False)],
+                            BEDROOM, BEDROOM, target, env) is None
+        assert catch_target([walk, Phase("battle", 50, 900, foe="trainer", caught=True)],
+                            BEDROOM, BEDROOM, target, env) is None
+        assert catch_target([walk, Phase("battle", 50, 900, foe="wild", caught=True)],
+                            BEDROOM, BEDROOM, target, env) == CATCH_ANY
+    finally:
+        env.close()
+
+
+def _state_on(maps):
+    rows = json.loads((STATES / "states.json").read_text())["rows"]
+    for r in rows:
+        if r.get("map_ids") in maps:
+            return STATES / r["file"]
+    return None
+
+
+def test_the_catch_hunt_walks_cave_floors():
+    """Mt Moon has no grass tile: every floor square can start a wild battle
+    (TryDoWildEncounter: indoor map, not FOREST, wGrassRate). v1 hunted grass
+    only, so cave legs 165 and 170 idled ~95% of their frames."""
+    from poke.script.battle import CATCH_ANY
+    from poke.script.exec import start_env
+    from poke.script.nav import WalkGraph
+
+    state = _state_on({59, 60, 61})                 # Mt Moon 1F, B1F, B2F
+    if state is None or not GRAPH.exists():
+        pytest.skip("needs a Mt Moon quiet state and the walk graph")
+    env = start_env(state)
+    try:
+        target = _target_at(state)
+        target["party"] = 6
+        leg = _bare_leg(env, target=target, budget=3000, graph=WalkGraph.load(GRAPH))
+        leg.catch = CATCH_ANY
+        before = leg.rec.frames
+        try:
+            leg.hunt()
+        except Exception as e:                       # the budget may end it: fine
+            assert type(e).__name__ == "_Stop", e
+        used = leg.rec.frames - before
+        tags = leg.rec.controller_frames()
+        assert leg.stats["hunts"] == 1 and used > 300
+        assert tags["nav"] + tags["battle"] + tags["text"] > 0.6 * used   # walking and fighting, not idling
+    finally:
+        env.close()
+
+
+def test_unplanned_battle_frames_are_not_charged_to_the_budget():
+    """v1: 40 of the 55 play budget failures (outside pre-game) were legs whose
+    human stretch had no battle, 37 of them spending >= 40% of their frames in
+    battles. Frames inside a battle the plan does not have are not charged to
+    the budget; the leg still stops at BUDGET_CAP budgets of frames in all."""
+    from poke.script.exec import BUDGET_CAP, _Stop, start_env
+
+    env = start_env(BEDROOM)
+    try:
+        leg = _bare_leg(env, budget=50)
+        with pytest.raises(_Stop):
+            while True:
+                leg.press(0, "idle")
+        assert leg.rec.frames == 50                  # nothing free: the budget
+        leg = _bare_leg(env, budget=50)
+        leg.free_from = leg.rec.frames               # an unplanned battle on since the start
+        with pytest.raises(_Stop):
+            while True:
+                leg.press(0, "battle")
+        assert leg.rec.frames == BUDGET_CAP * 50 == 200   # the cap
+        leg = _bare_leg(env, budget=50)
+        leg.free = 30                                # a finished unplanned battle of 30 frames
+        with pytest.raises(_Stop):
+            while True:
+                leg.press(0, "idle")
+        assert leg.rec.frames == 80
+    finally:
+        env.close()
+
+
+def test_battles_are_claimed_by_the_plan_or_free():
+    """A battle is the plan's when a battle phase of its foe is the current one
+    or up to LOOKAHEAD phases on, not yet fought; else it is unplanned and its
+    frames are free. Walked into on Route 1's grass."""
+    from poke.script.nav import WalkGraph
+    from poke.script.exec import start_env
+    from poke.script.plan import Phase
+
+    state = _state_on({12})                          # Route 1
+    if state is None or not GRAPH.exists():
+        pytest.skip("needs a Route 1 quiet state and the walk graph")
+    graph = WalkGraph.load(GRAPH)
+    for planned in (False, True):
+        env = start_env(state)
+        try:
+            plan = [Phase("battle", 0, 10, foe="wild")] if planned else []
+            leg = _bare_leg(env, plan=plan, budget=100_000, graph=graph)
+            leg.index = 0
+            for _ in range(60):
+                leg.encounter_walk()
+                if leg.battles:
+                    break
+            assert leg.battles, "no wild battle in 60 grass walks"
+            b = leg.battles[0]
+            if planned:
+                assert b["phase"] == 0 and leg.fought == {0} and leg.free == 0
+            else:
+                assert b["phase"] is None and leg.free >= b["frames"] > 0
+                assert leg.charged() == leg.rec.frames - leg.free
+        finally:
+            env.close()

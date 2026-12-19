@@ -6,7 +6,12 @@ Before each decision the game gets its say (`_Leg.service`):
 
   battle   wIsInBattle != 0, whatever phase is running: reset_battle, then
            choose_battle_input (the attempt's one Generator, run_p, the species
-           to catch) until the battle is over. No timeout but the leg budget.
+           to catch while a catch is owed) until the battle is over. No timeout
+           but the leg budget. The battle is the plan's (`claim_battle`: the
+           first battle phase not yet fought, same foe, from the current phase
+           up to LOOKAHEAD on) or unplanned: an unplanned battle's frames are
+           not charged to the budget (random encounters are variance), but the
+           leg stops at BUDGET_CAP budgets of frames in all.
   window   a menu cursor (tile CURSOR in wTileMap) outside a choice/menu
            phase: the next choice/menu phase of the plan (within LOOKAHEAD
            phases) runs now; else B, at text pace (never A).
@@ -63,9 +68,14 @@ Phases:
             in plain text) is advanced as text. Never A through a prompt.
             After the slice, up to REPLAY_TAIL released frames for its window
             to close (the last press acts a frame or two late).
-  battle    waits (<= BATTLE_WAIT) for the battle, which `service` fights. In
-            a leg that must catch (party short of the target's), a battle
-            that never comes starts a hunt: grass tile to grass tile in view.
+  battle    done if its battle came already; else waits (<= BATTLE_WAIT idle
+            frames, serving text and windows; one poke_around for a trainer)
+            for it. A planned trainer battle that never starts fails the leg
+            (battle_skipped: the beaten flag is set only by the next leg's
+            post-battle script, so the target alone would pass it); a wild one
+            is skipped. A wild battle owed for a catch (`catch_target`) is
+            hunted for at once: encounter square to encounter square
+            (grass, cave floors, water while surfing) on the map.
   idle      not replayed: while the game has control, nothing is pressed;
             otherwise skipped.
 Between phases, when the game is settled: an idle (idle_p, idle_frames), a
@@ -87,8 +97,9 @@ padded with released frames to the end of its 24-frame step and tested again
 there (the recorded end state must meet the target: B checkpoints on it); if
 it no longer holds, the leg goes on. A plan with no phases is
 checked before the first frame. Reasons: REASONS; `no_catch` is a budget
-miss with a catch still owed (catch_species set, party short of the
-target's): luck, kept apart from the toolkit's failures; `diverged` a
+miss with a catch still owed after the plan ran and a hunt was made (the
+species not met: luck, kept apart from the toolkit's failures);
+`battle_skipped` a planned trainer battle that never started; `diverged` a
 pregame leg's verbatim replay that missed its target.
 """
 
@@ -106,8 +117,9 @@ import numpy as np
 from poke.games import PARTY_MON_BYTES
 from poke.profile import HAS_PIKACHU, PROFILE, ROM, addr
 from poke.ram import dialog_open, facing
-from poke.script.battle import choose_battle_input, reset_battle
+from poke.script.battle import CATCH_ANY, choose_battle_input, reset_battle
 from poke.script.legs import target_of
+from poke.script.maptiles import encounter_square
 from poke.script.nav import LAST_MAP
 from poke.script.nav import path as find_path
 from poke.script.quiet import quiet
@@ -115,13 +127,13 @@ from poke.dreamer import TICKS_PER_ACTION
 from poke.script.record import Recorder
 from poke.synth import BIT, BUTTONS
 
-REASONS = ("at_target", "budget", "no_catch", "blackout", "no_path", "diverged")
+REASONS = ("at_target", "budget", "no_catch", "blackout", "no_path", "diverged", "battle_skipped")
 #: _Leg.stats counters copied into run_leg's info
 STAT_KEYS = ("stalls", "replans", "battles", "unplanned_text", "unplanned_windows",
              "early_choices", "late_choices", "choice_as_text", "choice_no_window",
              "text_skipped", "battle_skipped", "walks_failed", "walk_timeouts", "no_path",
              "live_exits", "game_moves", "poke_around", "hunts", "idles", "peeks", "turns",
-             "grass", "padding_lost")
+             "grass", "padding_lost", "unplanned_battles", "encounter_walks")
 UP, DOWN, LEFT, RIGHT = BIT["up"], BIT["down"], BIT["left"], BIT["right"]
 A, B, START = BIT["a"], BIT["b"], BIT["start"]
 DELTA = {UP: (-1, 0), DOWN: (1, 0), LEFT: (0, -1), RIGHT: (0, 1)}
@@ -131,7 +143,11 @@ STALL = 32           # frames standing still (not mid-step, joypad live) before 
 WAIT = 32            # frames the walker waits when its blocked tiles cut every route
 TEXT_WAIT = 30       # frames a text phase waits for its message box
 OPEN_WAIT = 90       # frames of nothing a choice/menu phase waits for its window
-BATTLE_WAIT = 60     # frames a battle phase waits for its battle
+BATTLE_WAIT = 600    # idle frames a battle phase waits for its battle (trainers: 157-211 seen)
+#: Frames inside battles the plan does not have (random encounters, a trainer the
+#: human avoided) are not charged to the leg budget, up to this many budgets in all
+BUDGET_CAP = 4
+HUNT_NEAR = 12       # a hunt walks to an encounter square this many tiles away at most first
 LOOKAHEAD = 3        # phases an unplanned window may look ahead for its choice
 POKE_WAIT = 20       # frames after each A of `poke_around` for a box to open
 REPLAY_TAIL = 30     # released frames a replay's last press gets to close its window
@@ -158,6 +174,8 @@ _WALK, _JOY_IGNORE = addr("wWalkCounter"), addr("wJoyIgnore")
 _SIMULATED = addr("wSimulatedJoypadStatesIndex")
 _BATTLE, _TILES, _ENEMY = addr("wIsInBattle"), addr("wTileMap"), addr("wEnemyMonSpecies")
 _LAST_MAP, _GRASS = addr("wLastMap"), addr("wGrassTile")
+_GRASS_RATE, _WATER_RATE, _SURF = addr("wGrassRate"), addr("wWaterRate"), addr("wWalkBikeSurfState")
+SURFING = 2          # wWalkBikeSurfState
 _PARTY_COUNT, _PARTY_SPECIES, _PARTY_HP = (addr("wPartyCount"), addr("wPartySpecies"),
                                            addr("wPartyMon1HP"))
 _SPRITES1, _SPRITES2 = addr("wSpriteStateData1"), addr("wSpriteStateData2")
@@ -213,6 +231,22 @@ def new_species(start_state, target_state, env=None) -> int | None:
     want = party_species(env)
     have = set(party_species(start_env(start_state, env)))
     return next((s for s in want if s not in have), None)
+
+
+def catch_target(plan, start_state, target_state, target: dict, env=None) -> int | None:
+    """What the leg's battles try to catch, or None. A catch is owed only when
+    the plan has a wild battle after which the human's party grew (plan.py
+    `caught`): not for gifts or purchases (v1 leg 159's Magikarp). The species
+    is the one the target party has and the start lacks (`new_species`) when
+    the target crosses an owned-count gate the start has not (OWNED_GATES: a
+    new species is needed); else, or if there is none, CATCH_ANY: only the
+    party count is needed. Leaves `env` at the start state."""
+    if not any(p.kind == "battle" and p.foe == "wild" and p.caught for p in plan):
+        return None
+    species = new_species(start_state, target_state, env)
+    owned = target_of(env)["owned"] if env is not None else 0
+    gate = any(owned < g <= target["owned"] for g in OWNED_GATES)
+    return species if (gate and species is not None) else CATCH_ANY
 
 
 def reached(env, target: dict, place: bool = True, settled: bool = True) -> bool:
@@ -272,6 +306,44 @@ def masked_slice(buttons, w: int = 0, keep: int = 0) -> list[int]:
     return out
 
 
+def _human_replay(state_path, buttons, f0: int, end: int, env=None, writes=None) -> dict[int, tuple]:
+    """{video frame v: (window_open, wIsInBattle, wPartyCount)} for f0 <= v < end,
+    from the human's buttons (`buttons[v]` = mask of video frame v) replayed
+    from the state saved after frame f0, as `human_windows` describes."""
+    from poke.synth import Pad
+
+    pokes: dict[int, list] = {}
+    if writes is not None:
+        rows = np.asarray(writes, np.int64).reshape(-1, 3)
+        for v, address, value in rows[(rows[:, 0] > f0) & (rows[:, 0] < end)].tolist():
+            if address >= 0:
+                pokes.setdefault(v, []).append((address, value))
+    own = env is None
+    env = start_env(state_path, env)
+    m = env.pyboy.memory
+
+    def look():
+        return window_open(env), int(m[_BATTLE]), int(m[_PARTY_COUNT])
+    try:
+        with open(state_path, "rb") as f:             # no released frame: the human's own
+            env.pyboy.load_state(f)
+        pad = Pad(env.pyboy)
+        pad.held = (1 << len(BUTTONS)) - 1
+        pad.set(0)
+        pad.set(int(buttons[f0]))                     # what the human held as the state was saved
+        seen = {f0: look()}
+        for v in range(f0 + 1, end):
+            pad.set(int(buttons[v]))
+            for address, value in pokes.get(v, ()):
+                env.pyboy.memory[address] = value
+            env.pyboy.tick(1, False)
+            seen[v] = look()
+    finally:
+        if own:
+            env.close()
+    return seen
+
+
 def human_windows(state_path, plan, buttons, env=None, writes=None) -> dict[int, int | None]:
     """{choice/menu phase f0: offset in its slice of the first frame the human
     pressed with a cursor window up, or None when none showed}. From the human's
@@ -288,42 +360,40 @@ def human_windows(state_path, plan, buttons, env=None, writes=None) -> dict[int,
     target tile without the writes, 165 with them; the other 35 do not come
     from writes (likely the Replayer's video-offset tracking, which needs the
     video)."""
-    from poke.synth import Pad
-
     slices = [p for p in plan if p.kind in ("choice", "menu")]
     if not slices:
         return {}
-    f0, end = plan[0].f0, max(p.f1 for p in slices)
-    pokes: dict[int, list] = {}
-    if writes is not None:
-        rows = np.asarray(writes, np.int64).reshape(-1, 3)
-        for v, address, value in rows[(rows[:, 0] > f0) & (rows[:, 0] < end)].tolist():
-            if address >= 0:
-                pokes.setdefault(v, []).append((address, value))
-    own = env is None
-    env = start_env(state_path, env)
-    try:
-        with open(state_path, "rb") as f:             # no released frame: the human's own
-            env.pyboy.load_state(f)
-        pad = Pad(env.pyboy)
-        pad.held = (1 << len(BUTTONS)) - 1
-        pad.set(0)
-        pad.set(int(buttons[f0]))                     # what the human held as the state was saved
-        seen = {f0: window_open(env)}
-        for v in range(f0 + 1, end):
-            pad.set(int(buttons[v]))
-            for address, value in pokes.get(v, ()):
-                env.pyboy.memory[address] = value
-            env.pyboy.tick(1, False)
-            seen[v] = window_open(env)
-    finally:
-        if own:
-            env.close()
+    seen = _human_replay(state_path, buttons, plan[0].f0, max(p.f1 for p in slices), env, writes)
     out = {}
     for p in slices:                    # frame v is pressed on the screen tick v - 1 left
         hits = [i for i in range(p.f1 - p.f0)
-                if seen.get(p.f0 + i - 1, seen.get(p.f0 + i))]
+                if seen.get(p.f0 + i - 1, seen.get(p.f0 + i, (False,)))[0]]
         out[p.f0] = hits[0] if hits else None
+    return out
+
+
+def human_battles(state_path, plan, buttons, env=None, writes=None,
+                  party=None) -> dict[int, dict]:
+    """{battle phase f0: {"foe": "wild" | "trainer" | None, "caught": bool}}.
+    foe: wIsInBattle over the phase's frames in the human replay
+    (`_human_replay`; 2 trainer, else 1 wild; None if the replay shows no
+    battle there). caught: the human's party grew across the phase -- from
+    `party` (the human's per-video-frame party counts, the probes) when given,
+    else from the replay."""
+    battles = [p for p in plan if p.kind == "battle"]
+    if not battles:
+        return {}
+    end = max(p.f1 for p in battles) + 1
+    seen = _human_replay(state_path, buttons, plan[0].f0, end, env, writes)
+    out = {}
+    for p in battles:
+        kinds = {seen[v][1] for v in range(p.f0, p.f1) if v in seen}
+        foe = "trainer" if 2 in kinds else "wild" if 1 in kinds else None
+        if party is not None:
+            grew = int(party[p.f1]) > int(party[p.f0])
+        else:
+            grew = seen[p.f1][2] > seen[p.f0][2]
+        out[p.f0] = {"foe": foe, "caught": bool(grew)}
     return out
 
 
@@ -421,6 +491,9 @@ class _Leg:
         self.replays: list[dict] = []
         self.battles: list[dict] = []
         self.consumed: set[int] = set()
+        self.fought: set[int] = set()                     # battle phases whose battle came
+        self.free = 0                                     # frames of finished unplanned battles
+        self.free_from: int | None = None                 # start of the unplanned battle on now
         self.owed: list[int] = []                         # choice phases whose window never came
         self.index = -1
         self.last_dir = 0
@@ -431,8 +504,13 @@ class _Leg:
         self.ledge_tiles = set(getattr(graph, "ledge_tiles", ()))
 
     # -- frames and reads
+    def charged(self) -> int:
+        """Frames charged to the budget: all but those inside unplanned battles."""
+        now = self.rec.frames - self.free_from if self.free_from is not None else 0
+        return self.rec.frames - self.free - now
+
     def press(self, mask: int, tag: str) -> None:
-        if self.rec.frames >= self.budget:
+        if self.charged() >= self.budget or self.rec.frames >= BUDGET_CAP * self.budget:
             raise _Stop("budget")
         self.rec.press(mask, tag)
         m = self.mem
@@ -466,6 +544,20 @@ class _Leg:
 
     def owes_catch(self) -> bool:
         return self.catch is not None and self.mem[_PARTY_COUNT] < self.target["party"]
+
+    def claim_battle(self, kind: int) -> int | None:
+        """The plan's battle phase this battle is: the first not yet fought, of
+        the same foe (wild 1, trainer 2; unknown matches any), from the current
+        phase up to LOOKAHEAD phases on (a trainer often starts it during the
+        text before its phase). None: a battle the plan does not have."""
+        foe = {1: "wild", 2: "trainer"}.get(kind)
+        lo = max(self.index, 0)
+        for k in range(lo, min(lo + LOOKAHEAD + 1, len(self.plan))):
+            ph = self.plan[k]
+            if ph.kind == "battle" and k not in self.fought and getattr(ph, "foe", None) in (None, foe):
+                self.fought.add(k)
+                return k
+        return None
 
     def hold(self, mask: int, frames: int, tag: str) -> None:
         for _ in range(frames):
@@ -515,17 +607,28 @@ class _Leg:
             pass
 
     def battle(self) -> None:
+        kind = int(self.mem[_BATTLE])
+        phase = self.claim_battle(kind)
         self.stats["battles"] += 1
-        self.battles.append({"kind": int(self.mem[_BATTLE]), "species": int(self.mem[_ENEMY]),
-                             "start": self.rec.frames})
+        self.stats["unplanned_battles"] += phase is None
+        start = self.rec.frames
+        self.battles.append({"kind": kind, "species": int(self.mem[_ENEMY]), "start": start,
+                             "phase": phase})
+        if phase is None:
+            self.free_from = start                        # not charged to the budget
         reset_battle(self.env)
-        while self.mem[_BATTLE]:
-            for mask in choose_battle_input(self.env, self.rng, self.catch, self.run_p):
-                self.press(mask, "battle")
-            if self.stop_on_blackout and self.fainted():
-                raise _Stop("blackout")
-        self.battles[-1].update(frames=self.rec.frames - self.battles[-1]["start"],
-                                party=int(self.mem[_PARTY_COUNT]))
+        try:
+            while self.mem[_BATTLE]:
+                catch = self.catch if self.owes_catch() else None
+                for mask in choose_battle_input(self.env, self.rng, catch, self.run_p):
+                    self.press(mask, "battle")
+                if self.stop_on_blackout and self.fainted():
+                    raise _Stop("blackout")
+        finally:
+            if phase is None:
+                self.free += self.rec.frames - start
+                self.free_from = None
+        self.battles[-1].update(frames=self.rec.frames - start, party=int(self.mem[_PARTY_COUNT]))
 
     def text_step(self, tag: str = "text") -> None:
         button = B if self.rng.random() < self.pace.b_for_text_p else A
@@ -712,35 +815,82 @@ class _Leg:
             self.press(0, "replay")
 
     def phase_battle(self, ph) -> None:
-        waited = 0
-        while not self.mem[_BATTLE]:
+        """The plan's battle: it may already have come (`claim_battle`), else it
+        is waited for, up to BATTLE_WAIT idle frames (text, windows and the
+        game's scripted moves served meanwhile; one `poke_around` for a trainer
+        the player must talk to). A wild battle owed for a catch is hunted for
+        at once. A trainer battle that never starts fails the leg
+        (battle_skipped); a wild one that never comes is skipped."""
+        k = self.index
+        if k in self.fought:
+            return
+        foe = getattr(ph, "foe", None)
+        if foe == "wild" and self.owes_catch():
+            self.hunt()
+            return
+        waited, poked = 0, False
+        while k not in self.fought:
+            if self.mem[_BATTLE]:
+                self.battle()
+                continue
             if self.window():
-                return
-            if self.dialog():
+                self.unplanned_window()
+            elif self.dialog():
                 self.text_step()
             elif self.scripted():
                 self.press(0, "idle")
+            elif foe == "trainer" and waited >= TEXT_WAIT and not poked and self.settled():
+                poked = True
+                self.poke_around()
             elif waited >= BATTLE_WAIT:
-                if self.catch is not None and self.mem[_PARTY_COUNT] < self.target["party"]:
-                    self.hunt()
-                else:
-                    self.stats["battle_skipped"] += 1
+                self.stats["battle_skipped"] += 1
+                if foe == "trainer":
+                    raise _Stop("battle_skipped")
                 return
             else:
                 self.press(0, "idle")
                 waited += 1
-        self.battle()
 
     def hunt(self) -> None:
-        """The human's battle (a catch) never came: walk from grass tile to grass
-        tile in view until the party has grown to the target's (battles are
-        fought by `service`, which throws balls at the species to catch)."""
+        """The human's catch: walk from encounter square to encounter square
+        (`encounter_walk`) until the party has grown to the target's (battles
+        are fought by `service`, which throws balls at the species to catch).
+        Three misses in a row end it: a walk that fails, or one that plays no
+        frame (no zero-frame spin)."""
         self.stats["hunts"] += 1
         misses = 0
-        while self.mem[_PARTY_COUNT] < self.target["party"] and misses < 3:
+        while self.owes_catch() and misses < 3:
             if self.service():
                 continue
-            misses = 0 if self.grass() else misses + 1
+            before = self.rec.frames
+            ok = self.encounter_walk()
+            misses = 0 if ok and self.rec.frames > before else misses + 1
+
+    def encounter_walk(self) -> bool:
+        """Walk to a random square of this map where a step can start a wild
+        battle (poke/script/maptiles.encounter_square: grass, water while
+        surfing, a cave floor), one the walk graph knows, preferring those within
+        HUNT_NEAR tiles; False if there is none or the walk gave up."""
+        here = self.here()
+        m = self.mem
+        rates = (int(m[_GRASS_RATE]), int(m[_WATER_RATE]), int(m[_SURF]) == SURFING)
+        if not (rates[0] or rates[1]):
+            return False
+        nodes = _nodes_of(self.graph, here[0])
+        if not len(nodes):
+            return False
+        dist = np.abs(nodes[:, 0] - here[1]) + np.abs(nodes[:, 1] - here[2])
+        spots = []
+        for near in (True, False):
+            for (y, x), d in zip(nodes.tolist(), dist.tolist()):
+                if d and (d <= HUNT_NEAR) == near and encounter_square(here[0], y, x, *rates):
+                    spots.append((here[0], y, x))
+            if spots:
+                break
+        if not spots:
+            return False
+        self.stats["encounter_walks"] += 1
+        return self.walk(spots[int(self.rng.integers(len(spots)))], give_up=2)
 
     def phase_idle(self, ph) -> None:
         self.settle()
@@ -1001,8 +1151,8 @@ def run_leg(state_path, plan, target: dict, pace, rng, budget: int, graph, *,
     arrays): reason in REASONS, arrays in PokeDreamer's schema plus record.EXTRA.
 
     windows: `human_windows` of the leg (choice/menu alignment; else 0).
-    catch_species: the species battles try to catch; with `target_state` and
-    no catch_species, `new_species(state_path, target_state)`.
+    catch_species: the species battles try to catch (battle.CATCH_ANY: any);
+    with `target_state` and no catch_species, `catch_target(plan, ...)`.
     stop_on_blackout: a whole party at 0 HP ends the attempt ("blackout").
     leg_cls: the leg's class (legs.json "cls"); "cutscene" drops map and tile
     from the success test (flags, key items, owned gates, party only);
@@ -1026,7 +1176,7 @@ def run_leg(state_path, plan, target: dict, pace, rng, budget: int, graph, *,
             with open(state_path, "rb") as f:            # the state as saved: no released frame
                 env.pyboy.load_state(f)
         elif catch_species is None and target_state is not None:
-            catch_species = new_species(state_path, target_state, env)   # env back at the start
+            catch_species = catch_target(plan, state_path, target_state, target, env)  # env at start
         rec = Recorder(env.pyboy, env, leg_id, attempt_id,
                        _state_index(state_path) if state_id is None else state_id)
         leg = _Leg(env, rec, plan, target, pace, rng, budget, graph, windows, catch_species,
@@ -1036,8 +1186,8 @@ def run_leg(state_path, plan, target: dict, pace, rng, budget: int, graph, *,
             leg.replay_verbatim() if leg_cls == "pregame" else leg.play()
         except _Stop as stop:
             reason = stop.reason
-        if reason == "budget" and leg.owes_catch():
-            reason = "no_catch"
+        if reason == "budget" and leg.armed and leg.stats["hunts"] and leg.owes_catch():
+            reason = "no_catch"                           # the plan ran, the hunt found nothing
         frames = rec.frames
         success = reason == "at_target"
         arrays = rec.arrays(success)
@@ -1052,6 +1202,7 @@ def run_leg(state_path, plan, target: dict, pace, rng, budget: int, graph, *,
                     steps=len(arrays["actions"]), pace=pace.to_dict(), run_p=run_p,
                     catch_species=catch_species, controllers=rec.controller_frames(),
                     phases_done=leg.phases_done, replays=leg.replays,
-                    battle_log=leg.battles, cpu_seconds=round(time.process_time() - cpu, 3),
+                    battle_log=leg.battles, free_frames=int(leg.free),
+                    cpu_seconds=round(time.process_time() - cpu, 3),
                     **{k: int(leg.stats[k]) for k in STAT_KEYS})
     return success, reason, arrays

@@ -384,3 +384,14 @@ def test_other_enemy_dvs_reroll_without_a_reset():
     pairs = [_second_battle_runs(s, new_dvs) for s in range(200)]
     assert any(a != b for a, b in pairs)
     assert 60 < sum(b for _, b in pairs) < 140
+
+
+def test_catch_any_throws_at_whatever_wild_species():
+    """CATCH_ANY: the leg needs only the party count, so any wild species will do."""
+    from poke.script.battle import CATCH_ANY
+
+    env = FakeEnv()
+    env.bag([(ULTRA, 2)])
+    env.main_menu("FIGHT")
+    assert buttons(call(env, catch=CATCH_ANY, run_p=1.0)) == {"down"}   # toward ITEM, never RUN
+    assert buttons(call(env, catch=0x99, run_p=0.0)) == {"a"}           # a named other species: fight
