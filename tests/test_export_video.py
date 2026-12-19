@@ -118,3 +118,75 @@ def test_export_carries_rule_counts(tmp_path):
         assert d["rule_fixed"][:2].tolist() == [0, 5]
         assert d["rule_events"].sum() == 3 and d["rule_fixed"].sum() == 5
         assert d["rule_unexplained"][:2].tolist() == [0, 1]
+
+
+def test_export_marks_steps_verified_with_writes(tmp_path):
+    import h5py
+
+    import scripts.export_video as export
+
+    n = 96
+    with h5py.File(tmp_path / "v.h5", "w") as h5:
+        h5["frame_ref"] = np.arange(n, dtype=np.int32)
+        h5["colours"] = np.zeros((42, 3), np.uint8)
+        h5["uframes"] = np.zeros((n, 144, 160), np.uint8)
+        h5["held_p"] = np.zeros((n, 8), np.float16)
+        h5["buttons"] = np.zeros(n, np.uint8)
+        h5["buttons_repaired"] = np.zeros(n, np.uint8)
+        h5["verified"] = np.r_[np.ones(24, bool), np.zeros(n - 24, bool)]
+        h5["verified_resync"] = np.r_[np.zeros(24, bool), np.ones(24, bool), np.zeros(n - 48, bool)]
+        export.export_dreamer(h5, h5, [(0, n)], tmp_path / "out")
+    with np.load(tmp_path / "out" / "transitions_0001.npz") as d:
+        assert d["verified_mode"][:3].tolist() == [1, 2, 0]
+        assert d["verified"][:3].tolist() == [True, False, False]   # buttons only
+        assert (d["action_confidence"][1] == 1.0)                    # checked either way
+
+
+def test_export_fills_ram_probes_and_rewards_from_the_replay(tmp_path):
+    import h5py
+
+    import scripts.export_video as export
+    from poke.longplay import PROBES
+
+    n = 96
+    probes = {k: np.zeros((n,) + shape, dtype) for k, (dtype, shape, _) in PROBES.items()}
+    probes["map_ids"][:] = 12
+    probes["xs"][:] = np.arange(n) // 24                 # a new tile every step
+    probes["party_levels"][:, 0] = 5
+    probes["party_levels"][48:, 0] = 6                  # a level-up between steps 1 and 2
+    probes["event_flag_counts"][:] = 7
+    probes["probed"] = np.ones(n, bool)
+    probes["probed"][24] = False                        # passed by a SHIFT: not read
+    with h5py.File(tmp_path / "v.h5", "w") as h5:
+        h5["frame_ref"] = np.arange(n, dtype=np.int32)
+        h5["colours"] = np.zeros((42, 3), np.uint8)
+        h5["uframes"] = np.zeros((n, 144, 160), np.uint8)
+        h5["held_p"] = np.zeros((n, 8), np.float16)
+        h5["buttons"] = np.zeros(n, np.uint8)
+        export.export_dreamer(h5, h5, [(0, n)], tmp_path / "out", probes=probes)
+    with np.load(tmp_path / "out" / "transitions_0001.npz") as d:
+        assert d["map_ids"].tolist() == [12, 12, 12, 12] and d["xs"].tolist() == [0, 1, 2, 3]
+        assert d["probes_known"].tolist() == [True, False, True, True]
+        assert d["party_levels"][:, 0].tolist() == [5, 5, 6, 6]
+        assert d["event_flag_counts"].tolist() == [7, 7, 7, 7]
+        assert d["reward_level"].tolist() == [0, 1, 0, 0]      # step 1 ends on the level-up
+        assert d["reward_explore"][:3].tolist() == [1, 1, 1]
+        assert np.allclose(d["rewards"][1], 0.01 + 1.0)
+
+
+def test_export_without_probes_keeps_them_unknown(tmp_path):
+    import h5py
+
+    import scripts.export_video as export
+
+    n = 48
+    with h5py.File(tmp_path / "v.h5", "w") as h5:
+        h5["frame_ref"] = np.arange(n, dtype=np.int32)
+        h5["colours"] = np.zeros((42, 3), np.uint8)
+        h5["uframes"] = np.zeros((n, 144, 160), np.uint8)
+        h5["held_p"] = np.zeros((n, 8), np.float16)
+        h5["buttons"] = np.zeros(n, np.uint8)
+        export.export_dreamer(h5, h5, [(0, n)], tmp_path / "out")
+    with np.load(tmp_path / "out" / "transitions_0001.npz") as d:
+        assert (d["map_ids"] == 255).all() and not d["probes_known"].any()
+        assert (d["rewards"] == 0).all()

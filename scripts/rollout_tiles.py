@@ -47,6 +47,19 @@ from poke.rollout import rollout_from_context
 from poke.splits import frame_episodes
 
 
+def split_episodes(n: int, mode: str, holdout: float, rng) -> tuple[np.ndarray, np.ndarray]:
+    """(measured, probe-fitting) episode indices. "random" holds out a random
+    `holdout` share. "alternate" measures odd episodes and fits on even ones: for
+    files whose episodes come in (head, tail) pairs of one stretch of play
+    (scripts/build_compare_sets.split_for_probe), so every measured map was
+    also seen by the probe."""
+    if mode == "alternate":
+        return np.arange(1, n, 2), np.arange(0, n, 2)
+    order = rng.permutation(n)
+    cut = max(1, int(round(n * holdout)))
+    return order[:cut], order[cut:]
+
+
 def sample_starts(location, owner, episodes, allowed, context, horizon,
                   count, rng):
     """Start indices with `context` real frames behind and `horizon` ahead,
@@ -97,6 +110,8 @@ def main() -> None:
     parser.add_argument("--maps", type=int, nargs="+",
                         help="restrict the report to these map ids")
     parser.add_argument("--holdout", type=float, default=0.25)
+    parser.add_argument("--split", default="random", choices=("random", "alternate"),
+                        help="which episodes the probe is measured on (see split_episodes)")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--out", default="results/rollout_tiles.json")
     parser.add_argument("--device", default=default_device())
@@ -115,9 +130,8 @@ def main() -> None:
         actions = file["actions"][:].astype(np.float32)
         owner = frame_episodes(episodes, file["frames"].shape[0])
 
-        order = rng.permutation(len(episodes))
-        cut = max(1, int(round(len(episodes) * args.holdout)))
-        test_episodes, train_episodes = order[:cut], order[cut:]
+        test_episodes, train_episodes = split_episodes(len(episodes), args.split,
+                                                       args.holdout, rng)
 
         probe = coords_probe.fit(model, args.data, device, head=args.head,
                                  only_episodes=train_episodes,
@@ -261,7 +275,8 @@ def main() -> None:
         "data": args.data,
         "head": probe.head,
         "fitted_on": probe.fitted_on,
-        "holdout_episodes": int(cut),
+        "holdout_episodes": int(len(test_episodes)),
+        "split": args.split,
         "samples": args.samples,
         "maps": args.maps,
         "probe_holdout_tile_mae": probe.holdout_tile_mae,

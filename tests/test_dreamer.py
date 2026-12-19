@@ -114,3 +114,17 @@ def test_pack_cuts_fixed_chunks_and_keeps_order(tmp_path):
     # PokeDreamer's README loader, verbatim in spirit.
     data = np.load(chunks[0])
     assert data["obs"].shape[1:] == (144, 160, 3) and data["actions"].dtype == np.uint8
+
+
+def test_pack_carries_extra_arrays_beside_the_schema(tmp_path):
+    files = []
+    for k, n in enumerate((7, 5)):
+        arrays = episode(n, start_action=k)
+        arrays["held_masks"] = np.full((n, 24), k + 1, np.uint8)
+        path = tmp_path / f"ep_{k}.npz"
+        np.savez_compressed(path, **arrays)
+        files.append(path)
+    chunks = pack(files, tmp_path / "out", chunk=8, extra={"held_masks": (np.uint8, (24,))})
+    loaded = [np.load(p) for p in chunks]
+    held = np.concatenate([c["held_masks"] for c in loaded])
+    assert held.shape == (12, 24) and held[:7].max() == 1 and held[7:].min() == 2

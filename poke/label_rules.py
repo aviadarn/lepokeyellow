@@ -23,8 +23,10 @@ from __future__ import annotations
 
 import numpy as np
 
-#: Scroll shift between consecutive frames -> the direction button walked.
-SHIFTS: dict[tuple[int, int], int] = {(-2, 0): 0, (2, 0): 1, (0, -2): 2, (0, 2): 3}
+#: Scroll shift between consecutive frames -> the direction button walked:
+#: 2 px walking or surfing, 4 px on the bike (373,028: every other frame).
+SHIFTS: dict[tuple[int, int], int] = {(-2, 0): 0, (2, 0): 1, (0, -2): 2, (0, 2): 3,
+                                      (-4, 0): 0, (4, 0): 1, (0, -4): 2, (0, 4): 3}
 
 
 def _overlap(frames: np.ndarray, dy: int, dx: int) -> np.ndarray:

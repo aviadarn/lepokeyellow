@@ -28,3 +28,4 @@ packages = ["poke"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = ["slow: boots PyBoy and plays real frames (kept in the default run)"]
