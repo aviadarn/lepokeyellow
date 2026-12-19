@@ -79,6 +79,13 @@ def cutscene_at(trace, f1: int, window: int = CUTSCENE_WINDOW,
     talk after trainer battles, 22-54 frames of control before f1), while
     the scripted lulls the quiet points land on are 1-6 frames long.
 
+    The mirror case: a message box outside battle up to `lull` frames before
+    f1 stands for the game's hold on the before side (a scripted speech with
+    the joypad live under it), when wJoyIgnore != 0 follows within `window`
+    frames, before the player moves. Leg 16 (v1) ends one frame after Oak's
+    speech box (to 12849) and one before his walk to the lab (wJoyIgnore 255
+    from 12851).
+
     The trace (poke/script/quiet.py TRACE_FIELDS: joy_ignore, dialog, battle,
     map, y, x) has no simulated-joypad column; wJoyIgnore is what marks Oak's
     walk to his lab on the real trace (252/255 through it, the player's
@@ -90,7 +97,10 @@ def cutscene_at(trace, f1: int, window: int = CUTSCENE_WINDOW,
     import numpy as np
 
     joy, dialog, battle = (np.asarray(trace[k]) for k in ("joy_ignore", "dialog", "battle"))
-    if not (joy[max(f1 - window, 0):f1] != 0).any():
+    box = (dialog != 0) & (battle == 0)
+    held_before = bool((joy[max(f1 - window, 0):f1] != 0).any())
+    box_before = bool(box[max(f1 - lull, 0):f1].any())
+    if not (held_before or box_before):
         return False
     short_lull = bool((joy[max(f1 - lull, 0):f1] != 0).any())
     here = tuple(int(trace[k][f1]) for k in ("map", "y", "x"))
@@ -99,7 +109,7 @@ def cutscene_at(trace, f1: int, window: int = CUTSCENE_WINDOW,
             return True
         if tuple(int(trace[k][v]) for k in ("map", "y", "x")) != here:
             return False
-        if dialog[v] and not battle[v]:
+        if box[v]:
             return short_lull
     return False
 

@@ -189,3 +189,52 @@ def test_cutscene_only_replaces_play():
     assert legs.leg_class([(5, addr("wXCoord"), 3)], ALIVE, cutscene=True) == "cut"
     assert legs.leg_class([], dead, cutscene=True) == "blackout"
     assert legs.leg_class([], ALIVE) == "play"
+
+
+def test_cutscene_before_side_may_be_a_box_just_closed():
+    """Leg 16's shape, the mirror of leg 15's: Oak's speech box up to f1 - 1
+    (the joypad live under it), then his scripted walk holds the joypad from
+    f1 + 1. A box within CUTSCENE_LULL frames before f1 stands for the game's
+    hold on that side."""
+    t, f1 = _trace()
+    t["dialog"][f1 - 100:f1] = 1
+    t["joy_ignore"][f1 + 1:f1 + 60] = 0xFF
+    assert legs.cutscene_at(t, f1)
+
+    earlier, _ = _trace()                               # the box closed 30 frames before: the
+    earlier["dialog"][f1 - 100:f1 - 30] = 1             # player had control (then a script)
+    earlier["joy_ignore"][f1 + 1:f1 + 60] = 0xFF
+    assert not legs.cutscene_at(earlier, f1)
+
+    walked_off, _ = _trace()                            # the player walks off after the box
+    walked_off["dialog"][f1 - 100:f1] = 1
+    walked_off["x"][f1 + 8:] = 6
+    walked_off["joy_ignore"][f1 + 20:f1 + 60] = 0xFF
+    assert not legs.cutscene_at(walked_off, f1)
+
+    box_again, _ = _trace()                             # boxes on both sides, the joypad never held
+    box_again["dialog"][f1 - 100:f1] = 1
+    box_again["dialog"][f1 + 3:f1 + 60] = 1
+    assert not legs.cutscene_at(box_again, f1)
+
+    battle_box, _ = _trace()                            # a battle's box before is no speech
+    battle_box["dialog"][f1 - 100:f1] = 1
+    battle_box["battle"][f1 - 100:f1] = 1
+    battle_box["joy_ignore"][f1 + 1:f1 + 60] = 0xFF
+    assert not legs.cutscene_at(battle_box, f1)
+
+
+def test_real_leg_16_ends_inside_oaks_walk():
+    """v1 leg 16 (f1 12850): one frame after Oak's speech box, one before his
+    walk to the lab. Classed play in v1 and failed 3/3."""
+    from pathlib import Path
+
+    import h5py
+    import pytest
+
+    path = Path("data/human/trace_yellow.h5")
+    if not path.exists():
+        pytest.skip("needs the trace")
+    with h5py.File(path) as f:
+        t = {k: f[k][:20000] for k in ("joy_ignore", "dialog", "battle", "map", "y", "x")}
+    assert legs.cutscene_at(t, 12850)
