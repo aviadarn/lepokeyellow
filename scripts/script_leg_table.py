@@ -1,6 +1,7 @@
 """Leg table of the scripted player: one leg per pair of consecutive quiet
-states of the verified longplay, with target state and class (play, cut,
-blackout, cutscene: poke/script/legs.py).
+states of the verified longplay, with target state and class (pregame, play,
+cut, blackout, cutscene: poke/script/legs.py; pregame = the start state has
+no map loaded yet, poke/script/quiet.map_loaded).
 
   .venv/bin/python -m scripts.script_leg_table
 """
@@ -18,6 +19,7 @@ import numpy as np
 
 from poke.profile import ROM
 from poke.script.legs import cutscene_at, leg_class, leg_writes, target_of
+from poke.script.quiet import map_loaded
 
 
 def badge2_leg(badges_at_end: list[int]) -> int:
@@ -48,6 +50,7 @@ def main() -> None:
         trace = {k: f[k][:] for k in ("joy_ignore", "dialog", "battle", "map", "y", "x")}
 
     targets: dict[int, dict] = {}
+    loaded: dict[int, bool] = {}
 
     def target(i: int) -> dict:
         if i not in targets:
@@ -55,6 +58,7 @@ def main() -> None:
             try:
                 env.reset()         # loads the state; reads before it see an empty machine
                 targets[i] = target_of(env)
+                loaded[i] = map_loaded(env)
             finally:
                 env.close()
         return targets[i]
@@ -64,12 +68,14 @@ def main() -> None:
         f0, f1 = rows[k]["video_frame"], rows[k + 1]["video_frame"]
         # (f0, f1]: the write at f is already inside the state saved at f; the HP probe of
         # frame f is read after that frame too, so the HP scan takes the same frames
+        target(k)                   # the start state: has the player had control yet?
         cls = leg_class([tuple(w) for w in leg_writes(frames, writes, f0, f1)],
                         (counts[f0 + 1:f1 + 1], hps[f0 + 1:f1 + 1]),
-                        cutscene=cutscene_at(trace, f1))
+                        cutscene=cutscene_at(trace, f1), pregame=not loaded[k])
         legs.append({"k": k, "state": rows[k]["file"], "f0": f0, "f1": f1, "cls": cls,
                      "target": target(k + 1), "badges_at_end": rows[k + 1]["badges"]})
         targets.pop(k, None)
+        loaded.pop(k, None)
     per_class = dict(Counter(leg["cls"] for leg in legs))
     boundary = badge2_leg([leg["badges_at_end"] for leg in legs])
     out = Path(args.out)

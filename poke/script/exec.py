@@ -88,7 +88,8 @@ there (the recorded end state must meet the target: B checkpoints on it); if
 it no longer holds, the leg goes on. A plan with no phases is
 checked before the first frame. Reasons: REASONS; `no_catch` is a budget
 miss with a catch still owed (catch_species set, party short of the
-target's): luck, kept apart from the toolkit's failures.
+target's): luck, kept apart from the toolkit's failures; `diverged` a
+pregame leg's verbatim replay that missed its target.
 """
 
 from __future__ import annotations
@@ -114,7 +115,7 @@ from poke.dreamer import TICKS_PER_ACTION
 from poke.script.record import Recorder
 from poke.synth import BIT, BUTTONS
 
-REASONS = ("at_target", "budget", "no_catch", "blackout", "no_path")
+REASONS = ("at_target", "budget", "no_catch", "blackout", "no_path", "diverged")
 #: _Leg.stats counters copied into run_leg's info
 STAT_KEYS = ("stalls", "replans", "battles", "unplanned_text", "unplanned_windows",
              "early_choices", "late_choices", "choice_as_text", "choice_no_window",
@@ -214,13 +215,14 @@ def new_species(start_state, target_state, env=None) -> int | None:
     return next((s for s in want if s not in have), None)
 
 
-def reached(env, target: dict, place: bool = True) -> bool:
+def reached(env, target: dict, place: bool = True, settled: bool = True) -> bool:
     """The success test (module docstring); place False (a cutscene leg): no map
-    or tile, the story alone (flags, key items, owned gates, party)."""
+    or tile, the story alone (flags, key items, owned gates, party); settled
+    False (a pregame leg): no quiet / no-window test (a menu may be up)."""
     m = env.pyboy.memory
     if place and (m[_MAP], m[_Y], m[_X]) != (target["map"], target["y"], target["x"]):
         return False
-    if not quiet(env) or window_open(env):
+    if settled and (not quiet(env) or window_open(env)):
         return False
     live = target_of(env)
     want = bytes.fromhex(target["event_flags"])
@@ -945,6 +947,21 @@ class _Leg:
             route_next = {}
 
     # -- the leg
+    def replay_verbatim(self) -> None:
+        """A pregame leg: its `replay` phase's buttons (the human's, one per
+        frame from the state as saved), nothing else pressed and no budget
+        (they are the human's own frames); then the target -- place and story,
+        no settled test, a menu may be up -- at the end of the last step."""
+        for ph in self.plan:
+            for mask in ph.buttons or []:
+                self.rec.press(int(mask), "replay")
+        self.phases_done = len(self.plan)
+        while self.rec.frames % TICKS_PER_ACTION:
+            self.rec.press(0, "idle")
+        if reached(self.env, self.target, self.place, settled=False):
+            raise _Stop("at_target")
+        raise _Stop("diverged")
+
     def play(self) -> None:
         for k, ph in enumerate(self.plan):
             self.index = k
@@ -988,7 +1005,9 @@ def run_leg(state_path, plan, target: dict, pace, rng, budget: int, graph, *,
     no catch_species, `new_species(state_path, target_state)`.
     stop_on_blackout: a whole party at 0 HP ends the attempt ("blackout").
     leg_cls: the leg's class (legs.json "cls"); "cutscene" drops map and tile
-    from the success test (flags, key items, owned gates, party only).
+    from the success test (flags, key items, owned gates, party only);
+    "pregame" replays the plan's `replay` buttons verbatim from the state as
+    saved (`_Leg.replay_verbatim`; reason "diverged" if the target is missed).
     env: a PokeEnv to reuse (else one is made and closed).
     info: filled with frames used (a success's padding to the end of its
     step included: the target holds on the last recorded frame), the pace, run_p, catch_species, controller frame counts, replays, counters
@@ -1003,7 +1022,10 @@ def run_leg(state_path, plan, target: dict, pace, rng, budget: int, graph, *,
     finished = False
     try:
         start_env(state_path, env)
-        if catch_species is None and target_state is not None:
+        if leg_cls == "pregame":
+            with open(state_path, "rb") as f:            # the state as saved: no released frame
+                env.pyboy.load_state(f)
+        elif catch_species is None and target_state is not None:
             catch_species = new_species(state_path, target_state, env)   # env back at the start
         rec = Recorder(env.pyboy, env, leg_id, attempt_id,
                        _state_index(state_path) if state_id is None else state_id)
@@ -1011,7 +1033,7 @@ def run_leg(state_path, plan, target: dict, pace, rng, budget: int, graph, *,
                    run_p, stop_on_blackout, place=leg_cls != "cutscene")
         reason = "budget"
         try:
-            leg.play()
+            leg.replay_verbatim() if leg_cls == "pregame" else leg.play()
         except _Stop as stop:
             reason = stop.reason
         if reason == "budget" and leg.owes_catch():

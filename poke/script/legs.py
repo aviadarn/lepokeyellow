@@ -44,8 +44,11 @@ def _watched() -> frozenset[int]:
     return frozenset(a for s in spans for a in s)
 
 
-def leg_class(writes, hp_trace, cutscene: bool = False) -> str:
-    """"cut": a write to party, bag or position, or any shift (address < 0 but
+def leg_class(writes, hp_trace, cutscene: bool = False, pregame: bool = False) -> str:
+    """"pregame" first: the leg starts before the player first has control (no
+    map loaded yet: title screen, Oak's speech, naming); it is the human's own
+    buttons replayed, whatever else it holds. "cut": a write to party, bag or
+    position, or any shift (address < 0 but
     the draw marker -2 is no state change either way: only -1 shifts); the
     script cannot reproduce it. "blackout": every party member at 0 HP on
     some frame. Else "cutscene" when `cutscene` (`cutscene_at` the leg's end),
@@ -55,6 +58,8 @@ def leg_class(writes, hp_trace, cutscene: bool = False) -> str:
     (party_counts (n,), party_hps (n, 6)) over the interval's frames."""
     import numpy as np
 
+    if pregame:
+        return "pregame"
     watched = _watched()
     for _, address, _ in writes:
         if address == -1 or address in watched:

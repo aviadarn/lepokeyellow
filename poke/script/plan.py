@@ -24,7 +24,7 @@ from dataclasses import asdict, dataclass
 
 import numpy as np
 
-KINDS = ("walk", "interact", "text", "choice", "menu", "battle", "idle")
+KINDS = ("walk", "interact", "text", "choice", "menu", "battle", "idle", "replay")
 A_BIT, B_BIT, START_BIT = 1 << 4, 1 << 5, 1 << 6
 TWO_OPTION_MENU = 20      # pret TWO_OPTION_MENU ($14): the YES/NO box
 MESSAGE_BOX = 1           # pret MESSAGE_BOX
@@ -201,10 +201,16 @@ def phases(trace, buttons, f0: int, f1: int) -> list[Phase]:
     return out
 
 
+def pregame_phase(buttons, f0: int, f1: int) -> Phase:
+    """A pregame leg's whole plan: the human's buttons verbatim, one per frame
+    from the state saved at f0 (the masks of the ticks that draw f0+1 .. f1)."""
+    return Phase("replay", f0, f1, buttons=[int(b) for b in buttons[f0 + 1:f1 + 1]])
+
+
 def write_plans(trace_path="data/human/trace_yellow.h5", labels_path="data/human/labels_yellow.h5",
                 legs_path="data/scripted/legs.json", out_dir="data/scripted/plans") -> dict:
-    """data/scripted/plans/leg_XXXX.json for every leg before BADGE2_LEG;
-    returns {kind: phase count}."""
+    """data/scripted/plans/leg_XXXX.json for every leg before BADGE2_LEG (a
+    pregame leg: one `replay` phase, `pregame_phase`); returns {kind: phase count}."""
     import json
     from collections import Counter
     from pathlib import Path
@@ -222,7 +228,10 @@ def write_plans(trace_path="data/human/trace_yellow.h5", labels_path="data/human
         for leg in meta["legs"]:
             if leg["k"] >= meta["BADGE2_LEG"]:
                 continue
-            ps = phases(cols, buttons, leg["f0"], leg["f1"])
+            if leg["cls"] == "pregame":
+                ps = [pregame_phase(buttons, leg["f0"], leg["f1"])]
+            else:
+                ps = phases(cols, buttons, leg["f0"], leg["f1"])
             counts.update(p.kind for p in ps)
             (out / f"leg_{leg['k']:04d}.json").write_text(json.dumps(
                 {"k": leg["k"], "f0": leg["f0"], "f1": leg["f1"], "cls": leg["cls"],

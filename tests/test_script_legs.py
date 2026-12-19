@@ -238,3 +238,27 @@ def test_real_leg_16_ends_inside_oaks_walk():
     with h5py.File(path) as f:
         t = {k: f[k][:20000] for k in ("joy_ignore", "dialog", "battle", "map", "y", "x")}
     assert legs.cutscene_at(t, 12850)
+
+
+def test_pregame_comes_before_every_other_class():
+    dead = hp([2], [[0, 0, 0, 0, 0, 0]])
+    assert legs.leg_class([], ALIVE, pregame=True) == "pregame"
+    assert legs.leg_class([(5, addr("wXCoord"), 3)], dead, cutscene=True, pregame=True) == "pregame"
+
+
+def test_real_legs_before_first_control_are_pregame():
+    """Legs whose start state has no map loaded yet (title screen, Oak's speech,
+    naming: v1 legs 0-9, classed play, 0 1 5 6 7 failing 15/15) are pregame;
+    the first leg from the bedroom is not."""
+    import json
+    from pathlib import Path
+
+    import pytest
+
+    path = Path("data/scripted/legs.json")
+    if not path.exists():
+        pytest.skip("needs the leg table")
+    table = json.loads(path.read_text())["legs"]
+    pre = [leg["k"] for leg in table if leg["cls"] == "pregame"]
+    assert pre == list(range(10))
+    assert table[10]["target"]["map"] == 38 and table[10]["cls"] != "pregame"

@@ -491,3 +491,29 @@ def test_wait_forgets_blocked_npcs_but_not_ledges():
         assert leg.forget_blocked({(38, 5, 5)}) == set()
     finally:
         env.close()
+
+
+@pytest.mark.skipif(not (LEGS.exists() and LABELS.exists()), reason="needs the leg table and labels")
+def test_pregame_leg_replays_the_human_buttons_verbatim():
+    """A pregame leg (before the player first has control: title screen, Oak's
+    speech, naming) is the human's own buttons, one per frame from the state as
+    saved, then judged on its target (no settled test: a menu may be up)."""
+    import h5py
+
+    from poke.script.exec import run_leg
+    from poke.script.pace import Pace
+    from poke.script.plan import Phase
+
+    table = json.loads(LEGS.read_text())["legs"]
+    leg, nxt = table[1], table[2]
+    with h5py.File(LABELS) as f:
+        human = [int(b) for b in f["buttons_repaired"][leg["f0"] + 1:leg["f1"] + 1]]
+    plan = [Phase("replay", leg["f0"], leg["f1"], buttons=human)]
+    info = {}
+    ok, reason, arrays = run_leg(STATES / leg["state"], plan, leg["target"], Pace(),
+                                 np.random.default_rng(0), budget=10, graph=_bedroom_graph(),
+                                 target_state=STATES / nxt["state"], leg_cls="pregame", info=info)
+    assert (ok, reason) == (True, "at_target")
+    held = arrays["held_masks"].reshape(-1)
+    assert held[:len(human)].tolist() == human and not held[len(human):].any()
+    assert info["controllers"]["replay"] == len(human) and info["catch_species"] is None
