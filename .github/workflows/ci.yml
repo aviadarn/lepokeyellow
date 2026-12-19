@@ -19,6 +19,14 @@ jobs:
       # mistake fails here instead of on someone else's machine.
       - run: uv sync --locked --group dev
 
+      # poke/profile.py reads RAM and routine addresses from pret's symbol
+      # files at import, and data/ is not in git. Fetch Yellow's (the default
+      # game) and Red's (the Red profile tests) before anything imports poke.
+      - run: |
+          uv run python -m scripts.fetch_symbols
+          curl -fsSL --retry 3 -o data/sym/pokered.sym \
+            https://raw.githubusercontent.com/pret/pokered/symbols/pokered.sym
+
       # SDL2 is pulled in by pyboy; the suite never opens a window, but the
       # import path still wants a video driver on a headless runner.
       - run: uv run pytest -q
