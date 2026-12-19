@@ -142,3 +142,95 @@ def test_real_trace_tail_is_what_close_limit_writes():
         for k in TRACE_FIELDS:
             col = f[k][-3:]
             assert col[1] == col[0] and col[2] == col[0], k
+
+
+def _rom_ok() -> bool:
+    from pathlib import Path
+
+    from poke.profile import ROM
+    return Path(ROM).is_file()
+
+
+def _header_env(cur_map, header_of):
+    """FakeEnv on wCurMap `cur_map` with the loaded header of map `header_of`."""
+    from poke.script.maptiles import header
+
+    env = FakeEnv({**GOOD, "wCurMap": cur_map})
+    for k, b in enumerate(header(header_of)):
+        env.mem[addr("wCurMapTileset") + k] = b
+    return env
+
+
+@pytest.mark.skipif(not _rom_ok(), reason="needs the ROM")
+def test_mid_warp_is_not_quiet():
+    """v1 leg 201's target: Cerulean's id (3) over the Pokecenter's door tile,
+    Cerulean Pokecenter's (64) header still loaded: the warp's fade."""
+    from poke.script.quiet import mid_warp, quiet
+
+    assert quiet(_header_env(3, 3)) and not mid_warp(_header_env(3, 3))
+    env = _header_env(3, 64)
+    assert mid_warp(env) and not quiet(env)
+    env = _header_env(64, 64)
+    env.mem[addr("wCurMapTextPtr")] ^= 0xFF          # maps swap their text pointer: no warp
+    assert quiet(env)
+    env = FakeEnv({**GOOD, "wCurMap": 38, "wCurMapTileset": 4})
+    assert quiet(env)                                # Oak's speech: no map loaded yet, no warp
+    env = _header_env(3, 3)
+    env.mem[addr("wMovementFlags")] = 0x5            # landed on Cerulean's Pokecenter door, the
+    assert mid_warp(env) and not quiet(env)          # step out of it still to come
+    env.mem[addr("wMovementFlags")] = 0x4            # standing on a warp tile (an exit mat): quiet
+    assert quiet(env)
+
+
+def test_before_jump_marks_frames_ahead_of_a_same_map_jump():
+    from poke.script.quiet import before_jump
+
+    # the door of a Pokecenter: (64, 7, 4), then Cerulean's id over that tile for
+    # 4 frames, then the arrival (3, 17, 19), a step (3, 18, 19), 70 frames still,
+    # then a jump far away (a warp pad) after more than the window
+    maps = [64, 3, 3, 3, 3, 3, 3] + [3] * 70 + [3]
+    ys = [7, 7, 7, 7, 7, 17, 18] + [18] * 70 + [2]
+    xs = [4, 4, 4, 4, 4, 19, 19] + [19] * 70 + [2]
+    got = before_jump(maps, ys, xs, window=60)
+    assert got[1:5].all()                            # the new id over the old tile
+    assert not got[0]                                # next change is a map change
+    assert not got[5]                                # next change is one step
+    assert not got[6] and got[-2] and got[-60] and not got[-62]
+
+
+@pytest.mark.skipif(not _rom_ok(), reason="needs the ROM")
+def test_leg_targets_before_badge2_are_not_mid_warp():
+    """No leg before badge 2 ends mid-warp (in v1 legs 34, 128, 141, 157 and 201
+    did): not by RAM (mid_warp of the target state) and not by the trace (a
+    same-map jump right after the target frame)."""
+    import json
+    from pathlib import Path
+
+    import h5py
+
+    from poke.profile import ROM
+    from poke.script.quiet import before_jump, mid_warp
+
+    legs_path, trace_path = Path("data/scripted/legs.json"), Path("data/human/trace_yellow.h5")
+    states = Path("states/longplay/yellow_quiet")
+    if not (legs_path.exists() and trace_path.exists() and states.exists()):
+        pytest.skip("needs the leg table, trace and quiet states")
+    meta = json.loads(legs_path.read_text())
+    legs = meta["legs"][:meta["BADGE2_LEG"]]
+    with h5py.File(trace_path) as f:
+        last = legs[-1]["f1"] + 200
+        jump = before_jump(f["map"][:last], f["y"][:last], f["x"][:last])
+    assert [leg["k"] for leg in legs if jump[leg["f1"]]] == []
+    from poke.env import PokeEnv
+    nxt = {leg["k"]: leg for leg in meta["legs"]}
+    env = PokeEnv(ROM, str(states / legs[0]["state"]), color=True)
+    try:
+        bad = []
+        for leg in legs:
+            with open(states / nxt[leg["k"] + 1]["state"], "rb") as f:
+                env.pyboy.load_state(f)
+            if mid_warp(env):
+                bad.append(leg["k"])
+    finally:
+        env.close()
+    assert bad == []

@@ -33,7 +33,7 @@ import numpy as np
 from poke.games import resolve
 from poke.longplay import PROBES, MemoryView, RollingVideo, StateSaver, probe_ram, replay
 from poke.profile import GAME, ROM, addr
-from poke.script.quiet import TraceWriter, quiet, trace_row
+from poke.script.quiet import TraceWriter, before_jump, quiet, trace_row
 from poke.video import Snapper
 from scripts.sync_opening import Replayer, align, boot, writes_from_rows
 
@@ -70,6 +70,10 @@ def main() -> None:
                              "(poke.script.quiet) and mark the rows quiet")
     parser.add_argument("--trace", default=None,
                         help="h5 of per-video-frame RAM (poke.script.quiet.TRACE_FIELDS)")
+    parser.add_argument("--avoid-jumps", default=None, metavar="TRACE",
+                        help="with --quiet: an earlier trace of the same replay; a frame whose "
+                             "position next jumps on the same map (poke.script.quiet.before_jump: "
+                             "mid-warp) is not quiet. The new trace's quiet column is this predicate")
     args = parser.parse_args()
 
     out = Path(args.out or f"states/longplay/{GAME}")
@@ -97,9 +101,21 @@ def main() -> None:
     live, checker = make(), make()
     describe = describe_factory(game)
     when = None
+    now = {"v": -1}
+    jumps = None
+    if args.avoid_jumps:
+        with h5py.File(args.avoid_jumps) as f:
+            jumps = before_jump(f["map"][:], f["y"][:], f["x"][:])
+        print(f"avoid jumps: {int(jumps.sum()):,} frames before a same-map jump "
+              f"(from {args.avoid_jumps})", flush=True)
+
+    def saver_quiet() -> bool:
+        v = now["v"]
+        return quiet(view) and not (jumps is not None and 0 <= v < len(jumps) and jumps[v])
+
     if args.quiet:
         def when() -> bool:
-            return quiet(view)
+            return saver_quiet()
 
         def describe(rep, _base=describe) -> dict:
             return {**_base(rep), "quiet": True}
@@ -120,8 +136,10 @@ def main() -> None:
         for key, value in probe_ram(view).items():
             columns[key][v] = value
         probed[v] = True
+        now["v"] = v
         if trace is not None:
-            trace.record(v, trace_row(view, live.pad.held))
+            trace.record(v, trace_row(view, live.pad.held,
+                                      saver_quiet() if jumps is not None else None))
         saver.on_frame(v, share, text)
         # Write each state once its reload check is in.
         while written < len(saver.rows) and saver.rows[written]["reload_ok"] is not None:
