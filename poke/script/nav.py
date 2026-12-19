@@ -32,6 +32,8 @@ class WalkGraph:
         self.adj: dict[Node, set[Node]] = {}
         self.mask: dict[tuple[Node, Node], int] = {}
         self._rev: dict[Node, set[Node]] | None = None
+        self.changes: set[tuple[Node, int]] = set()   # (source tile, destination map) seen in the trace
+        self.last_exits = {"trace": 0, "unique": 0, "unresolved": 0}
 
     # ---- construction -------------------------------------------------
     def add_edge(self, a: Node, b: Node, source: str = "trace") -> None:
@@ -67,6 +69,8 @@ class WalkGraph:
         a = np.stack([m[i], y[i], x[i], m[i + 1], y[i + 1], x[i + 1]], 1)
         self.add_array_edges(a, "trace")
         self.add_array_edges(a[:, [3, 4, 5, 0, 1, 2]], "trace")
+        for k in np.nonzero(~same)[0].tolist():
+            self.changes.add(((int(m[k]), int(y[k]), int(x[k])), int(m[k + 1])))
         if map_info is None:
             return
         # Map change with no warp on the source tile, from a border tile: a connection.
@@ -85,15 +89,33 @@ class WalkGraph:
             self.add_array_edges(np.array(rows, np.int32), "connections")
 
     def add_warps(self, map_info) -> None:
+        """Warp edges. A LAST_MAP exit leaves to the outer map the player came in
+        from, landing at that map's warp number `dest_warp` (0-based index into its
+        table, checked against the trace). It is never fanned out over every map that
+        leads in: the outer map comes from the trace (a map change from within one
+        tile of the exit), else from the only map that has a warp leading in; an
+        ambiguous exit never seen in the trace gets no edge."""
+        into: dict[int, list[int]] = {}
+        for oid, oinf in map_info.items():
+            for ow in oinf.warps:
+                if ow.dest_map != LAST_MAP and oid != ow.dest_map and oid not in into.setdefault(ow.dest_map, []):
+                    into[ow.dest_map].append(oid)
+        self.last_exits = {"trace": 0, "unique": 0, "unresolved": 0}
         for mid, inf in map_info.items():
             for w in inf.warps:
                 src = (mid, w.y, w.x)
                 if w.dest_map == LAST_MAP:
-                    # exits "back outside": any map with a warp leading into this one
-                    for oid, oinf in map_info.items():
-                        for ow in oinf.warps:
-                            if ow.dest_map == mid and oid != mid:
-                                self.add_edge(src, (oid, ow.y, ow.x), "warps")
+                    cands = into.get(mid, [])
+                    seen = {d for (s, d) in self.changes
+                            if s[0] == mid and abs(s[1] - w.y) + abs(s[2] - w.x) <= 1 and d in cands}
+                    how, outs = ("trace", seen) if seen else ("unique", set(cands) if len(cands) == 1 else set())
+                    landed = False
+                    for oid in sorted(outs):
+                        ow = map_info[oid].warps
+                        if w.dest_warp < len(ow):
+                            self.add_edge(src, (oid, ow[w.dest_warp].y, ow[w.dest_warp].x), "warps")
+                            landed = True
+                    self.last_exits[how if landed else "unresolved"] += 1
                     continue
                 dest = map_info.get(w.dest_map)
                 if dest is None or w.dest_warp >= len(dest.warps):

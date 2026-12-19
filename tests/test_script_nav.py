@@ -78,3 +78,31 @@ def test_save_load_roundtrip(tmp_path):
     g.save(tmp_path / "g.npz")
     h = WalkGraph.load(tmp_path / "g.npz")
     assert h.adj == g.adj and h.mask == g.mask
+
+
+def test_last_map_exit_is_not_fanned_out():
+    from poke.warp import MapInfo, Warp
+
+    def info():
+        return {1: MapInfo(1, "A", 0, 4, 4, (Warp(3, 2, 0, 2),)),
+                3: MapInfo(3, "B", 0, 4, 4, (Warp(5, 6, 0, 2), Warp(1, 1, 0, 9))),
+                2: MapInfo(2, "In", 1, 4, 4, (Warp(7, 3, 0, 0xFF),))}
+
+    g = WalkGraph(); g.add_warps(info())          # entered from two maps, never seen leaving
+    assert not g.adj.get((2, 7, 3))
+    assert g.last_exits["unresolved"] == 1
+
+    g = WalkGraph()                                # the trace saw the player leave into map 3
+    g.add_trace([2, 2, 3, 3], [7, 7, 5, 5], [3, 3, 6, 6], info())
+    g.add_warps(info())
+    assert g.adj[(2, 7, 3)] == {(3, 5, 6)}
+    assert g.last_exits["trace"] == 1
+
+
+def test_last_map_exit_unique_outer_map():
+    from poke.warp import MapInfo, Warp
+
+    info = {1: MapInfo(1, "A", 0, 4, 4, (Warp(3, 2, 0, 2),)),
+            2: MapInfo(2, "In", 1, 4, 4, (Warp(7, 3, 0, 0xFF),))}
+    g = WalkGraph(); g.add_warps(info)
+    assert g.adj[(2, 7, 3)] == {(1, 3, 2)} and g.last_exits["unique"] == 1
