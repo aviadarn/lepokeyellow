@@ -1,0 +1,76 @@
+"""Leg table of the scripted player: one leg per pair of consecutive quiet
+states of the verified longplay, with target state and class.
+
+  .venv/bin/python -m scripts.script_leg_table
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import time
+from collections import Counter
+from pathlib import Path
+
+import h5py
+import numpy as np
+
+from poke.profile import ROM
+from poke.script.legs import leg_class, target_of
+
+
+def badge2_leg(badges_at_end: list[int]) -> int:
+    """The last leg index whose badges_at_end < 2, plus one."""
+    return max((k for k, b in enumerate(badges_at_end) if b < 2), default=-1) + 1
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--states", default="states/longplay/yellow_quiet")
+    parser.add_argument("--labels", default="data/human/labels_yellow.h5")
+    parser.add_argument("--probes", default="data/human/probes_yellow.h5")
+    parser.add_argument("--out", default="data/scripted/legs.json")
+    args = parser.parse_args()
+
+    from poke.env import PokeEnv
+
+    t0 = time.time()
+    root = Path(args.states)
+    rows = json.loads((root / "states.json").read_text())["rows"]
+    with h5py.File(args.labels, "r") as f:
+        writes = f["state_writes"][:].astype(np.int64)
+    with h5py.File(args.probes, "r") as f:
+        counts, hps = f["party_counts"][:], f["party_hps"][:]
+    frames = writes[:, 0]
+
+    targets: dict[int, dict] = {}
+
+    def target(i: int) -> dict:
+        if i not in targets:
+            env = PokeEnv(ROM, str(root / rows[i]["file"]), color=True)
+            try:
+                targets[i] = target_of(env)
+            finally:
+                env.close()
+        return targets[i]
+
+    legs = []
+    for k in range(len(rows) - 1):
+        f0, f1 = rows[k]["video_frame"], rows[k + 1]["video_frame"]
+        lo, hi = np.searchsorted(frames, [f0, f1])
+        cls = leg_class([tuple(w) for w in writes[lo:hi]], (counts[f0:f1], hps[f0:f1]))
+        legs.append({"k": k, "state": rows[k]["file"], "f0": f0, "f1": f1, "cls": cls,
+                     "target": target(k + 1), "badges_at_end": rows[k + 1]["badges"]})
+        targets.pop(k, None)
+    per_class = dict(Counter(leg["cls"] for leg in legs))
+    boundary = badge2_leg([leg["badges_at_end"] for leg in legs])
+    out = Path(args.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps({"n_legs": len(legs), "class_counts": per_class,
+                               "BADGE2_LEG": boundary, "legs": legs}))
+    print(f"{len(legs)} legs, classes {per_class}, BADGE2_LEG {boundary}, "
+          f"{time.time() - t0:.0f} s -> {out}")
+
+
+if __name__ == "__main__":
+    main()
