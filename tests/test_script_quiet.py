@@ -6,7 +6,7 @@ import pytest
 
 from poke.profile import addr
 
-GOOD = {"wIsInBattle": 0, "hWY": 0x90, "wJoyIgnore": 0, "wWalkCounter": 0,
+GOOD = {"wIsInBattle": 0, "wJoyIgnore": 0, "wWalkCounter": 0,
         "wSimulatedJoypadStatesIndex": 0}
 
 
@@ -33,7 +33,7 @@ def test_quiet_requires_every_condition():
 
     assert quiet(FakeEnv(GOOD))
     assert not quiet(FakeEnv(GOOD, dialog=True))
-    for name, bad in [("wIsInBattle", 1), ("hWY", 0x40), ("wJoyIgnore", 0xFC),
+    for name, bad in [("wIsInBattle", 1), ("wJoyIgnore", 0xFC),
                       ("wWalkCounter", 3), ("wSimulatedJoypadStatesIndex", 2)]:
         assert not quiet(FakeEnv({**GOOD, name: bad})), name
 
@@ -72,3 +72,10 @@ def test_state_saver_waits_for_when(monkeypatch):
     assert [r["video_frame"] for r in saver.rows] == [103]
     assert saver.rows[0]["mark"] == 100
     assert saver.next_mark == 200
+
+
+def test_hwy_alone_does_not_make_it_unquiet():
+    from poke.script.quiet import quiet
+
+    assert quiet(FakeEnv({**GOOD, "hWY": 0}))      # hWY is 0 in ordinary Yellow overworld walking
+    assert quiet(FakeEnv({**GOOD, "hWY": 0x90}))

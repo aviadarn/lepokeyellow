@@ -7,7 +7,6 @@ from poke.ram import dialog_open, in_battle
 
 TRACE_FIELDS = ("map", "y", "x", "facing", "battle", "dialog", "window", "joy_ignore",
                 "walk_counter", "menu_item", "text_box_id", "held", "quiet")
-WINDOW_HIDDEN = 0x90        # hWY at or above this: the window layer is off screen
 
 
 def _byte(env, name: str) -> int:
@@ -16,10 +15,9 @@ def _byte(env, name: str) -> int:
 
 
 def quiet(env) -> bool:
-    """No battle, no dialog, window hidden, no ignored joypad, no walk in
+    """No battle, no dialog, no ignored joypad, no walk in
     progress, no simulated joypad script running."""
     return (not in_battle(env) and not dialog_open(env)
-            and _byte(env, "hWY") >= WINDOW_HIDDEN
             and _byte(env, "wJoyIgnore") == 0
             and _byte(env, "wWalkCounter") == 0
             and _byte(env, "wSimulatedJoypadStatesIndex") == 0)
