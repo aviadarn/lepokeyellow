@@ -79,3 +79,66 @@ def test_hwy_alone_does_not_make_it_unquiet():
 
     assert quiet(FakeEnv({**GOOD, "hWY": 0}))      # hWY is 0 in ordinary Yellow overworld walking
     assert quiet(FakeEnv({**GOOD, "hWY": 0x90}))
+
+
+def _row(i):
+    from poke.script.quiet import TRACE_FIELDS
+    return {k: (i + j) % 200 for j, k in enumerate(TRACE_FIELDS)}
+
+
+def test_trace_writer_fill_flush_and_tail(tmp_path):
+    import h5py
+
+    from poke.script.quiet import TRACE_FIELDS, TraceWriter
+
+    path = tmp_path / "t.h5"
+    w = TraceWriter(path, n=14, flush=5)
+    w.record(0, _row(0))
+    w.record(1, _row(1))
+    w.record(4, _row(4))            # frames 2, 3 were not drawn: they repeat row 4
+    assert w.done == 5              # the flush boundary crossed: rows 0-4 are on disk
+    w.record(5, _row(5))
+    w.record(9, _row(9))            # 6-8 repeat row 9; 10 frames recorded: second flush
+    assert w.done == 10
+    w.record(10, _row(10))
+    assert w.close(14) == 14        # frames 11-13 never drawn: they repeat row 10
+    with h5py.File(path) as f:
+        assert set(f) == set(TRACE_FIELDS)
+        for k in TRACE_FIELDS:
+            col = f[k][:]
+            assert len(col) == 14
+            exp = [_row(i)[k] for i in (0, 1, 4, 4, 4, 5, 9, 9, 9, 9, 10, 10, 10, 10)]
+            assert col.tolist() == exp, k
+
+
+def test_trace_writer_default_rows_is_through_last_frame(tmp_path):
+    import h5py
+
+    from poke.script.quiet import TraceWriter
+
+    w = TraceWriter(tmp_path / "t.h5", n=10, flush=4)
+    for v in (0, 2, 3):
+        w.record(v, _row(v))
+    assert w.close() == 4
+    with h5py.File(tmp_path / "t.h5") as f:
+        assert len(f["map"]) == 4
+
+
+def test_real_trace_tail_is_what_close_limit_writes():
+    """data/human/trace_yellow.h5 (read-only): the replay ends 2 frames before
+    the video does, so close(limit) repeats the last drawn row for them."""
+    from pathlib import Path
+
+    import h5py
+    import pytest
+
+    from poke.script.quiet import TRACE_FIELDS
+
+    path = Path("data/human/trace_yellow.h5")
+    if not path.is_file() or path.is_symlink():
+        pytest.skip("needs the Step 6 trace")
+    with h5py.File(path) as f:
+        assert len(f["quiet"]) == 1_485_634
+        for k in TRACE_FIELDS:
+            col = f[k][-3:]
+            assert col[1] == col[0] and col[2] == col[0], k
