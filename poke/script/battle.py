@@ -96,6 +96,13 @@ def _memo(env) -> _Memo:
         return _MEMOS_BY_ID.setdefault(id(env), _Memo())
 
 
+def reset_battle(env) -> None:
+    """Forget the turn's rolls. The executor calls this at the start of every
+    battle phase, so no battle inherits the previous one's run/potion decision."""
+    memo = _memo(env)
+    memo.key, memo.rng = None, None
+
+
 def _byte(env, name: str, off: int = 0) -> int:
     return int(env.memory[addr(name) + off])
 
@@ -218,7 +225,7 @@ def _potion_slot(bag: list[tuple[int, int]]) -> int | None:
 
 def _turn_key(env, bag) -> tuple:
     return (_byte(env, "wIsInBattle"), _byte(env, "wEnemyMonSpecies"),
-            _byte(env, "wEnemyMonLevel"), _word(env, "wEnemyMonHP"),
+            _byte(env, "wEnemyMonLevel"), _word(env, "wEnemyMonDVs"), _word(env, "wEnemyMonHP"),
             _word(env, "wBattleMonHP"), _byte(env, "wPlayerMonNumber"),
             tuple(_byte(env, "wBattleMonPP", k) & 0x3F for k in range(4)), tuple(bag))
 

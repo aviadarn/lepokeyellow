@@ -353,3 +353,34 @@ def test_item_ids_and_table_layout_match_the_rom():
     assert battle._move(env, memo, 85) == (95, ELECTRIC)            # THUNDERBOLT
     chart = battle._type_chart(env, memo)
     assert chart[(ELECTRIC, WATER)] == 20 and chart[(ELECTRIC, 4)] == 0   # x2, and GROUND: none
+
+
+def _second_battle_runs(seed, between):
+    """Two battles with the same key, one rng; whether the second one runs (run_p 0.5)."""
+    from poke.script.battle import choose_battle_input
+
+    env, rng = FakeEnv(), np.random.default_rng(seed)
+    env.main_menu("RUN")
+    first = buttons(choose_battle_input(env, rng, None, 0.5)) == {"a"}
+    between(env)
+    env.main_menu("RUN")
+    second = buttons(choose_battle_input(env, rng, None, 0.5)) == {"a"}
+    return first, second
+
+
+def test_reset_battle_rerolls_an_identical_next_battle():
+    from poke.script.battle import reset_battle
+
+    pairs = [_second_battle_runs(s, reset_battle) for s in range(200)]
+    assert any(a != b for a, b in pairs)                    # not tied to the first battle
+    assert 60 < sum(b for _, b in pairs) < 140              # about run_p
+
+
+def test_other_enemy_dvs_reroll_without_a_reset():
+    def new_dvs(env):
+        env.set("wEnemyMonDVs", 0x12)
+        env.set("wEnemyMonDVs", 0x34, 1)
+
+    pairs = [_second_battle_runs(s, new_dvs) for s in range(200)]
+    assert any(a != b for a, b in pairs)
+    assert 60 < sum(b for _, b in pairs) < 140
