@@ -2,7 +2,8 @@
 player executes (walk to a tile, press A at a facing, replay a choice...).
 
 Frame classes, in priority order: battle > text (dialog box) > menu > walk >
-idle. `interact` and `choice` are carved out of idle and text frames.
+idle. `interact` and `choice` are carved out of idle and text frames; a frozen text or
+menu stretch with a D-pad/SELECT/START press becomes `choice` (exact buttons).
 A leg's frames are the half-open range [f0, f1); a phase's [f0, f1) likewise.
 
 The trace's `window` (hWY) is NOT used: on Yellow it is 0 during ordinary
@@ -29,6 +30,7 @@ MESSAGE_BOX = 1           # pret MESSAGE_BOX
 INTERACT_LAG = 8          # an A press this many frames before the dialog opens
 MENU_MIN = 30             # frames a frozen stop with a menu text_box_id must last
 WALK_GAP = 4              # moving frames this close belong to one walk
+DPAD_KEYS = 0b1111 | (1 << 6) | (1 << 7)   # up down left right, START, SELECT
 CHOICE_BEFORE, CHOICE_AFTER = 15, 30
 
 (WALK, IDLE, TEXT, CHOICE, MENU, BATTLE, INTERACT) = (0, 1, 2, 3, 4, 5, 6)
@@ -152,6 +154,12 @@ def phases(trace, buttons, f0: int, f1: int) -> list[Phase]:
         end = c + (int(after[0]) + 2 if len(after) else CHOICE_AFTER)
         choice[max(c - CHOICE_BEFORE, 0):end] = True
     cls[choice & text] = CHOICE
+
+    # a frozen text or menu stretch where the human pressed a D-pad direction,
+    # SELECT or START (naming keyboards, multi-option lists): replay it verbatim
+    for kind, i, j in list(_runs(cls)):
+        if kind in (TEXT, MENU) and (pos[i:j] == pos[i]).all() and (bt[i:j] & DPAD_KEYS).any():
+            cls[i:j] = CHOICE
 
     # interact: the A press that opened a text phase while the player stood still
     for kind, i, j in list(_runs(cls)):

@@ -59,11 +59,37 @@ def test_zero_length_leg_has_no_phases():
     assert phases(t, b, 4, 4) == []
 
 
-def test_start_menu_holds_buttons_until_position_changes():
+def test_start_menu_is_replayed_as_choice():
     t, b = trace(60), np.zeros(60, np.uint8)
     b[10] = 1 << 6                    # START
     b[20] = 1 << 5                    # B closes it
     ps = phases(t, b, 0, 60)
-    assert kinds(ps) == ["idle", "menu", "idle"]
+    assert kinds(ps) == ["idle", "choice", "idle"]
     assert (ps[1].f0, ps[1].f1) == (10, 21)
     assert ps[1].buttons == [int(v) for v in b[10:21]]
+
+
+def test_frozen_list_menu_without_dpad_stays_menu():
+    t, b = trace(80), np.zeros(80, np.uint8)
+    t["text_box_id"][10:50] = 13      # list menu id, 40 frozen frames
+    ps = phases(t, b, 0, 80)
+    assert kinds(ps) == ["idle", "menu", "idle"]
+    assert ps[1].buttons == [0] * 40
+
+
+def test_dpad_inside_text_becomes_choice():
+    t, b = trace(60), np.zeros(60, np.uint8)
+    t["dialog"][10:50] = 1
+    b[30] = 1                         # up inside a frozen text stretch (naming keyboard)
+    ps = phases(t, b, 0, 60)
+    assert kinds(ps) == ["idle", "choice", "idle"]
+    assert (ps[1].f0, ps[1].f1) == (10, 50)
+    assert ps[1].buttons == [int(v) for v in b[10:50]]
+
+
+def test_dpad_while_position_changes_stays_text():
+    t, b = trace(60), np.zeros(60, np.uint8)
+    t["dialog"][10:50] = 1
+    t["x"][30:] = 6
+    b[30] = 8
+    assert "choice" not in kinds(phases(t, b, 0, 60))
