@@ -20,15 +20,25 @@ from pathlib import Path
 CLASSES = ("play", "cut", "blackout", "cutscene")
 
 
+def trivial(r: dict) -> bool:
+    """A zero-frame attempt (a leg already at its target): nothing was played."""
+    return r["frames"] == 0
+
+
 def rate(rows: list[dict]) -> dict:
-    n = sum(1 for r in rows)
-    ok = sum(1 for r in rows if r["success"])
-    return {"attempts": n, "success": ok, "rate": ok / n if n else None}
+    """Success of the attempts that played; zero-frame attempts counted apart."""
+    real = [r for r in rows if not trivial(r)]
+    ok = sum(1 for r in real if r["success"])
+    n = len(real)
+    skipped = [r for r in rows if trivial(r)]
+    return {"attempts": n, "success": ok, "rate": ok / n if n else None,
+            "trivial_success": sum(1 for r in skipped if r["success"]),
+            "trivial_fail": sum(1 for r in skipped if not r["success"])}
 
 
 def fail_reasons(rows: list[dict]) -> dict:
     """Failure reasons of `rows`: no_catch apart from the rest."""
-    fails = Counter(r["reason"] for r in rows if not r["success"])
+    fails = Counter(r["reason"] for r in rows if not r["success"] and not trivial(r))
     luck = fails.pop("no_catch", 0)
     return {"top": fails.most_common(), "no_catch": luck}
 
@@ -49,10 +59,12 @@ def build(rows: list[dict]) -> dict:
         by_leg[r["leg"]].append(r)
     cpu = sum(r.get("cpu_seconds", 0) for r in rows)
     steps = sum(r.get("steps", 0) for r in rows)
-    human = sum(r.get("human_frames", 0) for r in rows)
+    played = [r for r in rows if not trivial(r)]
+    human = sum(r.get("human_frames", 0) for r in played)
+    tries = max((r["attempt"] for r in rows), default=-1) + 1
     always = [{"leg": k, "cls": rs[0]["cls"], "attempts": len(rs),
                "reasons": [r["reason"] for r in sorted(rs, key=lambda r: r["attempt"])]}
-              for k, rs in sorted(by_leg.items()) if len(rs) >= 3 and not any(r["success"] for r in rs)]
+              for k, rs in sorted(by_leg.items()) if len(rs) >= tries and not any(r["success"] for r in rs)]
     return {
         "attempts": len(rows), "legs": len(by_leg),
         "play": rate([r for r in rows if r["cls"] == "play"]),      # the headline
@@ -65,10 +77,10 @@ def build(rows: list[dict]) -> dict:
         "walk_timeouts": worst(rows, "walk_timeouts"),
         "steps_per_cpu_hour": steps / cpu * 3600 if cpu else None,
         "cpu_seconds": cpu, "steps": steps,
-        "frames_over_human": sum(r["frames"] for r in rows) / human if human else None,
-        "frames_over_human_success": (sum(r["frames"] for r in rows if r["success"])
-                                      / sum(r["human_frames"] for r in rows if r["success"])
-                                      if any(r["success"] for r in rows) else None),
+        "frames_over_human": sum(r["frames"] for r in played) / human if human else None,
+        "frames_over_human_success": (sum(r["frames"] for r in played if r["success"])
+                                      / sum(r["human_frames"] for r in played if r["success"])
+                                      if any(r["success"] for r in played) else None),
         "always_failing_legs": always,
     }
 
@@ -85,7 +97,8 @@ def main() -> None:
 
         rep["compare_dreamer"] = summarize(root)
     (root / "report.json").write_text(json.dumps(rep, indent=1))
-    pct = lambda d: f"{d['success']}/{d['attempts']} = {100 * d['rate']:.1f}%" if d["attempts"] else "-"
+    pct = lambda d: ((f"{d['success']}/{d['attempts']} = {100 * d['rate']:.1f}%" if d["attempts"] else "-")
+                     + f"  (trivial, 0 frames, apart: {d['trivial_success']} ok, {d['trivial_fail']} fail)")
     print(f"{rep['legs']} legs, {rep['attempts']} attempts")
     print(f"PLAY success: {pct(rep['play'])}   (headline)")
     for c, d in rep["per_class"].items():

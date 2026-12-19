@@ -88,3 +88,25 @@ def test_cpu_timeout_does_not_hang_the_driver(tmp_path, monkeypatch):
     t = time.time()
     r = drv.run_attempt((_leg(), _leg(4), 0, str(tmp_path)))
     assert r["reason"] == "timeout" and not r["success"] and time.time() - t < 10
+
+
+def test_trivial_rows_are_excluded_from_rates_and_counted_apart():
+    from scripts.script_report import build
+
+    rows = [row(0, 0, "play", True, "at_target"), row(1, 0, "play", False, "budget"),
+            row(2, 0, "play", True, "at_target", frames=0, steps=0),
+            row(3, 0, "play", False, "no_path", frames=0, steps=0),
+            row(4, 0, "cut", True, "at_target", frames=0, steps=0)]
+    rep = build(rows)
+    assert rep["play"]["rate"] == 0.5 and rep["play"]["attempts"] == 2
+    assert rep["play"]["trivial_success"] == 1 and rep["play"]["trivial_fail"] == 1
+    assert rep["per_class"]["cut"]["attempts"] == 0 and rep["per_class"]["cut"]["trivial_success"] == 1
+    assert rep["failure_reasons"]["play"]["top"] == [("budget", 1)]
+    assert rep["frames_over_human"] == 2.0          # 200 / 100: the zero-frame rows add nothing
+
+
+def test_always_failing_uses_the_runs_attempt_count():
+    from scripts.script_report import build
+
+    rows = [row(7, a, "play", False, "budget") for a in range(2)]
+    assert [x["leg"] for x in build(rows)["always_failing_legs"]] == [7]
