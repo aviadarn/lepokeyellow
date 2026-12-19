@@ -28,9 +28,14 @@ Phases:
             (wLastMap, that map's warp dest_warp), read live. A new map
             re-plans. A warp sets wCurMap ~36 frames before it moves the
             coordinates off the old map's warp tile: the walker waits that
-            out (WARP_WAIT), and a dest the graph lacks on the map just
-            warped into (the plan cut a walk on that mid-warp frame) counts
-            as reached.
+            out (WARP_WAIT). A dest the plan cut on such a mid-warp frame
+            counts as reached on its map: one the graph lacks, once warped
+            into, and one outside its map's bounds (leg 17's (40, 11, 12),
+            which the graph does hold) at once. A walk phase shorter than
+            MIN_STEP frames (no step is that fast: on the plans before badge
+            2, all 1-frame coordinate jumps after wJoyIgnore, i.e. warp
+            arrivals and scripted placements) whose dest is more than a tile
+            away is the game's move, not walked: the run settles instead.
   interact  face `facing` (a tap of that direction: blocked tiles only turn
             the player) and press A.
   text      wait (<= TEXT_WAIT) for a message box, then A, or B with
@@ -62,9 +67,10 @@ Between phases, when the game is settled: an idle (idle_p, idle_frames), a
 menu peek (peek_p: START, a pause, B), a turn toward a blocked side (turn_p)
 and, before a walk, a detour onto a grass tile in view (grass_p).
 
-Success (`reached`): exact tile (same map only for a `cutscene` leg, whose
-target tile is a lull inside a scripted sequence the run cannot come back
-to), settled (quiet and no cursor window), event flags a superset of the target's, key items a superset, the Pokedex owned
+Success (`reached`): exact map and tile (neither for a `cutscene` leg, whose
+target place is a lull inside a scripted sequence the run cannot come back
+to: the script carries it on, e.g. from Pallet into Oak's lab), settled
+(quiet and no cursor window), event flags a superset of the target's, key items a superset, the Pokedex owned
 count at every OWNED_GATES threshold the target has passed, party count at
 least the target's. Every phase of the plan runs first: the target misses
 heals, shopping and talk that sets no flag, and stopping early would drop
@@ -115,6 +121,7 @@ LOOKAHEAD = 3        # phases an unplanned window may look ahead for its choice
 POKE_WAIT = 20       # frames after each A of `poke_around` for a box to open
 REPLAY_TAIL = 30     # released frames a replay's last press gets to close its window
 WARP_WAIT = 60       # frames to wait for a warp's new coordinates (~36 measured)
+MIN_STEP = 8         # frames of the fastest step (bike); a shorter "walk" is the game's move
 HOLD = 3             # frames a deliberate tap is held (a 1-frame press is not always seen)
 TEXT_HOLD = 2
 RUN_P = 0.3
@@ -188,10 +195,11 @@ def new_species(start_state, target_state, env=None) -> int | None:
     return next((s for s in want if s not in have), None)
 
 
-def reached(env, target: dict, exact_tile: bool = True) -> bool:
-    """The success test (module docstring); exact_tile False: the map only."""
+def reached(env, target: dict, place: bool = True) -> bool:
+    """The success test (module docstring); place False (a cutscene leg): no map
+    or tile, the story alone (flags, key items, owned gates, party)."""
     m = env.pyboy.memory
-    if m[_MAP] != target["map"] or (exact_tile and (m[_Y], m[_X]) != (target["y"], target["x"])):
+    if place and (m[_MAP], m[_Y], m[_X]) != (target["map"], target["y"], target["x"]):
         return False
     if not quiet(env) or window_open(env):
         return False
@@ -317,6 +325,13 @@ def _maps() -> dict:
     return _MAPS
 
 
+def _off_map(node) -> bool:
+    """A (map, y, x) outside its map's bounds: a mid-warp frame (the new map's
+    id over the old map's coordinates), whatever the walk graph holds."""
+    info = _maps().get(node[0])
+    return info is not None and not (0 <= node[1] < 2 * info.height and 0 <= node[2] < 2 * info.width)
+
+
 def _is_warp_tile(map_id: int, y: int, x: int) -> bool:
     info = _maps().get(map_id)
     return info is not None and any((w.y, w.x) == (y, x) for w in info.warps)
@@ -379,14 +394,14 @@ class _Overlay:
 
 class _Leg:
     def __init__(self, env, rec: Recorder, plan, target, pace, rng, budget, graph, windows,
-                 catch, run_p, stop_on_blackout, exact_tile=True):
+                 catch, run_p, stop_on_blackout, place=True):
         self.env, self.rec, self.plan, self.target = env, rec, list(plan), target
         self.pace, self.rng, self.budget, self.graph = pace, rng, int(budget), graph
         self.windows, self.catch, self.run_p = windows, catch, run_p
         self.stop_on_blackout = stop_on_blackout
         self.mem = env.pyboy.memory
         self.goal = (target["map"], target["y"], target["x"])
-        self.exact_tile = exact_tile
+        self.place = place
         self.path_rng = random.Random(int(rng.integers(1 << 62)))
         self.stats: Counter = Counter()
         self.replays: list[dict] = []
@@ -406,16 +421,16 @@ class _Leg:
         self.rec.press(mask, tag)
         m = self.mem
         pos = (m[_MAP], m[_Y], m[_X])
-        # reached() reads the whole target (flags, bag, dex): on the tile (the map,
+        # reached() reads the whole target (flags, bag, dex): on the tile (anywhere,
         # for a cutscene leg), test it on arrival and then once a step
         if (self.armed and self.on_target(pos)
                 and (pos != self.prev_pos or self.rec.frames % TICKS_PER_ACTION == 0)
-                and reached(self.env, self.target, self.exact_tile)):
+                and reached(self.env, self.target, self.place)):
             raise _Stop("at_target")
         self.prev_pos = pos
 
     def on_target(self, pos) -> bool:
-        return pos == self.goal if self.exact_tile else pos[0] == self.goal[0]
+        return pos == self.goal or not self.place
 
     def owes_catch(self) -> bool:
         return self.catch is not None and self.mem[_PARTY_COUNT] < self.target["party"]
@@ -516,7 +531,13 @@ class _Leg:
         getattr(self, "phase_" + ph.kind)(ph)
 
     def phase_walk(self, ph) -> None:
-        if not self.walk(tuple(int(v) for v in ph.dest)):
+        dest, here = tuple(int(v) for v in ph.dest), self.here()
+        if ph.f1 - ph.f0 < MIN_STEP and (dest[0] != here[0]
+                                         or abs(dest[1] - here[1]) + abs(dest[2] - here[2]) > 1):
+            self.stats["game_moves"] += 1                # a warp's arrival or a script's placement
+            self.settle()
+            return
+        if not self.walk(dest):
             self.stats["walks_failed"] += 1
 
     def phase_interact(self, ph) -> None:
@@ -841,8 +862,8 @@ class _Leg:
                         return True                        # the plan's dest was this warp's mid-warp frame
                 stall = tries = 0
                 last = here
-            if here == dest:
-                return True
+            if here == dest or (here[0] == dest[0] and _off_map(dest)):
+                return True                                # (a mid-warp dest: on its map is all there is)
             if here not in route_next:
                 r = self.route(here, dest, blocked)
                 if r is None:
@@ -887,7 +908,7 @@ class _Leg:
         self.index = len(self.plan)
         self.armed = True
         while True:                                       # until success or the budget
-            if self.on_target(self.here()) and reached(self.env, self.target, self.exact_tile):
+            if self.on_target(self.here()) and reached(self.env, self.target, self.place):
                 raise _Stop("at_target")
             if self.service():
                 continue
@@ -919,8 +940,8 @@ def run_leg(state_path, plan, target: dict, pace, rng, budget: int, graph, *,
     catch_species: the species battles try to catch; with `target_state` and
     no catch_species, `new_species(state_path, target_state)`.
     stop_on_blackout: a whole party at 0 HP ends the attempt ("blackout").
-    leg_cls: the leg's class (legs.json "cls"); "cutscene" drops the tile from
-    the success test (same map only).
+    leg_cls: the leg's class (legs.json "cls"); "cutscene" drops map and tile
+    from the success test (flags, key items, owned gates, party only).
     env: a PokeEnv to reuse (else one is made and closed).
     info: filled with frames used (before the last step's padding), the
     pace, run_p, catch_species, controller frame counts, replays, counters
@@ -933,7 +954,7 @@ def run_leg(state_path, plan, target: dict, pace, rng, budget: int, graph, *,
     rec = Recorder(env.pyboy, env, leg_id, attempt_id,
                    _state_index(state_path) if state_id is None else state_id)
     leg = _Leg(env, rec, plan, target, pace, rng, budget, graph, windows, catch_species,
-               run_p, stop_on_blackout, exact_tile=leg_cls != "cutscene")
+               run_p, stop_on_blackout, place=leg_cls != "cutscene")
     reason = "budget"
     try:
         leg.play()
@@ -960,6 +981,7 @@ def run_leg(state_path, plan, target: dict, pace, rng, budget: int, graph, *,
                                                       "choice_as_text",
                                                       "choice_no_window", "text_skipped",
                                                       "battle_skipped", "walks_failed", "no_path",
-                                                      "live_exits", "poke_around", "hunts",
+                                                      "live_exits", "game_moves", "poke_around",
+                                                      "hunts",
                                                       "idles", "peeks", "turns", "grass")})
     return success, reason, arrays

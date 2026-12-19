@@ -103,24 +103,73 @@ def test_phases_run_before_success_when_start_is_target():
     assert info["phases_done"] == len(plan)
 
 
-def test_cutscene_success_ignores_the_tile():
-    """A cutscene leg's target tile is a lull the run cannot come back to: same
-    map and the rest of the target is enough, once the plan has run."""
+def test_cutscene_success_ignores_the_place():
+    """A cutscene leg's target place is a lull the run cannot come back to (leg 15:
+    Pallet, while the script carries the run into Oak's lab): once the plan has
+    run, the story alone decides -- flags, key items, owned gates, party."""
     from poke.script.exec import run_leg
     from poke.script.pace import Pace
     from poke.script.plan import Phase
 
-    target = _target_at(BEDROOM, y=7, x=0)          # a wall: a tile the walk graph lacks
+    elsewhere = _target_at(BEDROOM, map=0, y=0, x=10)  # Pallet's north edge: another map
     plan = [Phase("walk", 0, 50, dest=(38, 3, 2))]
     quiet_pace = Pace(idle_p=0, peek_p=0, grass_p=0, turn_p=0, epsilon=0)
     info = {}
-    ok, reason, _ = run_leg(BEDROOM, plan, target, quiet_pace, np.random.default_rng(0),
+    ok, reason, _ = run_leg(BEDROOM, plan, elsewhere, quiet_pace, np.random.default_rng(0),
                             budget=1800, graph=_bedroom_graph(), leg_cls="cutscene", info=info)
     assert (ok, reason) == (True, "at_target")
-    assert info["frames"] < 100                     # right after the walk, on (3, 2)
-    ok, reason, _ = run_leg(BEDROOM, plan, target, quiet_pace, np.random.default_rng(0),
-                            budget=600, graph=_bedroom_graph(), leg_cls="play")
-    assert not ok                                   # a play leg still needs the tile
+    assert info["frames"] < 100                     # right after the walk, in the bedroom
+
+    flags = bytearray.fromhex(elsewhere["event_flags"])
+    at = next(i for i, b in enumerate(flags) if b != 0xFF)
+    flags[at] |= 1 << next(k for k in range(8) if not flags[at] >> k & 1)
+    ahead = dict(elsewhere, event_flags=flags.hex())   # a flag the run never sets
+    ok, reason, _ = run_leg(BEDROOM, plan, ahead, quiet_pace, np.random.default_rng(0),
+                            budget=400, graph=_bedroom_graph(), leg_cls="cutscene")
+    assert (ok, reason) == (False, "budget")
+    ok, reason, _ = run_leg(BEDROOM, plan, elsewhere, quiet_pace, np.random.default_rng(0),
+                            budget=400, graph=_bedroom_graph(), leg_cls="play")
+    assert not ok                                   # a play leg still needs map and tile
+
+
+def test_walk_to_a_dest_outside_its_map_ends_on_that_map():
+    """Leg 17: a walk's dest is a mid-warp frame (the lab's map id over Pallet's
+    door coordinates, x=12 in a 10-tile-wide room) that the walk graph happens
+    to hold. On that map, the walk is done: no tile there to reach."""
+    from poke.script.exec import run_leg
+    from poke.script.pace import Pace
+    from poke.script.plan import Phase
+
+    outside = (38, 3, 12)                            # the bedroom is 8 tiles wide
+    g = _bedroom_graph(((38, 3, 7), outside))
+    info = {}
+    ok, reason, _ = run_leg(BEDROOM, [Phase("walk", 0, 50, dest=outside)], _target_at(BEDROOM),
+                            Pace(idle_p=0, peek_p=0, grass_p=0, turn_p=0, epsilon=0),
+                            np.random.default_rng(0), budget=600, graph=g, info=info)
+    assert (ok, reason) == (True, "at_target")
+    assert info["frames"] < 10
+
+
+def test_a_one_frame_jump_is_the_games_not_a_walk():
+    """Leg 17's last walk phase is 1 frame: the warp's arrival, (40, 11, 12) ->
+    (40, 11, 5). No human walks a tile in under 8 frames; the game put the
+    player there, and by then the script had led the run deeper into the lab.
+    Such a phase, its dest more than a tile away, is not walked."""
+    from poke.script.exec import run_leg
+    from poke.script.pace import Pace
+    from poke.script.plan import Phase
+
+    quiet_pace = Pace(idle_p=0, peek_p=0, grass_p=0, turn_p=0, epsilon=0)
+    info = {}
+    ok, reason, _ = run_leg(BEDROOM, [Phase("walk", 0, 1, dest=(38, 7, 5))], _target_at(BEDROOM),
+                            quiet_pace, np.random.default_rng(0), budget=1800,
+                            graph=_bedroom_graph(), info=info)
+    assert (ok, reason) == (True, "at_target") and info["frames"] < 10
+    info = {}
+    ok, reason, arrays = run_leg(BEDROOM, [Phase("walk", 0, 1, dest=(38, 3, 1))],
+                                 _target_at(BEDROOM, x=1), quiet_pace, np.random.default_rng(0),
+                                 budget=1800, graph=_bedroom_graph(), info=info)
+    assert (ok, reason) == (True, "at_target")      # one tile off: the end of a step, walked
 
 
 def test_budget_with_a_catch_owed_is_no_catch():
