@@ -100,15 +100,29 @@ class WalkGraph:
             for ow in oinf.warps:
                 if ow.dest_map != LAST_MAP and oid != ow.dest_map and oid not in into.setdefault(ow.dest_map, []):
                     into[ow.dest_map].append(oid)
-        self.last_exits = {"trace": 0, "unique": 0, "unresolved": 0}
+        self.last_exits = {"trace": 0, "unique": 0, "unresolved": 0, "multi": 0}
+        # Credit each trace map change to the single nearest LAST_MAP exit of its source
+        # map (distance <= 1); a tie credits none.
+        exits_of = {mid: [(w.y, w.x) for w in inf.warps if w.dest_map == LAST_MAP]
+                    for mid, inf in map_info.items()}
+        credited: dict[tuple[int, int, int], set[int]] = {}
+        for (s, d) in self.changes:
+            near = sorted((abs(s[1] - ey) + abs(s[2] - ex), (ey, ex)) for ey, ex in exits_of.get(s[0], []))
+            if near and near[0][0] <= 1 and (len(near) == 1 or near[1][0] > near[0][0]):
+                credited.setdefault((s[0],) + near[0][1], set()).add(d)
         for mid, inf in map_info.items():
             for w in inf.warps:
                 src = (mid, w.y, w.x)
                 if w.dest_map == LAST_MAP:
                     cands = into.get(mid, [])
-                    seen = {d for (s, d) in self.changes
-                            if s[0] == mid and abs(s[1] - w.y) + abs(s[2] - w.x) <= 1 and d in cands}
-                    how, outs = ("trace", seen) if seen else ("unique", set(cands) if len(cands) == 1 else set())
+                    seen = {d for d in credited.get(src, ()) if d in cands}
+                    if len(seen) > 1:
+                        self.last_exits["multi"] += 1      # ambiguous: resolved at run time
+                        outs, how = set(), "trace"
+                    elif seen:
+                        outs, how = seen, "trace"
+                    else:
+                        outs, how = (set(cands) if len(cands) == 1 else set()), "unique"
                     landed = False
                     for oid in sorted(outs):
                         ow = map_info[oid].warps

@@ -106,3 +106,41 @@ def test_last_map_exit_unique_outer_map():
             2: MapInfo(2, "In", 1, 4, 4, (Warp(7, 3, 0, 0xFF),))}
     g = WalkGraph(); g.add_warps(info)
     assert g.adj[(2, 7, 3)] == {(1, 3, 2)} and g.last_exits["unique"] == 1
+
+
+def _exit_info(dest_warp=0, extra_exit=False):
+    from poke.warp import MapInfo, Warp
+
+    exits = (Warp(7, 3, dest_warp, 0xFF),) + ((Warp(7, 4, dest_warp, 0xFF),) if extra_exit else ())
+    return {1: MapInfo(1, "A", 0, 4, 4, (Warp(3, 2, 0, 2), Warp(5, 5, 0, 2))),
+            3: MapInfo(3, "B", 0, 4, 4, (Warp(5, 6, 0, 2),)),
+            2: MapInfo(2, "In", 1, 4, 4, exits)}
+
+
+def test_exit_seen_into_two_maps_gets_no_edge():
+    g = WalkGraph()
+    g.add_trace([2, 2, 3, 3, 2, 2, 1, 1], [7, 7, 5, 5, 7, 7, 3, 3], [3, 3, 6, 6, 3, 3, 2, 2], _exit_info())
+    g.add_warps(_exit_info())
+    assert not g.adj.get((2, 7, 3))
+    assert g.last_exits["multi"] == 1 and g.last_exits["unresolved"] == 1
+
+
+def test_unique_outer_map_lands_on_indexed_warp():
+    g = WalkGraph()
+    info = _exit_info(dest_warp=1)
+    del info[3]
+    g.add_warps(info)
+    assert g.adj[(2, 7, 3)] == {(1, 5, 5)}
+
+
+def test_change_between_two_exits_is_credited_to_neither():
+    info = _exit_info(extra_exit=True)
+    info[2] = info[2].__class__(2, "In", 1, 4, 4, (info[2].warps[0], info[2].warps[1].__class__(7, 5, 0, 0xFF)))
+    tie = WalkGraph()                              # source (7,4) is 1 from both exits
+    tie.add_trace([2, 2, 3, 3], [7, 7, 5, 5], [4, 4, 6, 6], info)
+    tie.add_warps(info)
+    assert not tie.adj.get((2, 7, 3)) and not tie.adj.get((2, 7, 5))
+    near = WalkGraph()                             # source (7,3) is on exit A (0) and 2 from B
+    near.add_trace([2, 2, 3, 3], [7, 7, 5, 5], [3, 3, 6, 6], info)
+    near.add_warps(info)
+    assert near.adj[(2, 7, 3)] == {(3, 5, 6)}
