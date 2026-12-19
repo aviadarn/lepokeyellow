@@ -473,3 +473,21 @@ def test_success_is_checked_again_at_the_end_of_the_last_step():
         mp.undo()
     assert (ok, reason) == (True, "at_target")
     assert len(calls) >= 3 and info["padding_lost"] == 1
+
+
+def test_wait_forgets_blocked_npcs_but_not_ledges():
+    """When blocked tiles cut every route the walker waits for NPCs to move and
+    forgets them; a ledge tile it stalled on stays blocked (v1 cleared it, and
+    Route 1's ledge rows came back tile by tile: 12 stalls on leg 58)."""
+    from poke.script.exec import start_env
+
+    g = _bedroom_graph()
+    S, L, D = (38, 2, 5), (38, 3, 5), (38, 4, 5)        # a pretend ledge in the room
+    g.add_ledges([(S, L, D)])
+    env = start_env(BEDROOM)
+    try:
+        leg = _bare_leg(env, graph=g)
+        assert leg.forget_blocked({L, (38, 5, 5), (38, 6, 6)}) == {L}
+        assert leg.forget_blocked({(38, 5, 5)}) == set()
+    finally:
+        env.close()

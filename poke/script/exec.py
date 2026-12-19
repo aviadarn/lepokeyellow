@@ -21,7 +21,8 @@ Phases:
             the tile in the way joins a blocked set kept for the whole phase
             (a warp or map-edge step first tries the other directions). When
             the blocked set cuts every route the walker waits WAIT frames and
-            forgets it (NPCs move). path() None with epsilon > 0 is retried
+            forgets it (NPCs move), except ledge tiles (the graph's one-way
+            ledges, poke/script/nav.py: a stall there is not an NPC). path() None with epsilon > 0 is retried
             with epsilon 0; a start or goal missing from the graph snaps to
             the nearest node of its map. Before planning inside a map with a
             LAST_MAP exit the graph has no edge for, the exit gets an edge to
@@ -425,6 +426,7 @@ class _Leg:
         self.phases_done = 0
         self.prev_pos = None
         self.last_mid = None                              # the last warp's mid-warp position
+        self.ledge_tiles = set(getattr(graph, "ledge_tiles", ()))
 
     # -- frames and reads
     def press(self, mask: int, tag: str) -> None:
@@ -864,6 +866,10 @@ class _Leg:
                 order.append(d)
         return order[tries % len(order)]
 
+    def forget_blocked(self, blocked: set) -> set:
+        """What a WAIT keeps of the blocked tiles: NPCs move, ledges do not."""
+        return {n for n in blocked if n in self.ledge_tiles}
+
     def warp_wait(self, mid) -> None:
         """A warp sets wCurMap ~36 frames before it moves the coordinates off the
         old map's warp tile: wait them out."""
@@ -907,9 +913,10 @@ class _Leg:
             if here not in route_next:
                 r = self.route(here, dest, blocked)
                 if r is None:
-                    if blocked and give_up is None:
+                    kept = self.forget_blocked(blocked)
+                    if kept != blocked and give_up is None:
                         self.hold(0, WAIT, "idle")
-                        blocked.clear()
+                        blocked = kept
                         continue
                     self.stats["no_path"] += 1
                     return False

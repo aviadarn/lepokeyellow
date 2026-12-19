@@ -158,3 +158,126 @@ def test_change_from_normal_warp_is_not_credited_to_neighbouring_exit():
     assert not g.adj.get((2, 7, 3))
     assert g.last_exits["trace"] == 0 and g.last_exits["unresolved"] == 1
     assert g.skipped_normal == 1
+
+
+# ---- I4: a step onto a warp tile on the map-change frame ----------------------
+
+def test_step_onto_a_warp_tile_on_the_map_change_frame_gets_an_edge():
+    """The warp sets wCurMap on the frame the step onto its tile ends, so the
+    trace goes (old map, tile before) -> (new map, warp tile): no same-map step.
+    The step is the old map's, and the warp tile must be walkable onto."""
+    from poke.warp import MapInfo, Warp
+
+    info = {60: MapInfo(60, "B1F", 17, 14, 14, (Warp(17, 21, 0, 61),)),
+            61: MapInfo(61, "B2F", 17, 18, 20, (Warp(17, 21, 0, 60),))}
+    m = [60, 60, 61, 61, 61]
+    y = [15, 16, 17, 17, 17]
+    x = [21, 21, 21, 21, 21]
+    g = WalkGraph()
+    g.add_trace(m, y, x, info)
+    assert (60, 17, 21) in g.adj[(60, 16, 21)]
+    assert (60, 16, 21) in g.adj[(60, 17, 21)]
+    assert g.warp_steps == 1
+    g2 = WalkGraph()
+    g2.add_trace([60, 61], [16, 3], [21, 3], info)     # not onto the old map's warp tile: no edge
+    assert (60, 16, 21) not in g2.adj or not g2.adj[(60, 16, 21)]
+
+
+def test_positions_step_onto_a_warp_tile_gets_an_edge_too():
+    from poke.warp import MapInfo, Warp
+
+    info = {60: MapInfo(60, "B1F", 17, 14, 14, (Warp(17, 21, 0, 61),)),
+            61: MapInfo(61, "B2F", 17, 18, 20, (Warp(17, 21, 0, 60),))}
+    g = WalkGraph()
+    g.add_positions([60, 60, 61], [15, 16, 17], [21, 21, 21], [True, False, False], "branches",
+                    map_info=info)
+    assert (60, 17, 21) in g.adj[(60, 16, 21)]
+    g = WalkGraph()
+    g.add_positions([60, 60, 61], [15, 16, 17], [21, 21, 21], [True, False, True], "branches",
+                    map_info=info)                       # a new episode: no step
+    assert (60, 17, 21) not in g.adj.get((60, 16, 21), set())
+
+
+# ---- I3: ledges are one-way -------------------------------------------------
+
+def _rom_ok():
+    from pathlib import Path
+
+    from poke.profile import ROM
+    return Path(ROM).is_file()
+
+
+def test_ledge_table_matches_pret_and_handle_ledges():
+    """pret engine/overworld/ledges.asm LedgeTiles: (facing, tile stood on, tile
+    in front, input); HandleLedges loads it (ld hl, LedgeTiles)."""
+    import pytest
+
+    if not _rom_ok():
+        pytest.skip("needs the ROM")
+    from poke.profile import PROFILE
+    from poke.script.maptiles import _offset, _rom, ledge_rows
+
+    D, L, R = 0x80, 0x20, 0x10                       # D_DOWN, D_LEFT, D_RIGHT
+    assert ledge_rows() == ((0x0, 0x2C, 0x37, D), (0x0, 0x39, 0x36, D), (0x0, 0x39, 0x37, D),
+                            (0x8, 0x2C, 0x27, L), (0x8, 0x39, 0x27, L),
+                            (0xC, 0x2C, 0x0D, R), (0xC, 0x2C, 0x1D, R), (0xC, 0x39, 0x0D, R))
+    bank, address = PROFILE.symbols["HandleLedges"]
+    code = _rom()[_offset(bank, address):_offset(bank, address) + 64]
+    _, table = PROFILE.symbols["LedgeTiles"]
+    assert bytes([0x21, table & 0xFF, table >> 8]) in code
+    # the ledge tiles are not walkable: none is in Overworld_Coll's passable list
+    coll = _rom()[_offset(*PROFILE.symbols["Overworld_Coll"]):][:32]
+    passable = set(coll[:coll.index(0xFF)])
+    assert not passable & {0x37, 0x36, 0x27, 0x0D, 0x1D} and {0x2C, 0x39} <= passable
+
+
+def test_ledges_become_one_way():
+    g = WalkGraph()
+    S, L, D, side = (12, 4, 4), (12, 5, 4), (12, 6, 4), (12, 5, 3)
+    for a, b in ((S, L), (L, D), (L, side)):
+        g.add_edge(a, b)
+        g.add_edge(b, a)
+    far = ((12, 4, 6), (12, 5, 6), (12, 6, 6))       # never jumped in the data: both ends known
+    g.add_edge(far[0], (12, 4, 7))
+    g.add_edge(far[2], (12, 6, 7))
+    stats = g.add_ledges([(S, L, D), far])
+    assert g.adj[S] == {L} and g.adj[L] == {D} and L not in g.adj[D] and L not in g.adj[side]
+    assert far[1] in g.adj[far[0]] and far[2] in g.adj[far[1]]   # the jump the data lacked
+    assert stats["jumps"] == 2 and stats["removed"] == 4 and stats["added"] == 2
+    assert g.ledge_tiles == {L, far[1]}
+    up = path(g, D, S, random.Random(0))
+    assert up is None                                # nothing else joins them here
+
+
+def test_save_load_keeps_ledges(tmp_path):
+    g = WalkGraph()
+    S, L, D = (12, 4, 4), (12, 5, 4), (12, 6, 4)
+    g.add_edge(S, L)
+    g.add_edge(L, D)
+    g.add_ledges([(S, L, D)])
+    g.save(tmp_path / "g.npz")
+    h = WalkGraph.load(tmp_path / "g.npz")
+    assert h.ledge_jumps == [(S, L, D)] and h.ledge_tiles == {L}
+
+
+def test_real_graph_has_no_way_up_a_ledge_or_missing_warp_step():
+    """The rebuilt walk graph: no edge crosses a ROM ledge against its jump
+    (v1: two-way; leg 58 on Route 1 stalled 12 times on ledge rows), and the
+    Mt Moon B1F ladder (60, 17, 21) is reachable from (60, 16, 7) (v1: no
+    in-edge, leg 179 no_path 3/3)."""
+    from pathlib import Path
+
+    import pytest
+
+    graph_path = Path("data/scripted/walkgraph.npz")
+    if not (graph_path.exists() and _rom_ok()):
+        pytest.skip("needs the walk graph and the ROM")
+    from poke.script.maptiles import ledges
+
+    g = WalkGraph.load(graph_path)
+    maps = {n[0] for n in g.adj}
+    jumps = [j for m in sorted(maps) for j in ledges(m) if j[1] in g.adj]
+    assert jumps and set(g.ledge_tiles) == {L for _, L, _ in jumps}
+    wrong = [(a, b) for S, L, D in jumps for a, b in ((D, L), (L, S)) if b in g.adj.get(a, ())]
+    assert wrong == []
+    assert path(g, (60, 16, 7), (60, 17, 21), random.Random(0)) is not None
