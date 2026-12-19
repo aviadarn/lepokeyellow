@@ -83,6 +83,26 @@ def test_zero_length_leg_succeeds():
     check(arrays)
 
 
+def test_phases_run_before_success_when_start_is_target():
+    """The start already meets the target, but the plan walks away and back
+    (as a heal or a chat would): every phase runs before success is taken."""
+    from poke.script.exec import run_leg
+    from poke.script.pace import Pace
+    from poke.script.plan import Phase
+
+    info = {}
+    plan = [Phase("walk", 0, 50, dest=(38, 3, 2)), Phase("idle", 50, 60),
+            Phase("walk", 60, 110, dest=(38, 3, 0))]
+    ok, reason, arrays = run_leg(BEDROOM, plan, _target_at(BEDROOM),
+                                 Pace(idle_p=0, peek_p=0, grass_p=0, turn_p=0, epsilon=0),
+                                 np.random.default_rng(0), budget=1800, graph=_bedroom_graph(),
+                                 info=info)
+    assert (ok, reason) == (True, "at_target")
+    assert info["frames"] >= 4 * 16                 # two tiles out and two back
+    assert 2 in arrays["xs"].tolist()               # it got to (3, 2) before coming back
+    assert info["phases_done"] == len(plan)
+
+
 def test_recorder_arrays_shape():
     from poke.dreamer import PASS, check
     from poke.script.exec import start_env
@@ -177,7 +197,8 @@ def test_choice_phase_replays_human_buttons():
     plan = phases[:phases.index(choice) + 2]        # walk, idle, text, choice, text
     with h5py.File(LABELS) as f:
         buttons = f["buttons_repaired"][:leg["f1"] + 1]
-    windows = human_windows(state, plan, buttons)
+        writes = f["state_writes"][:]
+    windows = human_windows(state, plan, buttons, writes=writes)
     w = windows[choice.f0]
     assert w is not None and 0 <= w < 10            # the box was up from the slice's start
 
