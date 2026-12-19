@@ -122,3 +122,70 @@ def test_leg_writes_are_taken_in_f0_exclusive_f1_inclusive():
     assert legs.leg_class([tuple(r) for r in legs.leg_writes(frames, rows, 100, 100 + 49)], ALIVE) == "play"
     assert legs.leg_class([tuple(r) for r in legs.leg_writes(frames, rows, 150, 200)], ALIVE) == "cut"   # write at f1
     assert legs.leg_class([tuple(r) for r in legs.leg_writes(frames, rows, 100, 149)], ALIVE) == "play"  # write only at f0
+
+
+# --- cutscene legs: the target quiet point is a lull inside a scripted sequence ----------------
+def _trace(n=400, at=200):
+    """A still player at (12, 5, 5), joypad live, no box."""
+    z = np.zeros(n, np.int64)
+    return {"joy_ignore": z.copy(), "dialog": z.copy(), "battle": z.copy(),
+            "map": z + 12, "y": z + 5, "x": z + 5}, at
+
+
+def test_cutscene_needs_the_game_on_both_sides_of_f1():
+    t, f1 = _trace()
+    t["joy_ignore"][f1 - 10:f1] = 0xFF
+    t["joy_ignore"][f1 + 10:f1 + 30] = 0xFC
+    assert legs.cutscene_at(t, f1)
+
+    before_only, _ = _trace()
+    before_only["joy_ignore"][f1 - 10:f1] = 0xFF
+    assert not legs.cutscene_at(before_only, f1)
+
+    after_only, _ = _trace()
+    after_only["joy_ignore"][f1 + 10:f1 + 30] = 0xFC
+    assert not legs.cutscene_at(after_only, f1)
+
+    far, _ = _trace()                                   # both sides, but outside the window
+    far["joy_ignore"][f1 - legs.CUTSCENE_WINDOW - 5:f1 - legs.CUTSCENE_WINDOW] = 0xFF
+    far["joy_ignore"][f1 + legs.CUTSCENE_WINDOW + 1:f1 + legs.CUTSCENE_WINDOW + 9] = 0xFF
+    assert not legs.cutscene_at(far, f1)
+
+
+def test_cutscene_after_side_is_a_box_before_the_player_moves():
+    """Leg 15's shape: the joypad held before f1, a scripted speech right after."""
+    t, f1 = _trace()
+    t["joy_ignore"][f1 - 40:f1] = 0xFF
+    t["dialog"][f1 + 2:f1 + 100] = 1
+    assert legs.cutscene_at(t, f1)
+
+    walked, _ = _trace()                                # the player walks up to someone: play
+    walked["joy_ignore"][f1 - 40:f1] = 0xFF
+    walked["x"][f1 + 5:] = 6
+    walked["dialog"][f1 + 20:f1 + 100] = 1
+    assert not legs.cutscene_at(walked, f1)
+
+    led, _ = _trace()                                   # the script walks the player: still the game's
+    led["joy_ignore"][f1 - 40:f1] = 0xFF
+    led["joy_ignore"][f1 + 3:f1 + 60] = 0xFC
+    led["y"][f1 + 3:] = 6
+    assert legs.cutscene_at(led, f1)
+
+    free, _ = _trace()                                  # control back 30 frames before f1: the
+    free["joy_ignore"][f1 - 40:f1 - 30] = 0xFF          # box after is the player's own A (a sign)
+    free["dialog"][f1 + 7:f1 + 100] = 1
+    assert not legs.cutscene_at(free, f1)
+
+    battle_box, _ = _trace()                            # a battle's box is no scripted speech
+    battle_box["joy_ignore"][f1 - 40:f1] = 0xFF
+    battle_box["dialog"][f1 + 2:f1 + 50] = 1
+    battle_box["battle"][f1 + 2:f1 + 50] = 1
+    assert not legs.cutscene_at(battle_box, f1)
+
+
+def test_cutscene_only_replaces_play():
+    dead = hp([2], [[0, 0, 0, 0, 0, 0]])
+    assert legs.leg_class([], ALIVE, cutscene=True) == "cutscene"
+    assert legs.leg_class([(5, addr("wXCoord"), 3)], ALIVE, cutscene=True) == "cut"
+    assert legs.leg_class([], dead, cutscene=True) == "blackout"
+    assert legs.leg_class([], ALIVE) == "play"

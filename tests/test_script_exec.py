@@ -103,6 +103,43 @@ def test_phases_run_before_success_when_start_is_target():
     assert info["phases_done"] == len(plan)
 
 
+def test_cutscene_success_ignores_the_tile():
+    """A cutscene leg's target tile is a lull the run cannot come back to: same
+    map and the rest of the target is enough, once the plan has run."""
+    from poke.script.exec import run_leg
+    from poke.script.pace import Pace
+    from poke.script.plan import Phase
+
+    target = _target_at(BEDROOM, y=7, x=0)          # a wall: a tile the walk graph lacks
+    plan = [Phase("walk", 0, 50, dest=(38, 3, 2))]
+    quiet_pace = Pace(idle_p=0, peek_p=0, grass_p=0, turn_p=0, epsilon=0)
+    info = {}
+    ok, reason, _ = run_leg(BEDROOM, plan, target, quiet_pace, np.random.default_rng(0),
+                            budget=1800, graph=_bedroom_graph(), leg_cls="cutscene", info=info)
+    assert (ok, reason) == (True, "at_target")
+    assert info["frames"] < 100                     # right after the walk, on (3, 2)
+    ok, reason, _ = run_leg(BEDROOM, plan, target, quiet_pace, np.random.default_rng(0),
+                            budget=600, graph=_bedroom_graph(), leg_cls="play")
+    assert not ok                                   # a play leg still needs the tile
+
+
+def test_budget_with_a_catch_owed_is_no_catch():
+    from poke.script.exec import run_leg
+    from poke.script.pace import Pace
+    from poke.script.plan import Phase
+
+    target = _target_at(BEDROOM, y=3, x=2)
+    target["party"] += 1                             # the leg should have caught something
+    plan = [Phase("walk", 0, 50, dest=(38, 3, 2))]
+    quiet_pace = Pace(idle_p=0, peek_p=0, grass_p=0, turn_p=0, epsilon=0)
+    ok, reason, _ = run_leg(BEDROOM, plan, target, quiet_pace, np.random.default_rng(0),
+                            budget=400, graph=_bedroom_graph(), catch_species=0x24)
+    assert (ok, reason) == (False, "no_catch")
+    ok, reason, _ = run_leg(BEDROOM, plan, target, quiet_pace, np.random.default_rng(0),
+                            budget=400, graph=_bedroom_graph())
+    assert (ok, reason) == (False, "budget")        # nothing to catch: an ordinary budget miss
+
+
 def test_recorder_arrays_shape():
     from poke.dreamer import PASS, check
     from poke.script.exec import start_env

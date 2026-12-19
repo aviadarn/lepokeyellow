@@ -1,5 +1,6 @@
 """Leg table of the scripted player: one leg per pair of consecutive quiet
-states of the verified longplay, with target state and class.
+states of the verified longplay, with target state and class (play, cut,
+blackout, cutscene: poke/script/legs.py).
 
   .venv/bin/python -m scripts.script_leg_table
 """
@@ -16,7 +17,7 @@ import h5py
 import numpy as np
 
 from poke.profile import ROM
-from poke.script.legs import leg_class, leg_writes, target_of
+from poke.script.legs import cutscene_at, leg_class, leg_writes, target_of
 
 
 def badge2_leg(badges_at_end: list[int]) -> int:
@@ -29,6 +30,7 @@ def main() -> None:
     parser.add_argument("--states", default="states/longplay/yellow_quiet")
     parser.add_argument("--labels", default="data/human/labels_yellow.h5")
     parser.add_argument("--probes", default="data/human/probes_yellow.h5")
+    parser.add_argument("--trace", default="data/human/trace_yellow.h5")
     parser.add_argument("--out", default="data/scripted/legs.json")
     args = parser.parse_args()
 
@@ -42,6 +44,8 @@ def main() -> None:
     with h5py.File(args.probes, "r") as f:
         counts, hps = f["party_counts"][:], f["party_hps"][:]
     frames = writes[:, 0]
+    with h5py.File(args.trace, "r") as f:
+        trace = {k: f[k][:] for k in ("joy_ignore", "dialog", "battle", "map", "y", "x")}
 
     targets: dict[int, dict] = {}
 
@@ -61,7 +65,8 @@ def main() -> None:
         # (f0, f1]: the write at f is already inside the state saved at f; the HP probe of
         # frame f is read after that frame too, so the HP scan takes the same frames
         cls = leg_class([tuple(w) for w in leg_writes(frames, writes, f0, f1)],
-                        (counts[f0 + 1:f1 + 1], hps[f0 + 1:f1 + 1]))
+                        (counts[f0 + 1:f1 + 1], hps[f0 + 1:f1 + 1]),
+                        cutscene=cutscene_at(trace, f1))
         legs.append({"k": k, "state": rows[k]["file"], "f0": f0, "f1": f1, "cls": cls,
                      "target": target(k + 1), "badges_at_end": rows[k + 1]["badges"]})
         targets.pop(k, None)

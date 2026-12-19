@@ -62,8 +62,9 @@ Between phases, when the game is settled: an idle (idle_p, idle_frames), a
 menu peek (peek_p: START, a pause, B), a turn toward a blocked side (turn_p)
 and, before a walk, a detour onto a grass tile in view (grass_p).
 
-Success (`reached`): exact tile, settled (quiet and no cursor window), event
-flags a superset of the target's, key items a superset, the Pokedex owned
+Success (`reached`): exact tile (same map only for a `cutscene` leg, whose
+target tile is a lull inside a scripted sequence the run cannot come back
+to), settled (quiet and no cursor window), event flags a superset of the target's, key items a superset, the Pokedex owned
 count at every OWNED_GATES threshold the target has passed, party count at
 least the target's. Every phase of the plan runs first: the target misses
 heals, shopping and talk that sets no flag, and stopping early would drop
@@ -71,7 +72,9 @@ exactly that. Only then is success checked: after the last phase, then on
 arriving on the target tile and once a step while on it, as the run walks
 to the target tile and keeps serving battles and text (and, in a leg that
 must catch, hunting) until the budget runs out. A plan with no phases is
-checked before the first frame. Reasons: REASONS.
+checked before the first frame. Reasons: REASONS; `no_catch` is a budget
+miss with a catch still owed (catch_species set, party short of the
+target's): luck, kept apart from the toolkit's failures.
 """
 
 from __future__ import annotations
@@ -97,7 +100,7 @@ from poke.dreamer import TICKS_PER_ACTION
 from poke.script.record import Recorder
 from poke.synth import BIT, BUTTONS
 
-REASONS = ("at_target", "budget", "blackout", "no_path")
+REASONS = ("at_target", "budget", "no_catch", "blackout", "no_path")
 UP, DOWN, LEFT, RIGHT = BIT["up"], BIT["down"], BIT["left"], BIT["right"]
 A, B, START = BIT["a"], BIT["b"], BIT["start"]
 DELTA = {UP: (-1, 0), DOWN: (1, 0), LEFT: (0, -1), RIGHT: (0, 1)}
@@ -185,10 +188,10 @@ def new_species(start_state, target_state, env=None) -> int | None:
     return next((s for s in want if s not in have), None)
 
 
-def reached(env, target: dict) -> bool:
-    """The success test (module docstring)."""
+def reached(env, target: dict, exact_tile: bool = True) -> bool:
+    """The success test (module docstring); exact_tile False: the map only."""
     m = env.pyboy.memory
-    if (m[_MAP], m[_Y], m[_X]) != (target["map"], target["y"], target["x"]):
+    if m[_MAP] != target["map"] or (exact_tile and (m[_Y], m[_X]) != (target["y"], target["x"])):
         return False
     if not quiet(env) or window_open(env):
         return False
@@ -376,13 +379,14 @@ class _Overlay:
 
 class _Leg:
     def __init__(self, env, rec: Recorder, plan, target, pace, rng, budget, graph, windows,
-                 catch, run_p, stop_on_blackout):
+                 catch, run_p, stop_on_blackout, exact_tile=True):
         self.env, self.rec, self.plan, self.target = env, rec, list(plan), target
         self.pace, self.rng, self.budget, self.graph = pace, rng, int(budget), graph
         self.windows, self.catch, self.run_p = windows, catch, run_p
         self.stop_on_blackout = stop_on_blackout
         self.mem = env.pyboy.memory
         self.goal = (target["map"], target["y"], target["x"])
+        self.exact_tile = exact_tile
         self.path_rng = random.Random(int(rng.integers(1 << 62)))
         self.stats: Counter = Counter()
         self.replays: list[dict] = []
@@ -402,13 +406,19 @@ class _Leg:
         self.rec.press(mask, tag)
         m = self.mem
         pos = (m[_MAP], m[_Y], m[_X])
-        # reached() reads the whole target (flags, bag, dex): on the tile, test it
-        # on arrival and then once a step, not on every frame
-        if (self.armed and pos == self.goal
+        # reached() reads the whole target (flags, bag, dex): on the tile (the map,
+        # for a cutscene leg), test it on arrival and then once a step
+        if (self.armed and self.on_target(pos)
                 and (pos != self.prev_pos or self.rec.frames % TICKS_PER_ACTION == 0)
-                and reached(self.env, self.target)):
+                and reached(self.env, self.target, self.exact_tile)):
             raise _Stop("at_target")
         self.prev_pos = pos
+
+    def on_target(self, pos) -> bool:
+        return pos == self.goal if self.exact_tile else pos[0] == self.goal[0]
+
+    def owes_catch(self) -> bool:
+        return self.catch is not None and self.mem[_PARTY_COUNT] < self.target["party"]
 
     def hold(self, mask: int, frames: int, tag: str) -> None:
         for _ in range(frames):
@@ -877,18 +887,18 @@ class _Leg:
         self.index = len(self.plan)
         self.armed = True
         while True:                                       # until success or the budget
-            if self.here() == self.goal and reached(self.env, self.target):
+            if self.on_target(self.here()) and reached(self.env, self.target, self.exact_tile):
                 raise _Stop("at_target")
             if self.service():
                 continue
-            if self.here() != self.goal:
+            if not self.on_target(self.here()):
                 if not self.walk(self.goal):
                     raise _Stop("no_path")
-            elif self.catch is not None and self.mem[_PARTY_COUNT] < self.target["party"]:
+            elif self.owes_catch():
                 self.hunt()                               # the catch the target needs
                 self.hold(0, TICKS_PER_ACTION, "idle")
             else:
-                self.hold(0, TICKS_PER_ACTION, "idle")    # on the tile, the target not met yet
+                self.hold(0, TICKS_PER_ACTION, "idle")    # on target, the rest not met yet
 
 
 def _state_index(state_path) -> int:
@@ -900,7 +910,7 @@ def run_leg(state_path, plan, target: dict, pace, rng, budget: int, graph, *,
             windows: dict | None = None, catch_species: int | None = None,
             target_state=None, run_p: float = RUN_P, leg_id: int = 0, attempt_id: int = 0,
             state_id: int | None = None, stop_on_blackout: bool = True, env=None,
-            info: dict | None = None):
+            leg_cls: str = "play", info: dict | None = None):
     """Play every phase of `plan` from `state_path`, then walk to `target` until
     it is reached or `budget` frames are spent. Returns (success, reason,
     arrays): reason in REASONS, arrays in PokeDreamer's schema plus record.EXTRA.
@@ -909,6 +919,8 @@ def run_leg(state_path, plan, target: dict, pace, rng, budget: int, graph, *,
     catch_species: the species battles try to catch; with `target_state` and
     no catch_species, `new_species(state_path, target_state)`.
     stop_on_blackout: a whole party at 0 HP ends the attempt ("blackout").
+    leg_cls: the leg's class (legs.json "cls"); "cutscene" drops the tile from
+    the success test (same map only).
     env: a PokeEnv to reuse (else one is made and closed).
     info: filled with frames used (before the last step's padding), the
     pace, run_p, catch_species, controller frame counts, replays, counters
@@ -921,12 +933,14 @@ def run_leg(state_path, plan, target: dict, pace, rng, budget: int, graph, *,
     rec = Recorder(env.pyboy, env, leg_id, attempt_id,
                    _state_index(state_path) if state_id is None else state_id)
     leg = _Leg(env, rec, plan, target, pace, rng, budget, graph, windows, catch_species,
-               run_p, stop_on_blackout)
+               run_p, stop_on_blackout, exact_tile=leg_cls != "cutscene")
     reason = "budget"
     try:
         leg.play()
     except _Stop as stop:
         reason = stop.reason
+    if reason == "budget" and leg.owes_catch():
+        reason = "no_catch"
     frames = rec.frames
     success = reason == "at_target"
     try:
@@ -935,7 +949,7 @@ def run_leg(state_path, plan, target: dict, pace, rng, budget: int, graph, *,
         if own:
             env.close()
     if info is not None:
-        info.update(frames=frames, reason=reason, success=success, budget=int(budget),
+        info.update(frames=frames, reason=reason, success=success, budget=int(budget), leg_cls=leg_cls,
                     steps=len(arrays["actions"]), pace=pace.to_dict(), run_p=run_p,
                     catch_species=catch_species, controllers=rec.controller_frames(),
                     phases_done=leg.phases_done, replays=leg.replays,
