@@ -78,13 +78,66 @@ def test_frozen_list_menu_without_dpad_stays_menu():
 
 
 def test_dpad_inside_text_becomes_choice():
+    t, b = trace(100), np.zeros(100, np.uint8)
+    t["dialog"][10:80] = 1
+    b[40] = 1                         # up inside a frozen text stretch (naming keyboard)
+    ps = phases(t, b, 0, 100)
+    assert kinds(ps) == ["idle", "text", "choice", "idle"]
+    assert (ps[1].f0, ps[1].f1) == (10, 30)           # first press - 10 frames
+    assert (ps[2].f0, ps[2].f1) == (30, 80)
+    assert ps[2].buttons == [int(v) for v in b[30:80]]
+
+
+def test_dpad_in_last_20_frames_of_text_is_ignored():
+    t, b = trace(100), np.zeros(100, np.uint8)
+    t["dialog"][10:60] = 1
+    b[45] = 8                         # the player starts walking as the box closes
+    assert kinds(phases(t, b, 0, 100)) == ["idle", "text", "idle"]
+
+
+def test_dialog_opened_by_a_that_is_a_choice_keeps_interact():
+    t, b = trace(100), np.zeros(100, np.uint8)
+    t["facing"][:] = 4
+    b[29] = A_BIT
+    t["dialog"][30:80] = 1
+    b[35] = 2                         # down: the stretch is a choice from its first frame
+    ps = phases(t, b, 0, 100)
+    assert kinds(ps) == ["idle", "interact", "choice", "idle"]
+    assert (ps[1].f0, ps[1].f1, ps[1].facing) == (29, 30, 4)
+    assert (ps[2].f0, ps[2].f1) == (30, 80)
+
+
+def test_menu_item_move_in_text_makes_choice():
+    t, b = trace(100), np.zeros(100, np.uint8)
+    t["dialog"][10:80] = 1
+    t["menu_item"][40:] = 1
+    b[45] = A_BIT
+    ps = phases(t, b, 0, 100)
+    assert kinds(ps) == ["idle", "text", "choice", "text", "idle"]
+    assert (ps[2].f0, ps[2].f1) == (25, 47)           # 15 before the move .. A press + 2
+    assert ps[2].buttons == [int(v) for v in b[25:47]]
+
+
+def test_interact_lag_boundary():
+    for lag, expect in ((8, True), (9, False)):
+        t, b = trace(60), np.zeros(60, np.uint8)
+        b[30 - lag] = A_BIT
+        t["dialog"][30:50] = 1
+        ps = phases(t, b, 0, 60)
+        assert ("interact" in kinds(ps)) is expect, lag
+        if expect:
+            assert (ps[1].f0, ps[1].f1) == (22, 30)
+
+
+def test_leg_starting_after_zero_uses_lookbehind_frame():
     t, b = trace(60), np.zeros(60, np.uint8)
-    t["dialog"][10:50] = 1
-    b[30] = 1                         # up inside a frozen text stretch (naming keyboard)
-    ps = phases(t, b, 0, 60)
-    assert kinds(ps) == ["idle", "choice", "idle"]
-    assert (ps[1].f0, ps[1].f1) == (10, 50)
-    assert ps[1].buttons == [int(v) for v in b[10:50]]
+    t["x"][20:] = 6                   # one step lands exactly on the leg's first frame
+    ps = phases(t, b, 20, 40)
+    assert kinds(ps) == ["walk", "idle"] or kinds(ps) == ["walk"]
+    assert ps[0].f0 == 20 and ps[0].dest == (40, 5, 6)
+    t2 = trace(60)
+    t2["x"][10:] = 6
+    assert kinds(phases(t2, b, 20, 40)) == ["idle"]   # the step is before the leg
 
 
 def test_dpad_while_position_changes_stays_text():

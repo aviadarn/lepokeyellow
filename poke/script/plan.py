@@ -3,7 +3,8 @@ player executes (walk to a tile, press A at a facing, replay a choice...).
 
 Frame classes, in priority order: battle > text (dialog box) > menu > walk >
 idle. `interact` and `choice` are carved out of idle and text frames; a frozen text or
-menu stretch with a D-pad/SELECT/START press becomes `choice` (exact buttons).
+menu stretch becomes `choice` (exact buttons) from its first D-pad/SELECT/START press
+minus 10 frames, ignoring presses in the last 20 frames of a text run.
 A leg's frames are the half-open range [f0, f1); a phase's [f0, f1) likewise.
 
 The trace's `window` (hWY) is NOT used: on Yellow it is 0 during ordinary
@@ -31,6 +32,7 @@ INTERACT_LAG = 8          # an A press this many frames before the dialog opens
 MENU_MIN = 30             # frames a frozen stop with a menu text_box_id must last
 WALK_GAP = 4              # moving frames this close belong to one walk
 DPAD_KEYS = 0b1111 | (1 << 6) | (1 << 7)   # up down left right, START, SELECT
+CHOICE_MARGIN, TEXT_TAIL = 10, 20
 CHOICE_BEFORE, CHOICE_AFTER = 15, 30
 
 (WALK, IDLE, TEXT, CHOICE, MENU, BATTLE, INTERACT) = (0, 1, 2, 3, 4, 5, 6)
@@ -155,15 +157,21 @@ def phases(trace, buttons, f0: int, f1: int) -> list[Phase]:
         choice[max(c - CHOICE_BEFORE, 0):end] = True
     cls[choice & text] = CHOICE
 
-    # a frozen text or menu stretch where the human pressed a D-pad direction,
-    # SELECT or START (naming keyboards, multi-option lists): replay it verbatim
+    # a frozen text or menu stretch with a D-pad, SELECT or START press becomes a
+    # choice from the first press minus CHOICE_MARGIN frames; presses in the last
+    # TEXT_TAIL frames of a text run (the player walking off as the box closes) do not count
     for kind, i, j in list(_runs(cls)):
-        if kind in (TEXT, MENU) and (pos[i:j] == pos[i]).all() and (bt[i:j] & DPAD_KEYS).any():
-            cls[i:j] = CHOICE
+        if kind not in (TEXT, MENU) or not (pos[i:j] == pos[i]).all():
+            continue
+        hits = np.flatnonzero((bt[i:j] & DPAD_KEYS) > 0)
+        if kind == TEXT:
+            hits = hits[hits < (j - i) - TEXT_TAIL]
+        if len(hits):
+            cls[max(i, i + int(hits[0]) - CHOICE_MARGIN):j] = CHOICE
 
     # interact: the A press that opened a text phase while the player stood still
     for kind, i, j in list(_runs(cls)):
-        if kind != TEXT or i == 0:
+        if kind not in (TEXT, CHOICE) or i == 0:
             continue
         for a in range(i - 1, max(i - 1 - INTERACT_LAG, -1), -1):
             if a_held[a]:
