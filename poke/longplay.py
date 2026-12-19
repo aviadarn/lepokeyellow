@@ -158,12 +158,14 @@ class StateSaver:
     at or after each mark (`first`, `first + every`, ...), checked on the
     next frame by `checker` (another Replayer, on another emulator): loaded
     with the save, it must draw that frame with the same screen and the same
-    state key as the live replay. `rows` holds each state: its mark, video
+    state key as the live replay. `when` (a no-argument callable), if given,
+    must also hold: the state is kept at the first such frame at or after a
+    mark. `rows` holds each state: its mark, video
     frame, the PyBoy state bytes (`blob`) and the check's result."""
 
-    def __init__(self, live, checker, every: int, first: int = 0, describe=None):
+    def __init__(self, live, checker, every: int, first: int = 0, describe=None, when=None):
         self.live, self.checker, self.every = live, checker, every
-        self.next_mark, self.describe = first, describe
+        self.next_mark, self.describe, self.when = first, describe, when
         self.rows: list[dict] = []
         self._pending: tuple | None = None
 
@@ -178,6 +180,8 @@ class StateSaver:
                                     and self.checker.state_key() == self.live.state_key())
         if v < self.next_mark or share is None or not in_sync(share, text):
             return
+        if self.when is not None and not self.when():
+            return          # the mark stays due: the next frame where `when` holds
         snapshot = self.live.save()
         row = {"mark": self.next_mark, "video_frame": v, "share": float(share), "text": int(text),
                "in_sync": True, "held": int(self.live.pad.held), "blob": snapshot[0],

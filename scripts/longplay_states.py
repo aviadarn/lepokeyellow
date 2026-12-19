@@ -33,6 +33,7 @@ import numpy as np
 from poke.games import resolve
 from poke.longplay import PROBES, MemoryView, RollingVideo, StateSaver, probe_ram, replay
 from poke.profile import GAME, ROM, addr
+from poke.script.quiet import TraceWriter, quiet, trace_row
 from poke.video import Snapper
 from scripts.sync_opening import Replayer, align, boot, writes_from_rows
 
@@ -64,6 +65,11 @@ def main() -> None:
     parser.add_argument("--window", type=int, default=50_000, help="video frames held in memory")
     parser.add_argument("--out", default=None, help="default states/longplay/<game>")
     parser.add_argument("--probes", default=None, help="default data/longplay/probes_<game>.h5")
+    parser.add_argument("--quiet", action="store_true",
+                        help="keep each state at the first quiet point at or after its mark "
+                             "(poke.script.quiet) and mark the rows quiet")
+    parser.add_argument("--trace", default=None,
+                        help="h5 of per-video-frame RAM (poke.script.quiet.TRACE_FIELDS)")
     args = parser.parse_args()
 
     out = Path(args.out or f"states/longplay/{GAME}")
@@ -89,13 +95,23 @@ def main() -> None:
         return rep
 
     live, checker = make(), make()
+    describe = describe_factory(game)
+    when = None
+    if args.quiet:
+        def when() -> bool:
+            return quiet(view)
+
+        def describe(rep, _base=describe) -> dict:
+            return {**_base(rep), "quiet": True}
     saver = StateSaver(live, checker, every=args.every, first=args.every,
-                       describe=describe_factory(game))
+                       describe=describe, when=when)
     n = len(video)
     columns = {k: np.full((n,) + shape, unknown, dtype) for k, (dtype, shape, unknown)
                in PROBES.items()}
     probed = np.zeros(n, bool)
     view = MemoryView(live.pyboy, game)
+    trace = (TraceWriter(args.trace, n, game=GAME, labels=str(args.labels))
+             if args.trace else None)
     written = 0
     last_note = time.time()
 
@@ -104,6 +120,8 @@ def main() -> None:
         for key, value in probe_ram(view).items():
             columns[key][v] = value
         probed[v] = True
+        if trace is not None:
+            trace.record(v, trace_row(view, live.pad.held))
         saver.on_frame(v, share, text)
         # Write each state once its reload check is in.
         while written < len(saver.rows) and saver.rows[written]["reload_ok"] is not None:
@@ -119,6 +137,8 @@ def main() -> None:
 
     reach = replay(live, limit, judge_from=SETTLE, on_frame=on_frame)
     h5.close()
+    if trace is not None:
+        print(f"trace: {trace.close(min(limit, trace.last + 1)):,} rows -> {args.trace}", flush=True)
     rows = saver.rows[:written]
     # Video frames the replay passed without drawing (a SHIFT write moved on):
     # the probes of the frame before.
