@@ -49,6 +49,7 @@ def main() -> None:
         if i not in targets:
             env = PokeEnv(ROM, str(root / rows[i]["file"]), color=True)
             try:
+                env.reset()         # loads the state; reads before it see an empty machine
                 targets[i] = target_of(env)
             finally:
                 env.close()
