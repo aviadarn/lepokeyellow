@@ -75,6 +75,8 @@ class TraceWriter:
         """Write what is left, `rows` frames in all (default: through the
         last recorded one); returns the number of rows."""
         rows = self.last + 1 if rows is None else rows
+        for k in TRACE_FIELDS:      # frames the replay ended before drawing repeat the last row
+            self.cols[k][self.last + 1:rows] = self.cols[k][self.last]
         self._write(rows)
         self.file.close()
         return rows
