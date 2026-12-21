@@ -71,6 +71,10 @@ def test_prior_prefers_what_the_model_believes():
     masks = np.zeros(n, np.int64)
     held_p, onset_p = _probs(n, 0.05)
     held_p[100:106, A] = 0.9
+    # An onset peak at 102 for both buttons, so both adds are proposed. With
+    # onset_p all zero the peaks are argsort ties, whose order differs between
+    # numpy builds (Linux x86 CI never proposed 102; the Macs did).
+    onset_p[102, [A, BUTTONS.index("b")]] = 0.5
     found = {c.what: c for c in candidates(masks, held_p, onset_p, 120, 60)}
     assert found["add a 102"].prior > found["add b 102"].prior
 
